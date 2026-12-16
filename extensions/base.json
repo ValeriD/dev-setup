@@ -3,8 +3,8 @@
   "notes": [
     "Base Extension Layer. Its egress list is the Base Egress Allowlist; the installer assembles the allowlist file the start-up step consumes (base/egress/start.sh).",
     "A domain also covers all its subdomains. The first domain is used by the start-up self-test, so keep a reliably reachable host first.",
-    "Anthropic (anthropic.com, claude.ai, claude.com): verified 2026-10-25 by extracting the URLs embedded in the pinned @anthropic-ai/claude-code@2.1.310 binary: api.anthropic.com, claude.ai and platform.claude.com (OAuth), downloads.claude.ai, mcp-proxy.anthropic.com and docs/status hosts. Re-check when bumping the pin.",
-    "OpenAI (openai.com, chatgpt.com): verified the same way against the pinned @openai/codex@0.164.0 binary: api.openai.com, auth.openai.com (login), chatgpt.com (ChatGPT backend). It also embeds auth.api.openai.org and platform.api.openai.org, which are NOT allowed: add openai.org only if login is found to need it.",
+    "Anthropic (anthropic.com, claude.ai, claude.com): verified 2026-10-25 by extracting the URLs embedded in the pinned @anthropic-ai/claude-code@2.1.310 binary, re-checked 2026-12-16 against 2.1.340 (same hosts; it also embeds claudemcpcontent.com, which is not allowed, as in 2.1.310): api.anthropic.com, claude.ai and platform.claude.com (OAuth), downloads.claude.ai, mcp-proxy.anthropic.com and docs/status hosts. Re-check when bumping the pin.",
+    "OpenAI (openai.com, chatgpt.com): verified the same way against the pinned @openai/codex@0.164.0 binary, re-checked 2026-12-16 against 0.175.0 (same login and API hosts; 0.175.0 adds Statsig feature-flag hosts statsigapi.net, featureassets.org and prodregistryv2.org, which are NOT allowed): api.openai.com, auth.openai.com (login), chatgpt.com (ChatGPT backend). It also embeds auth.api.openai.org and platform.api.openai.org, which are NOT allowed: add openai.org only if login is found to need it.",
     "GitHub: git, API, raw, release assets. VS Code: updates, Marketplace, extension CDN, server download, experiments."
   ],
   "extensions": [],

@@ -62,8 +62,8 @@ A name missing or empty in the file is warned about by name when the container s
 ### By hand
 
 ```sh
-npx -y @devcontainers/cli@0.89.0 templates apply -w . -t ghcr.io/valerid/dev-setup/templates/node
-npx -y @devcontainers/cli@0.89.0 up --workspace-folder .
+npx -y @devcontainers/cli@0.92.0 templates apply -w . -t ghcr.io/valerid/dev-setup/templates/node
+npx -y @devcontainers/cli@0.92.0 up --workspace-folder .
 ```
 
 On your host, before you start the container:

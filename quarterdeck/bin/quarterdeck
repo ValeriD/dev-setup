@@ -9,7 +9,7 @@
 #            <work root>/quarterdeck/local-variants (one `<variant> <image id>` line per build). qd-project-up
 #            accepts a Project image only if it is a digest-pinned published Variant or listed there. The
 #            Variant is not published. The build runs the devcontainer CLI: `devcontainer` from the path, else
-#            `npx -y @devcontainers/cli@0.89.0`. Prints the image id.
+#            `npx -y @devcontainers/cli@0.92.0`. Prints the image id.
 # Token file: a file you own (not root), mode 0600, at $QUARTERDECK_SECRETS (default
 # ~/.config/quarterdeck/secrets.env), with `NAME=value` lines. This command never reads it: it checks
 # the owner and mode and mounts it read-only at /run/quarterdeck/secrets.env. Inside, a non-root process
@@ -84,7 +84,7 @@ build_variant() {
   tag=dev-setup-$variant:${QUARTERDECK_VARIANT_TAG:-local}
   if [ -n "${QUARTERDECK_DEVCONTAINER_CLI:-}" ]; then cli=("$QUARTERDECK_DEVCONTAINER_CLI")
   elif command -v devcontainer >/dev/null; then cli=(devcontainer)
-  else command -v npx >/dev/null || die "neither devcontainer nor npx found"; cli=(npx -y @devcontainers/cli@0.89.0); fi
+  else command -v npx >/dev/null || die "neither devcontainer nor npx found"; cli=(npx -y @devcontainers/cli@0.92.0); fi
   mkdir -p "$work/quarterdeck"
   echo "quarterdeck: building $tag" >&2
   DEV_SETUP_REVISION=$rev "${cli[@]}" build --workspace-folder "$repo/variants/$variant" \

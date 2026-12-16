@@ -19,7 +19,7 @@ import { status } from './status.mjs';
 import { UsageError } from './errors.mjs';
 
 /** Same pin as the acceptance suite (tests/lib.mjs) and CI (CLI_VERSION). */
-export const DEVCONTAINER_CLI = '@devcontainers/cli@0.89.0';
+export const DEVCONTAINER_CLI = '@devcontainers/cli@0.92.0';
 export const LOCKFILES = ['pnpm-lock.yaml', 'package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock'];
 /** Host VS Code user settings that ADR 0003's mitigations rely on. */
 export const VSCODE_SETTINGS = { 'dev.containers.copyGitConfig': false, 'dev.containers.dockerCredentialHelper': false };

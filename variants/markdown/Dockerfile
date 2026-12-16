@@ -1,12 +1,12 @@
 # Build context is the repository root (see devcontainer.json "build.context").
 
 # Pinned base image, the same as the Node Variant (Node 24, Debian 12). Renovate updates the digest.
-FROM node:24-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205
+FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
 
 # Exact tool versions: the single place to change them. pnpm is here only because
 # Base's installer installs and runs under it; the image holds no project toolchain.
 ARG PNPM_VERSION=11.29.0
-ARG CLAUDE_CODE_VERSION=2.1.310
+ARG CLAUDE_CODE_VERSION=2.1.340
 ARG MARKDOWNLINT_CLI2_VERSION=0.24.0
 
 # Read by the dev-container skill's verify-image to show what an update changes

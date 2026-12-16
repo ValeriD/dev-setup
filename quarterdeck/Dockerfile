@@ -3,17 +3,17 @@
 # Build context is the repository root:  docker build -f quarterdeck/Dockerfile .
 
 # Same pinned base image as variants/node/Dockerfile. scripts/check-pins.mjs fails when the two differ.
-FROM node:24-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205
+FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
 
 # Same Claude Code and pnpm pins as the Node Variant.
 ARG PNPM_VERSION=11.29.0
-ARG CLAUDE_CODE_VERSION=2.1.310
+ARG CLAUDE_CODE_VERSION=2.1.340
 # Quarterdeck extras, exact versions. Herdr and treehouse are pinned by FirstMate's own install scripts.
 ARG DOCKER_VERSION=28.1.1
 ARG DOCKER_SHA256=ff34bd799b5e4c3738a3b1a383cf4067c672add48c7203fcd003fcb0aacebc94
 ARG GH_VERSION=2.62.0
 ARG GH_SHA256=41c8b0698ad3003cb5c44bde672a1ffd5f818595abd80162fbf8cc999418446a
-ARG DEVCONTAINER_CLI_VERSION=0.89.0
+ARG DEVCONTAINER_CLI_VERSION=0.92.0
 # ValeriD/firstmate, the fork FirstMate runs from. Full commit SHA, fetched by SHA.
 ARG FIRSTMATE_COMMIT=427056c4181c41074ad24f051f79919330df0fa5
 

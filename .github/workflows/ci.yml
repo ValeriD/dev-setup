@@ -30,7 +30,7 @@ env:
   TEMPLATE_NAMESPACE: valerid/dev-setup/templates
   # Add linux/arm64 here (and a QEMU step) once it is verified to build.
   PLATFORM: linux/amd64
-  CLI_VERSION: 0.89.0
+  CLI_VERSION: 0.92.0
   TEST_IMAGE: dev-setup-node:ci
 
 jobs:
