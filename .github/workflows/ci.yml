@@ -143,13 +143,9 @@ jobs:
             --config variants/node/devcontainer.json \
             --platform "$PLATFORM" \
             --image-name "$TEST_IMAGE"
-      # Builds the Quarterdeck image after the node image so the suite starts from a warm cache.
-      # Loaded into the local daemon only; no publish job or step pushes it.
-      - name: Build the Quarterdeck image (not published)
-        if: needs.changes.outputs.quarterdeck == 'true' || needs.changes.outputs.tests == 'true' || needs.changes.outputs.image == 'true'
-        env:
-          DEV_SETUP_REVISION: ${{ github.sha }}
-        run: docker build -f quarterdeck/Dockerfile -t dev-setup-quarterdeck:ci --build-arg "REVISION=$DEV_SETUP_REVISION" .
+      # Quarterdeck and Errands suites are out of `npm test` for now (run them with
+      # `npm run test:quarterdeck` / `npm run test:errands`), so CI skips building the
+      # Quarterdeck image. To restore, build it here again and put both files back in `npm test`.
       - name: Host deps for the skill helper test
         run: |
           (cd installer && npx -y pnpm@11.29.0 install --frozen-lockfile)
