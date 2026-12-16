@@ -14,7 +14,7 @@ LABEL io.github.valerid.dev-setup.claude-code.version=${CLAUDE_CODE_VERSION} \
       io.github.valerid.dev-setup.codex.version=${CODEX_VERSION} \
       io.github.valerid.dev-setup.pnpm.version=${PNPM_VERSION}
 
-# Base OS packages (git, ca-certificates, curl, dnsmasq-base, nftables).
+# Base OS packages (git, ca-certificates, curl).
 RUN --mount=type=bind,source=base/install.sh,target=/tmp/dev-setup-base-install.sh \
     sh /tmp/dev-setup-base-install.sh packages
 
@@ -44,6 +44,7 @@ RUN --mount=type=bind,source=base,target=/tmp/dev-setup-ctx/base \
 
 USER node
 WORKDIR /workspace
+ENV GIT_CONFIG_GLOBAL=/etc/dev-setup/gitconfig
 
 # The commit this image was built from (devcontainer.json passes it from the
 # host env DEV_SETUP_REVISION; CI and tests/lib.mjs set it). Last, so a new

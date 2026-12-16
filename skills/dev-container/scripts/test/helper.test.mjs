@@ -95,10 +95,17 @@ test('render-template writes a .devcontainer that validate accepts', () => {
   const p = dir({ 'package.json': '{}' });
   const r = h(['render-template', 'node', p, '--image', IMAGE, '--option', 'patEnvVar=MY_PAT']);
   assert.equal(r.code, 0, r.err);
-  assert.deepEqual(r.doc.files.sort(), ['.devcontainer/devcontainer.json', '.devcontainer/extensions.json']);
+  assert.deepEqual(r.doc.files.sort(), [
+    '.devcontainer/devcontainer.json',
+    '.devcontainer/docker-compose.yml',
+    '.devcontainer/extensions.json',
+    '.devcontainer/generated/egress-proxy.json',
+  ]);
   const dc = readFileSync(join(p, '.devcontainer/devcontainer.json'), 'utf8');
-  assert.match(dc, /\$\{localEnv:MY_PAT\}/);
+  const compose = readFileSync(join(p, '.devcontainer/docker-compose.yml'), 'utf8');
+  assert.match(compose, /\$\{MY_PAT:-\}/);
   assert.doesNotMatch(dc, /templateOption/);
+  assert.doesNotMatch(compose, /templateOption/);
   const mf = JSON.parse(readFileSync(join(p, '.devcontainer/extensions.json'), 'utf8'));
   assert.deepEqual(mf.extensions, []);
   assert.match(mf.$schema, /extensions\.schema\.json$/);
@@ -138,7 +145,7 @@ test('render-template --replace swaps an existing .devcontainer/ for the Templat
   const r = h(['render-template', 'node', p, '--image', IMAGE, '--replace']);
   assert.equal(r.code, 0, r.err);
   assert.deepEqual(r.doc.replaced.sort(), ['.devcontainer/Dockerfile', '.devcontainer/devcontainer.json', '.devcontainer/scripts/setup.sh']);
-  assert.deepEqual(snapshot(join(p, '.devcontainer')), ['devcontainer.json', 'extensions.json']);
+  assert.deepEqual(snapshot(join(p, '.devcontainer')), ['devcontainer.json', 'docker-compose.yml', 'extensions.json', 'generated', 'generated/egress-proxy.json']);
   assert.equal(h(['validate', p]).code, 0);
 });
 
@@ -312,7 +319,7 @@ test('a domain allowed in the project manifest is reported by validate; a URL is
 test('validate passes a named secret with a ${localEnv:} remoteEnv entry and keeps the Template comments', () => {
   const p = project([stdioMcp('search', ['FOO']), { ...remoteMcp('docs', 'docs.example.com'), bearerTokenEnv: 'DOCS_TOKEN' }]);
   const text = addRemoteEnv(p, ['"FOO": "${localEnv:FOO}"', '"DOCS_TOKEN": "${localEnv:MY_DOCS_TOKEN}"']);
-  assert.match(text, /\/\/ Secrets: an Extension Manifest names/);
+  assert.match(text, /\/\/ Git identity from the host\./);
   const r = h(['validate', p]);
   assert.equal(r.code, 0, r.out);
   assert.deepEqual(r.doc.secrets, [

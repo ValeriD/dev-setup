@@ -4,14 +4,14 @@
 // only inside the container); every other project edit is the agent's,
 // followed by `validate`.
 import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { CONTAINER_WIDE, describeEntry, schema } from '../../../installer/src/index.mjs';
 import {
   allowing, countTags, covers, egressDeclarations, egressGoing, listPresets, LOCAL_ENV_REF, localEnvName, manifestProblems, readJson, readJsonc,
-  readProjectManifest, readRemoteEnv, secretDeclarations, secretsGoing, secretsNeededBy, TOP_LEVEL_EGRESS,
+  readProjectManifest, readRemoteEnv, resolveDevcontainerImage, secretDeclarations, secretsGoing, secretsNeededBy, TOP_LEVEL_EGRESS,
 } from './manifests.mjs';
 import { PROJECT, projectLayers } from './image-layers.mjs';
 import { inspect } from './inspect.mjs';
@@ -428,6 +428,8 @@ function renderTemplate([variant, dir], { image, option = [], replace }, { repo 
     const target = join(project, '.devcontainer', f.rel);
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, f.text);
+    // Sidecars like egress-proxy run as distroless nonroot (uid 65532) and need world-read on mounted config files.
+    if (f.rel.startsWith('generated/')) chmodSync(target, 0o644);
   }
   return { doc: { ok: true, dir: project, variant, options: values, files: out.map((f) => join('.devcontainer', f.rel)), replaced } };
 }
@@ -457,9 +459,21 @@ function validate([dir], _, { repo }) {
       if (value === null || typeof value !== 'object' || Array.isArray(value)) problems.push('.devcontainer/devcontainer.json must be a JSON object');
       else {
         dcRead = true;
-        image = value.image;
+        const resolved = resolveDevcontainerImage(project, value);
+        image = resolved.image;
         remoteEnv = value.remoteEnv;
-        if (typeof image !== 'string' || !DIGEST_REF.test(image)) problems.push(`.devcontainer/devcontainer.json: "image" must be digest-pinned (…@sha256:<64 hex>), got ${JSON.stringify(image)}`);
+        if (typeof image !== 'string' || !DIGEST_REF.test(image)) problems.push(`${resolved.source}: "image" must be digest-pinned (…@sha256:<64 hex>), got ${JSON.stringify(image)}`);
+        // Also scan any referenced Compose file and generated egress-proxy.json for unrendered placeholders.
+        const extraFiles = [
+          ...(typeof value.dockerComposeFile === 'string' ? [value.dockerComposeFile] : Array.isArray(value.dockerComposeFile) ? value.dockerComposeFile : []),
+          'generated/egress-proxy.json',
+        ];
+        for (const rel of extraFiles) {
+          const p = join(project, '.devcontainer', rel);
+          if (typeof rel === 'string' && existsSync(p)) {
+            for (const m of readFileSync(p, 'utf8').matchAll(PLACEHOLDER)) problems.push(`.devcontainer/${rel}: unrendered placeholder ${m[0]}`);
+          }
+        }
       }
     }
     for (const m of text.matchAll(PLACEHOLDER)) problems.push(`.devcontainer/devcontainer.json: unrendered placeholder ${m[0]}`);

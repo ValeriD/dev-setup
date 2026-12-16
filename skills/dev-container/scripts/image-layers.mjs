@@ -11,7 +11,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { validateManifest } from '../../../installer/src/index.mjs';
-import { readJson, readJsonc } from './manifests.mjs';
+import { readJson, readJsonc, resolveDevcontainerImage } from './manifests.mjs';
 
 export const IMAGE_MANIFESTS = '/opt/dev-setup/manifests';
 const BASE = 'Base';
@@ -23,12 +23,14 @@ function docker(args) {
   return { code: r.status, err: (r.stderr || r.error?.message || '').trim(), out: (r.stdout ?? '').trim() };
 }
 
-/** The `image` a project's devcontainer.json names, or null when it cannot be read. */
+/** The `image` a project's devcontainer.json (or its Compose dev service) names, or null when it cannot be read. */
 export function pinnedImage(project) {
   const file = join(project, '.devcontainer/devcontainer.json');
   if (!existsSync(file)) return null;
   const { value, errors } = readJsonc(file);
-  return !errors.length && typeof value?.image === 'string' ? value.image : null;
+  if (errors.length || !value || typeof value !== 'object') return null;
+  const { image } = resolveDevcontainerImage(project, value);
+  return typeof image === 'string' ? image : null;
 }
 
 /**

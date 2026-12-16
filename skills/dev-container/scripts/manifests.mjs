@@ -29,6 +29,57 @@ const LAYER = 'layer';
 /** Who needs a domain in a layer's top-level `egress`: the layer itself. */
 export const TOP_LEVEL_EGRESS = 'top-level egress';
 
+/** Extract `services.<service>.image` from a docker-compose YAML file without adding a YAML dependency. */
+export function readComposeServiceImage(file, service) {
+  if (!existsSync(file)) return undefined;
+  const lines = readFileSync(file, 'utf8').split(/\r?\n/);
+  let inServices = false;
+  let inTarget = false;
+  let serviceIndent = -1;
+  for (const raw of lines) {
+    const line = raw.replace(/\s+#.*$/, '');
+    if (!line.trim()) continue;
+    const indent = line.match(/^(\s*)/)[1].length;
+    if (indent === 0) {
+      inServices = /^services:\s*$/.test(line);
+      inTarget = false;
+      continue;
+    }
+    if (!inServices) continue;
+    if (!inTarget) {
+      const m = line.match(/^(\s+)([A-Za-z0-9_.-]+):\s*$/);
+      if (m && m[2] === service) {
+        inTarget = true;
+        serviceIndent = m[1].length;
+      }
+      continue;
+    }
+    if (indent <= serviceIndent) {
+      inTarget = false;
+      continue;
+    }
+    const img = line.match(/^\s+image:\s*['"]?(\S+?)['"]?\s*$/);
+    if (img) return img[1];
+  }
+  return undefined;
+}
+
+/** Resolve the dev container's image from devcontainer.json (`image` or `dockerComposeFile` + `service`). */
+export function resolveDevcontainerImage(project, dcValue) {
+  if (typeof dcValue?.image === 'string') return { image: dcValue.image, source: '.devcontainer/devcontainer.json' };
+  const composeFiles = typeof dcValue?.dockerComposeFile === 'string'
+    ? [dcValue.dockerComposeFile]
+    : Array.isArray(dcValue?.dockerComposeFile) ? dcValue.dockerComposeFile.filter((f) => typeof f === 'string') : [];
+  if (composeFiles.length && typeof dcValue?.service === 'string') {
+    for (const rel of composeFiles) {
+      const img = readComposeServiceImage(join(project, '.devcontainer', rel), dcValue.service);
+      if (img !== undefined) return { image: img, source: `.devcontainer/${rel}` };
+    }
+    return { image: undefined, source: `.devcontainer/${composeFiles[0]}` };
+  }
+  return { image: undefined, source: '.devcontainer/devcontainer.json' };
+}
+
 /** A project's devcontainer.json `remoteEnv` object, or null when it is missing or unreadable. */
 export function readRemoteEnv(project) {
   const file = join(project, '.devcontainer/devcontainer.json');

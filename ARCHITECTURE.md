@@ -6,11 +6,14 @@ What exists now, one row per module. The code is the detail; this page says wher
 
 ```
 extensions/base.json ─┐
-variants/node/        ├─ image build ─► ghcr.io/valerid/dev-setup/node ◄── Template (templates/node/)
-installer/  ──────────┘   (Base + Variant layers baked in)                  │
-                                                                            ▼
-                               Consuming Project: .devcontainer/ + extensions.json (Project layer,
-                               installed by base/egress/start.sh at every container start)
+variants/node/        ├─ image build ─► ghcr.io/valerid/dev-setup/node ◄──┐
+installer/  ──────────┘   (Base + Variant layers baked in)                ├─ Template (templates/node/)
+egress-proxy/ ────────── image build ─► ghcr.io/valerid/dev-setup/egress-proxy ◄┘
+                                                                          │
+                                                                          ▼
+                               Consuming Project: .devcontainer/docker-compose.yml (rootless dev on
+                               --internal sandbox-net + egress-proxy bridging to egress-net) +
+                               generated/egress-proxy.json + extensions.json
 
 skills/dev-container/ (host) ─► writes a project's .devcontainer/, reads this repo and the image
 ```
@@ -21,15 +24,15 @@ Dependency direction: the Template references the image, never the reverse. The 
 
 | Module | Where | Owns | Rules that aren't obvious |
 |---|---|---|---|
-| Base material | `base/` | Files copied to root-owned system paths: Agent policy (`claude/`, `codex/`), yolo wrappers, host-credential scrubbing (`vscode/`, `git/`), egress start-up (`egress/`), missing-secret warning (`mcp/`) | `egress/start.sh` runs as root at start: it locks the Base allowlist, installs the Project layer, then re-locks with the full allowlist. On any failure it stops the container (fail closed). `wait-ready.sh` exists because `devcontainer up` doesn't wait for the entrypoint. |
+| Base material | `base/` | Files copied to root-owned system paths: Agent policy (`claude/`, `codex/`), yolo wrappers, host-credential scrubbing (`vscode/`), read-only git proxy routing (`git/`), missing-secret warning (`mcp/`), `post-start.sh` | `git/gitconfig` rewrites `https://github.com/` to `http://egress-proxy:8080/github/` with no credential helper, so `dev` holds zero real PATs. `post-start.sh` runs as `node` (zero root start-up step, zero `dnsmasq`/`nftables`). |
 | Egress Proxy | `egress-proxy/` (`config.go`, `sni.go`, `proxy.go`, `main.go`, `Dockerfile`) | Standalone Go L7 HTTPS `CONNECT` allowlist (`:3128`) and path-scoped Named Secret injection listener (`:8080`, `/healthz`) | Zero external Go deps; distroless nonroot image. Peeks TLS `ClientHello` SNI before dialling upstream and rejects port 80, raw IPs, and SNI mismatches. Strips incoming auth and injects real Named Secrets from its own env (ADR 0006). |
 | Extension installer | `installer/` (`src/index.mjs`, `src/cli.mjs`), schema `installer/extensions.schema.json`, layers `extensions/base.json`, `variants/node/extensions.json` | Validates Extension Manifests, fetches by exact SHA, merges layers, installs skills, Claude plugins and hooks, and MCP servers, and writes the egress allowlist and the secret-name list | Build mode installs the Base and Variant layers into the image. Start mode validates all layers but installs only the Project layer, with no state file: recreating the container is the uninstall. It writes secret names only, never values (ADR 0004). Codex plugins and hooks are unsupported. |
-| Node Variant | `variants/node/` | `Dockerfile` (the only place that pins the base digest, pnpm, Claude Code and Codex) and the build-time `devcontainer.json` that becomes image metadata | Most hardening lives in image metadata (`devcontainer.metadata`), so it ships with the image and each project's Template copy stays small. pnpm policy: ADR 0001. |
-| Node Template | `templates/node/` | Only what image metadata can't carry: `--cap-drop=ALL`, limits, read-only mounts, `remoteEnv` for the token and git identity, a starter `extensions.json` | CI rewrites the `image` option default to the published digest. |
-| Acceptance suite | `tests/` (`lib.mjs`, `global-setup.mjs`, one file per area) | `npm test`: builds the image once per run, starts real containers and probes them as `node` | Teardown removes only what the run labelled or created; no prune, ever (`cleanup.test.mjs` proves it). The `@devcontainers/cli` pin lives in `tests/lib.mjs` and must match `ci.yml` and the skill (ci-efficiency 08). |
+| Node Variant | `variants/node/` | `Dockerfile` (the only place that pins the base digest, pnpm, Claude Code and Codex) and the build-time `devcontainer.json` that becomes image metadata | Runs as `node` with zero added capabilities (`containerUser: node`, `no-new-privileges`). `GIT_CONFIG_GLOBAL=/etc/dev-setup/gitconfig` is baked into both Dockerfile `ENV` and image metadata. pnpm policy: ADR 0001. |
+| Node Template | `templates/node/` | 2-container Compose stack (`docker-compose.yml`, `devcontainer.json`, starter `generated/egress-proxy.json`, `extensions.json`) | `dev` sits exclusively on `--internal` `sandbox-net` (`cap_drop: [ALL]`, `no-new-privileges`, limits, 4 RO overlays, `DEV_SETUP_GITHUB_PAT=proxy-managed`); real PAT is expanded from host env into `egress-proxy` only. `render-template` writes `generated/` files mode `0644` for distroless nonroot. |
+| Acceptance & smoke tests | `tests/` (`compose-template.test.mjs`, `compose-smoke.test.mjs`, `lib.mjs`, `global-setup.mjs`, one file per area) | Tier 1 contract tests (`compose-template.test.mjs`, `pins.test.mjs`, `renovate.test.mjs`), Tier 2/3 scoped Compose smoke test (`compose-smoke.test.mjs` proving INV-1..INV-6 & INV-9), and legacy acceptance tests | Follow `docs/agents/testing.md`: never run full `npm test` during scoped work. Teardown removes only what the run created; no prune, ever (`cleanup.test.mjs` proves it). The `@devcontainers/cli` pin lives in `tests/lib.mjs` and must match `ci.yml` and the skill (ci-efficiency 08). |
 | CI/release | `.github/workflows/ci.yml`, `scripts/check-pins.mjs`, `renovate.json` | The `changes` job picks which jobs run. The image is built and tested once, then that same image is published, signed and attested. The Template is published after it. | The job that runs tests never gets `id-token` or registry write access. After the Template publish, a guard fails the run unless `node:latest` is still the image. Every `uses:` needs a full SHA and every base image a digest. |
 
-Egress details: ADR 0002. VS Code trade-offs: ADR 0003.
+Egress Proxy & secret injection: ADR 0006 (supersedes ADR 0002). VS Code trade-offs: ADR 0003.
 
 ## dev-container host skill
 

@@ -3,7 +3,7 @@
 #
 # Subcommands:
 #   packages
-#       Install Base OS packages (git, ca-certificates, curl, dnsmasq-base, nftables).
+#       Install Base OS packages (git, ca-certificates, curl).
 #   setup --user USER --variant NAME --base-dir DIR --installer-dir DIR \
 #         --base-manifest FILE --variant-manifest FILE
 #       Install Base material, Extension Installer, Base+Variant manifests,
@@ -17,7 +17,7 @@ usage() {
 
 install_packages() {
   apt-get update
-  apt-get install -y --no-install-recommends git ca-certificates curl dnsmasq-base nftables
+  apt-get install -y --no-install-recommends git ca-certificates curl
   rm -rf /var/lib/apt/lists/*
 }
 
@@ -42,16 +42,15 @@ install_setup() {
 
   # Base material: root-owned policy files, scripts, and wrappers at fixed system paths.
   mkdir -p /usr/local/bin /opt/dev-setup/manifests /opt/dev-setup/mcp /opt/dev-setup/installer \
-    /etc/codex /etc/dev-setup /etc/profile.d /usr/local/share/egress /usr/local/share/dev-setup
+    /etc/codex /etc/dev-setup /etc/profile.d /usr/local/share/dev-setup
   cp "$base_dir"/bin/* /usr/local/bin/
   cp "$base_dir/claude/managed-settings.json" /opt/dev-setup/claude-policy.json
   cp "$base_dir/codex/config.toml" /etc/codex/config.toml
-  cp "$base_dir"/egress/* /usr/local/share/egress/
   cp "$base_dir/mcp/check-secrets.sh" /usr/local/share/dev-setup/check-secrets.sh
   cp "$base_dir/post-start.sh" /usr/local/share/dev-setup/post-start.sh
 
   # Host-credential isolation: VS Code bridge scrubber (profile.d + bash.bashrc hook)
-  # and read-only git config pointing at the PAT-only credential helper.
+  # and read-only git config routing GitHub HTTPS through egress-proxy (ADR-0006).
   cp "$base_dir/vscode/dev-setup-scrub.sh" /etc/profile.d/dev-setup-scrub.sh
   cp "$base_dir/git/gitconfig" /etc/dev-setup/gitconfig
   if [ -f /etc/bash.bashrc ] && ! grep -q '/etc/profile.d/dev-setup-scrub.sh' /etc/bash.bashrc; then
@@ -88,12 +87,11 @@ install_setup() {
   chown "${dev_user}:${dev_user}" "$dev_home/.claude" "$dev_home/.codex"
 
   # Normalize permissions in a single pass and strip all setuid/setgid bits.
-  chmod 755 /usr/local/bin/claude-yolo /usr/local/bin/codex-yolo /usr/local/bin/git-credential-dev-setup \
-    /usr/local/share/dev-setup/check-secrets.sh /usr/local/share/dev-setup/post-start.sh \
-    /usr/local/share/egress/*.sh
+  chmod 755 /usr/local/bin/claude-yolo /usr/local/bin/codex-yolo \
+    /usr/local/share/dev-setup/check-secrets.sh /usr/local/share/dev-setup/post-start.sh
   chmod 644 /etc/profile.d/dev-setup-scrub.sh /etc/dev-setup/gitconfig
   chmod -R u=rwX,go=rX /etc/claude-code /etc/codex /etc/dev-setup \
-    /usr/local/share/egress /usr/local/share/dev-setup /opt/dev-setup
+    /usr/local/share/dev-setup /opt/dev-setup
   find / -xdev -type f \( -perm -4000 -o -perm -2000 \) -exec chmod a-s {} +
   ! find / -xdev -type f \( -perm -4000 -o -perm -2000 \) | grep -q .
 }
