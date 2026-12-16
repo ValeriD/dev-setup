@@ -67,6 +67,10 @@ test('SC-17: a stdio server is pre-installed, listed by both Agents and runs wit
   assert.equal(i.code, 0, i.err);
   assert.ok(dx('root', 'grep -x example.com /tmp/allow').out, 'remote egress domain reaches the allowlist');
 
+  // Claude Code 2.1.340+ starts MCP servers only in a trusted folder, so trust /tmp as a person
+  // would by opening `claude` there once (merged into the existing config, not replacing it).
+  const trust = dx('node', `node -e 'const fs=require("fs"),f=(process.env.CLAUDE_CONFIG_DIR||process.env.HOME)+"/.claude.json";let c={};try{c=JSON.parse(fs.readFileSync(f,"utf8"))}catch{}c.projects={...c.projects,"/tmp":{...(c.projects||{})["/tmp"],hasTrustDialogAccepted:true}};fs.writeFileSync(f,JSON.stringify(c))'`);
+  assert.equal(trust.code, 0, trust.err);
   const claude = dx('node', `cd /tmp && FX_TOKEN=${FAKE} T09_DOCS_TOKEN=${FAKE} claude mcp list 2>&1`);
   assert.match(claude.out, /fx: node \/opt\/dev-setup\/mcp\/fx\/node_modules\/fx-mcp\/server\.mjs/, 'Claude lists the stdio server at its pre-installed path');
   assert.match(claude.out, /docs: https:\/\/example\.com\/mcp/, 'Claude lists the remote server');
