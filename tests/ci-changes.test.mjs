@@ -119,7 +119,7 @@ test('shared inputs (base/, kits/, .dockerignore, extensions/, installer/) trigg
   });
 });
 
-test('sidecar changes trigger only that sidecar publish plus variant tests', () => {
+test('sidecar changes trigger that sidecar publish, variant tests, and (for egress-proxy) template republish', () => {
   withVariants(['node', 'python'], (variantsDir) => {
     const ep = runChanges({
       EVENT_NAME: 'push',
@@ -131,7 +131,8 @@ test('sidecar changes trigger only that sidecar publish plus variant tests', () 
     assert.equal(ep.has_publish_sidecars, 'true');
     assert.deepEqual(ep.test_variants, ['node', 'python']);
     assert.deepEqual(ep.publish_variants, []);
-    assert.deepEqual(ep.template_variants, []);
+    assert.deepEqual(ep.template_variants, ['node', 'python']);
+    assert.equal(ep.has_template_variants, 'true');
 
     const gw = runChanges({
       EVENT_NAME: 'push',
@@ -142,21 +143,25 @@ test('sidecar changes trigger only that sidecar publish plus variant tests', () 
     assert.deepEqual(gw.publish_sidecars, ['mcp-gateway']);
     assert.deepEqual(gw.test_variants, ['node', 'python']);
     assert.deepEqual(gw.publish_variants, []);
+    assert.deepEqual(gw.template_variants, []);
   });
 });
 
 test('scripts/, tests/, skills/dev-container/, .github/, renovate.json, package.json run tests only', () => {
-  for (const file of ['scripts/check-pins.sh', 'tests/pins.test.mjs', 'skills/dev-container/scripts/commands.mjs', '.github/workflows/ci.yml', 'renovate.json', 'package.json']) {
-    const r = runChanges({
-      EVENT_NAME: 'push',
-      REF: 'refs/heads/main',
-      CHANGED_FILES: file,
-    });
-    assert.deepEqual(r.test_variants, ['node'], file);
-    assert.deepEqual(r.publish_variants, [], file);
-    assert.deepEqual(r.template_variants, [], file);
-    assert.deepEqual(r.publish_sidecars, [], file);
-  }
+  withVariants(['node', 'python'], (variantsDir) => {
+    for (const file of ['scripts/check-pins.sh', 'tests/pins.test.mjs', 'skills/dev-container/scripts/commands.mjs', '.github/workflows/ci.yml', 'renovate.json', 'package.json']) {
+      const r = runChanges({
+        EVENT_NAME: 'push',
+        REF: 'refs/heads/main',
+        VARIANTS_DIR: variantsDir,
+        CHANGED_FILES: file,
+      });
+      assert.deepEqual(r.test_variants, ['node', 'python'], file);
+      assert.deepEqual(r.publish_variants, [], file);
+      assert.deepEqual(r.template_variants, [], file);
+      assert.deepEqual(r.publish_sidecars, [], file);
+    }
+  });
 });
 
 test('pull_request never sets publish or template outputs', () => {
@@ -176,19 +181,24 @@ test('pull_request never sets publish or template outputs', () => {
 });
 
 test('schedule, workflow_dispatch, and missing/all-zero base treat everything as changed', () => {
-  for (const env of [
-    { EVENT_NAME: 'schedule', REF: 'refs/heads/main' },
-    { EVENT_NAME: 'workflow_dispatch', REF: 'refs/heads/main' },
-    { EVENT_NAME: 'push', REF: 'refs/heads/main', BEFORE: '0000000000000000000000000000000000000000' },
-    { EVENT_NAME: 'push', REF: 'refs/heads/main', BEFORE: '' },
-  ]) {
-    const r = runChanges(env);
-    assert.deepEqual(r.test_variants, ['node']);
-    assert.deepEqual(r.publish_variants, ['node']);
-    assert.deepEqual(r.template_variants, ['node']);
-    assert.deepEqual(r.publish_sidecars, ['egress-proxy', 'mcp-gateway']);
-    assert.equal(r.has_publish_sidecars, 'true');
-  }
+  withVariants(['node', 'python'], (variantsDir) => {
+    for (const env of [
+      { EVENT_NAME: 'schedule', REF: 'refs/heads/main', VARIANTS_DIR: variantsDir },
+      { EVENT_NAME: 'workflow_dispatch', REF: 'refs/heads/main', VARIANTS_DIR: variantsDir },
+      { EVENT_NAME: 'push', REF: 'refs/heads/main', BEFORE: '0000000000000000000000000000000000000000', VARIANTS_DIR: variantsDir },
+      { EVENT_NAME: 'push', REF: 'refs/heads/main', BEFORE: '', VARIANTS_DIR: variantsDir },
+    ]) {
+      const r = runChanges(env);
+      assert.deepEqual(r.test_variants, ['node', 'python']);
+      assert.deepEqual(r.publish_variants, ['node', 'python']);
+      assert.deepEqual(r.template_variants, ['node', 'python']);
+      assert.deepEqual(r.publish_sidecars, ['egress-proxy', 'mcp-gateway']);
+      assert.equal(r.has_publish_sidecars, 'true');
+    }
+  });
+  // Default VARIANTS_DIR discovers real repo variants (at least node).
+  const repoRun = runChanges({ EVENT_NAME: 'schedule', REF: 'refs/heads/main' });
+  assert.ok(repoRun.test_variants.includes('node'));
 });
 
 test('writes outputs to GITHUB_OUTPUT when set', () => {

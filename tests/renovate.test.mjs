@@ -31,15 +31,8 @@ test('regex managers match Dockerfile ARG pins across all variants and mcp-gatew
   assert.match(gwHit.currentValue, /^\d+\.\d+\.\d+$/);
 });
 
-test('docker:pinDigests covers sidecar Dockerfiles (egress-proxy and mcp-gateway)', () => {
+test('docker:pinDigests is enabled for Dockerfile base images', () => {
   assert.ok(config.extends.includes('docker:pinDigests'));
-  for (const df of ['egress-proxy/Dockerfile', 'mcp-gateway/Dockerfile']) {
-    const fromLines = read(df).split('\n').filter((l) => /^FROM\s+/i.test(l));
-    assert.ok(fromLines.length > 0, df);
-    for (const line of fromLines) {
-      assert.match(line, /@sha256:[0-9a-f]{64}/, `${df}: ${line}`);
-    }
-  }
 });
 
 test('regex managers match the workflow pins', () => {

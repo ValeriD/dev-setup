@@ -80,6 +80,7 @@ jobs:
       - run: npx -y pnpm@11.0.0 install --frozen-lockfile
         working-directory: skills/dev-container/scripts
       - run: npm run test:skill
+      - run: node --test tests/agent-kits.test.mjs tests/reference-kits.test.mjs tests/compose-template.test.mjs
 
   # Builds each changed Variant image once, runs the acceptance suite against
   # that exact image, and hands it to the publish job as a zstd tarball.

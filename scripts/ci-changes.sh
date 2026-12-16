@@ -137,6 +137,7 @@ if [ "$everything" = true ]; then
   changed_sidecars=$all_sidecars
 else
   all_img=false
+  all_tpl=false
   all_tst=false
   old_ifs=$IFS
   IFS='
@@ -166,15 +167,14 @@ else
           tst_variants=$(add_unique "$v" "$tst_variants")
         fi
         ;;
-      egress-proxy/*)
-        if in_list "egress-proxy" "$all_sidecars"; then
-          changed_sidecars=$(add_unique "egress-proxy" "$changed_sidecars")
+      egress-proxy/*|mcp-gateway/*)
+        s=${f%%/*}
+        if in_list "$s" "$all_sidecars"; then
+          changed_sidecars=$(add_unique "$s" "$changed_sidecars")
         fi
-        all_tst=true
-        ;;
-      mcp-gateway/*)
-        if in_list "mcp-gateway" "$all_sidecars"; then
-          changed_sidecars=$(add_unique "mcp-gateway" "$changed_sidecars")
+        # Templates pin egressProxyImage.default, so an egress-proxy change republishes Templates.
+        if [ "$s" = "egress-proxy" ]; then
+          all_tpl=true
         fi
         all_tst=true
         ;;
@@ -188,6 +188,9 @@ else
 
   if [ "$all_img" = true ]; then
     img_variants=$all_variants
+    tpl_variants=$all_variants
+  fi
+  if [ "$all_tpl" = true ]; then
     tpl_variants=$all_variants
   fi
   if [ "$all_tst" = true ]; then
