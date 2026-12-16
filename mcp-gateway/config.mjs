@@ -16,7 +16,7 @@ const EXACT_SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-
 const ENV_NAME_RE = /^[A-Z_][A-Z0-9_]*$/;
 const NPM_PKG_RE = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
 
-const ALLOWED_SERVER_KEYS = new Set(['name', 'source', 'env', 'args']);
+const ALLOWED_SERVER_KEYS = new Set(['name', 'source', 'env']);
 const ALLOWED_SOURCE_KEYS = new Set(['npm', 'version']);
 
 export function validateConfig(raw) {
@@ -82,19 +82,10 @@ export function validateConfig(raw) {
       }
     }
 
-    const args = [];
-    if (s.args !== undefined) {
-      if (!Array.isArray(s.args) || !s.args.every((a) => typeof a === 'string')) {
-        throw new Error(`${prefix} ("${s.name}").args must be an array of strings`);
-      }
-      args.push(...s.args);
-    }
-
     servers.push({
       name: s.name,
       source: { npm: s.source.npm, version: s.source.version },
       env,
-      args,
     });
   }
 

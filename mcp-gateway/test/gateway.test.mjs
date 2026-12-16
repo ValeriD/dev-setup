@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loadConfig, validateConfig, resolveBinPath, PNPM_POLICY } from '../config.mjs';
+import { loadConfig, validateConfig, resolveBinPath } from '../config.mjs';
 import { installGatewayServers } from '../install.mjs';
 import { createGatewayServer } from '../bridge.mjs';
 
@@ -100,7 +100,7 @@ rl.on('line', (line) => {
 test('validateConfig accepts valid pinned config and rejects invalid or unpinned configs (INV-8)', () => {
   const valid = validateConfig({
     servers: [
-      { name: 'playwright', source: { npm: '@playwright/mcp', version: '0.0.42' }, env: ['PW_TEST_CONNECT_WS_ENDPOINT'], args: ['--headless'] },
+      { name: 'playwright', source: { npm: '@playwright/mcp', version: '0.0.42' }, env: ['PW_TEST_CONNECT_WS_ENDPOINT'] },
     ],
   });
   assert.equal(valid.servers.length, 1);
@@ -156,14 +156,17 @@ test('installGatewayServers enforces ADR-0001 pnpm policy and skips reinstall wh
       makeFakeMcpPackage(mcpRoot, 'demo', npm, version, ECHO_SERVER_SCRIPT);
     };
 
-    const servers = [{ name: 'demo', source: { npm: '@acme/demo', version: '1.2.3' }, env: [], args: [] }];
+    const servers = [{ name: 'demo', source: { npm: '@acme/demo', version: '1.2.3' }, env: [] }];
     const first = installGatewayServers(servers, { mcpRoot, execFile: fakeExec });
     assert.equal(calls.length, 1);
     assert.equal(calls[0].cmd, 'pnpm');
     assert.deepEqual(calls[0].args, ['add', '--save-exact', '--ignore-workspace', '@acme/demo@1.2.3']);
-    for (const [k, v] of Object.entries(PNPM_POLICY)) {
-      assert.equal(calls[0].env[k], v, `missing ADR-0001 policy ${k}`);
-    }
+    // Assert ADR-0001 supply-chain policy literals directly (independent of production constant).
+    assert.equal(calls[0].env.pnpm_config_minimum_release_age, '10080');
+    assert.equal(calls[0].env.pnpm_config_minimum_release_age_strict, 'true');
+    assert.equal(calls[0].env.pnpm_config_trust_policy, 'no-downgrade');
+    assert.equal(calls[0].env.pnpm_config_strict_dep_builds, 'true');
+    assert.equal(calls[0].env.pnpm_config_block_exotic_subdeps, 'true');
     assert.equal(first[0].cached, false);
 
     // Second call with the same exact version must reuse cache without invoking pnpm.
@@ -173,7 +176,7 @@ test('installGatewayServers enforces ADR-0001 pnpm policy and skips reinstall wh
 
     // Changing the pinned version triggers a fresh pnpm install.
     const upgraded = installGatewayServers(
-      [{ name: 'demo', source: { npm: '@acme/demo', version: '1.2.4' }, env: [], args: [] }],
+      [{ name: 'demo', source: { npm: '@acme/demo', version: '1.2.4' }, env: [] }],
       { mcpRoot, execFile: fakeExec },
     );
     assert.equal(calls.length, 2);
@@ -188,7 +191,7 @@ test('HTTP/SSE bridge proxies JSON-RPC calls, notifications, concurrency, SSE, e
   const binPath = makeFakeMcpPackage(mcpRoot, 'echo', '@test/echo', '1.0.0', ECHO_SERVER_SCRIPT);
 
   const gw = createGatewayServer(
-    [{ name: 'echo', binPath, args: [], env: ['ALLOWED_VAR'] }],
+    [{ name: 'echo', binPath, env: ['ALLOWED_VAR'] }],
     {
       baseEnv: {
         PATH: process.env.PATH,
@@ -197,6 +200,7 @@ test('HTTP/SSE bridge proxies JSON-RPC calls, notifications, concurrency, SSE, e
         UNDECLARED_HOST_SECRET: 'super-secret-must-not-leak',
       },
       requestTimeoutMs: 5000,
+      maxBodyBytes: 4096,
     },
   );
 
@@ -300,6 +304,10 @@ test('HTTP/SSE bridge proxies JSON-RPC calls, notifications, concurrency, SSE, e
     // 8. Unknown server -> 404, malformed JSON -> 400, oversized body -> 413, DELETE -> 204
     assert.equal((await fetch(`${baseUrl}/mcp/unknown`, { method: 'POST', body: '{}' })).status, 404);
     assert.equal((await fetch(`${baseUrl}/mcp/echo`, { method: 'POST', body: '{bad' })).status, 400);
+    assert.equal(
+      (await fetch(`${baseUrl}/mcp/echo`, { method: 'POST', body: 'x'.repeat(5000) })).status,
+      413,
+    );
     assert.equal((await fetch(`${baseUrl}/mcp/echo`, { method: 'DELETE' })).status, 204);
 
     // 9. Crash recovery: child exit returns 502, next request respawns cleanly

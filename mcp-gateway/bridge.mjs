@@ -50,7 +50,7 @@ class StdioMcpProcess {
       return this.child;
     }
 
-    const child = spawn(process.execPath, [this.spec.binPath, ...(this.spec.args ?? [])], {
+    const child = spawn(process.execPath, [this.spec.binPath], {
       env: buildChildEnv(this.spec.env ?? [], this.baseEnv),
       stdio: ['pipe', 'pipe', 'pipe'],
     });

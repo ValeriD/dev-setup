@@ -51,7 +51,6 @@ export function installGatewayServers(servers, { mcpRoot, execFile = execFileSyn
     resolved.push({
       name: entry.name,
       binPath,
-      args: entry.args ?? [],
       env: entry.env ?? [],
       cached,
     });

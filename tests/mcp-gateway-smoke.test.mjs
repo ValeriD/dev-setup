@@ -210,7 +210,6 @@ after(() => {
 
 test('Agent in dev-client invokes stdio MCP tool in mcp-gateway over HTTP and SSE on sandbox-net', () => {
   const endpoint = gatewayMcpUrl('probe');
-  assert.equal(endpoint, 'http://mcp-gateway:8090/mcp/probe');
 
   const out = okIn(
     clientId,

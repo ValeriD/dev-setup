@@ -8,15 +8,14 @@ What exists now, one row per module. The code is the detail; this page says wher
 extensions/base.json ─┐
 variants/node/        ├─ image build ─► ghcr.io/valerid/dev-setup/node ◄──┐
 installer/  ──────────┘   (Base + Variant layers baked in)                ├─ Template (templates/node/)
-egress-proxy/ ────────── image build ─► ghcr.io/valerid/dev-setup/egress-proxy ◄┤
-mcp-gateway/  ────────── image build ─► ghcr.io/valerid/dev-setup/mcp-gateway ◄─┘ (optional: only when stdio MCPs exist)
+egress-proxy/ ────────── image build ─► ghcr.io/valerid/dev-setup/egress-proxy ◄┘
                                                                           │
                                                                           ▼
                                Consuming Project: .devcontainer/docker-compose.yml (rootless dev on
-                               --internal sandbox-net + egress-proxy bridging to egress-net +
-                               optional mcp-gateway on sandbox-net) + generated/egress-proxy.json +
-                               optional generated/mcp-gateway.json + extensions.json
+                               --internal sandbox-net + egress-proxy bridging to egress-net) +
+                               generated/egress-proxy.json + extensions.json
 
+mcp-gateway/  ────────── standalone sidecar image & runtime (not yet wired into templates/node/ or CI)
 skills/dev-container/ (host) ─► writes a project's .devcontainer/, reads this repo and the image
 ```
 
