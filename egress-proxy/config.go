@@ -94,25 +94,21 @@ func (a AuthConfig) Validate() error {
 
 // BuildHeader constructs the upstream auth header name and value from the Egress Proxy's environment.
 func (a AuthConfig) BuildHeader(lookupEnv func(string) (string, bool)) (string, string, bool) {
+	envName := a.SecretEnv()
+	if envName == "" {
+		return "", "", false
+	}
+	secret, ok := lookupEnv(envName)
+	if !ok || secret == "" {
+		return "", "", false
+	}
 	switch a.Type {
 	case "bearer":
-		tok, ok := lookupEnv(a.TokenEnv)
-		if !ok || tok == "" {
-			return "", "", false
-		}
-		return "Authorization", "Bearer " + tok, true
+		return "Authorization", "Bearer " + secret, true
 	case "basic":
-		pass, ok := lookupEnv(a.PasswordEnv)
-		if !ok || pass == "" {
-			return "", "", false
-		}
-		return "Authorization", "Basic " + base64.StdEncoding.EncodeToString([]byte(a.Username+":"+pass)), true
+		return "Authorization", "Basic " + base64.StdEncoding.EncodeToString([]byte(a.Username+":"+secret)), true
 	case "header":
-		tok, ok := lookupEnv(a.TokenEnv)
-		if !ok || tok == "" {
-			return "", "", false
-		}
-		return http.CanonicalHeaderKey(a.Header), tok, true
+		return http.CanonicalHeaderKey(a.Header), secret, true
 	default:
 		return "", "", false
 	}

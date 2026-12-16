@@ -483,8 +483,14 @@ func TestStatusEndpoint(t *testing.T) {
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("expected 200, got %d", resp.StatusCode)
 		}
-		if strings.TrimSpace(string(body)) != `{"missingSecrets":[]}` {
-			t.Fatalf("expected exact empty array JSON, got %s", string(body))
+		var payload struct {
+			MissingSecrets []string `json:"missingSecrets"`
+		}
+		if err := json.Unmarshal(body, &payload); err != nil {
+			t.Fatalf("invalid JSON %q: %v", string(body), err)
+		}
+		if payload.MissingSecrets == nil || len(payload.MissingSecrets) != 0 {
+			t.Fatalf("expected non-nil empty missingSecrets array, got %#v (%s)", payload.MissingSecrets, string(body))
 		}
 	})
 }
