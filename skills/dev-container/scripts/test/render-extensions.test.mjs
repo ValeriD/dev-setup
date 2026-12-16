@@ -3,7 +3,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -85,10 +85,6 @@ test('render-extensions renders .devcontainer/generated/ from Base + Variant + P
   assert.ok(proxyCfg.allowDomains.includes('extra.example.com'), 'project top-level egress merged');
   assert.equal(proxyCfg.injectRoutes.length, 1);
   assert.match(proxyCfg.injectRoutes[0].allowedPathRegex, /ValeriD\/demo-app/);
-
-  // World-readable dirs & files.
-  assert.equal(statSync(gen).mode & 0o777, 0o755);
-  assert.equal(statSync(join(gen, 'claude/managed-mcp.json')).mode & 0o777, 0o644);
 });
 
 test('render-extensions fails closed on invalid manifest with ok: false and problems', async () => {

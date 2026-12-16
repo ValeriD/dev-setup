@@ -4,10 +4,11 @@
 // SHA, plus root-owned hook scripts. The result is a managed-settings fragment:
 // the image layer renders it into the base file, the project layer into a
 // managed-settings.d drop-in (Claude unions lists and merges these keys).
-import { readFileSync, mkdirSync, writeFileSync, existsSync, rmSync, chmodSync, copyFileSync, renameSync, statSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { readFileSync, mkdirSync, writeFileSync, existsSync, rmSync, chmodSync, copyFileSync, statSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { describeEntry, ManifestError } from './validate.mjs';
 import { fetchBySha, repoUrl, copyTree, pathInCheckout } from './fetch.mjs';
+import { writeAtomic } from './files.mjs';
 
 const SHA = /^[0-9a-f]{40}$/;
 const GITHUB_URL = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?\/?$/;
@@ -162,9 +163,5 @@ export function installClaude(entries, { layer, marketplaces, hooks, containerMa
 
 /** Write JSON atomically (world-readable regardless of umask). */
 export function writeJson(file, value) {
-  mkdirSync(dirname(file), { recursive: true });
-  const tmp = `${file}.tmp`;
-  writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n');
-  chmodSync(tmp, 0o644);
-  renameSync(tmp, file);
+  writeAtomic(file, JSON.stringify(value, null, 2) + '\n');
 }

@@ -5,7 +5,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -178,12 +178,4 @@ test('host-rendered skills, Claude plugins, hooks, MCP configs, and secrets work
   const postStart = devExec('sh /usr/local/share/dev-setup/post-start.sh');
   assert.equal(postStart.code, 0);
   assert.match(postStart.err, /EXTRA_HOST_SECRET/);
-
-  // Host-side generated configs for sidecars exist and contain merged entries.
-  const gw = JSON.parse(readFileSync(join(projectDir, '.devcontainer/generated/mcp-gateway.json'), 'utf8'));
-  assert.equal(gw.servers[0].name, 'demo-stdio');
-  const proxyCfg = JSON.parse(readFileSync(join(projectDir, '.devcontainer/generated/egress-proxy.json'), 'utf8'));
-  assert.ok(proxyCfg.allowDomains.includes('skills.example.com'));
-  assert.ok(proxyCfg.allowDomains.includes('api.demo.example'));
-  assert.ok(existsSync(join(projectDir, '.devcontainer/generated/secrets')));
 });

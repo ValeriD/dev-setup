@@ -225,8 +225,6 @@ const MANAGED_HOST_ENTRIES = ['claude', 'codex', 'marketplaces', 'hooks', 'egres
  *   egressProxyBase?: { allowDomains?: string[], injectRoutes?: object[] },
  *   gatewayUrl?: string,
  *   gitBase?: string,
- *   containerMarketplaces?: string,
- *   containerHooks?: string,
  * }} opts
  */
 export function renderHostExtensions({
@@ -237,8 +235,6 @@ export function renderHostExtensions({
   egressProxyBase,
   gatewayUrl = DEFAULT_MCP_GATEWAY_URL,
   gitBase = DEFAULT_GIT_BASE,
-  containerMarketplaces = SYSTEM_PATHS.marketplaces,
-  containerHooks = SYSTEM_PATHS.hooks,
 }) {
   // 1. Validate and merge all layers before touching the filesystem.
   const merged = mergeLayers(loadLayers(manifests));
@@ -270,8 +266,8 @@ export function renderHostExtensions({
       layer: 'host',
       marketplaces,
       hooks,
-      containerMarketplaces,
-      containerHooks,
+      containerMarketplaces: SYSTEM_PATHS.marketplaces,
+      containerHooks: SYSTEM_PATHS.hooks,
       gitBase,
     });
     writeJson(join(claudeDir, 'managed-settings.json'), { ...policy, ...claude.settings });
