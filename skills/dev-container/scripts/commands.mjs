@@ -501,6 +501,7 @@ function renderExtensions([dir], { variant: explicitVariant, 'agent-kits': agent
       claudePolicy: join(repo, 'kits/claude/managed-settings.json'),
       codexConfigBase: join(repo, 'kits/codex/config.toml'),
       egressProxyBase,
+      agents: agentKits,
       extraEgress,
       ...(gatewayUrl ? { gatewayUrl } : {}),
       ...(gitBase ? { gitBase } : {}),

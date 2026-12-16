@@ -113,12 +113,14 @@ test('render-extensions --agent-kits selects only the chosen Agent Kit egress do
     );
     assert.equal(tpl.code, 0, JSON.stringify(tpl.doc));
 
-    // Claude-only selection: anthropic/claude domains allowed, openai/chatgpt absent.
+    // Claude-only selection: anthropic/claude domains allowed, openai/chatgpt absent, generated/codex omitted.
     const claudeOnly = await runSkill(
       ['render-extensions', dir, '--agent-kits', 'claude'],
       { repo: REPO },
     );
     assert.equal(claudeOnly.code, 0, JSON.stringify(claudeOnly.doc));
+    assert.ok(existsSync(join(dir, '.devcontainer/generated/claude/managed-settings.json')));
+    assert.ok(!existsSync(join(dir, '.devcontainer/generated/codex')), 'claude-only must not emit generated/codex');
     const claudeProxy = JSON.parse(readFileSync(join(dir, '.devcontainer/generated/egress-proxy.json'), 'utf8'));
     for (const d of ['anthropic.com', 'claude.ai', 'claude.com']) {
       assert.ok(claudeProxy.allowDomains.includes(d), `claude-only must allow ${d}`);
@@ -127,12 +129,14 @@ test('render-extensions --agent-kits selects only the chosen Agent Kit egress do
       assert.ok(!claudeProxy.allowDomains.includes(d), `claude-only must not allow ${d}`);
     }
 
-    // Codex-only selection: openai/chatgpt allowed, anthropic/claude absent.
+    // Codex-only selection: openai/chatgpt allowed, anthropic/claude absent, generated/claude omitted.
     const codexOnly = await runSkill(
       ['render-extensions', dir, '--agent-kits', 'codex'],
       { repo: REPO },
     );
     assert.equal(codexOnly.code, 0, JSON.stringify(codexOnly.doc));
+    assert.ok(existsSync(join(dir, '.devcontainer/generated/codex/config.toml')));
+    assert.ok(!existsSync(join(dir, '.devcontainer/generated/claude')), 'codex-only must not emit generated/claude');
     const codexProxy = JSON.parse(readFileSync(join(dir, '.devcontainer/generated/egress-proxy.json'), 'utf8'));
     for (const d of ['openai.com', 'chatgpt.com']) {
       assert.ok(codexProxy.allowDomains.includes(d), `codex-only must allow ${d}`);

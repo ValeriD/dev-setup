@@ -92,10 +92,11 @@ before(async () => {
   assert.equal(rendered.code, 0, JSON.stringify(rendered.doc));
 
   composeFile = join(projectDir, '.devcontainer/docker-compose.yml');
+  const codexLine = /(?:generated\/codex:\/etc\/codex:ro|codex-login:\/home\/node\/\.codex|^\s*codex-login:\s*$)/;
   const composeText = readFileSync(composeFile, 'utf8')
     .replace(`ghcr.io/valerid/dev-setup/node@${DUMMY_DIGEST}`, DEV_IMAGE)
     .split('\n')
-    .filter((line) => !line.includes('codex'))
+    .filter((line) => !codexLine.test(line))
     .join('\n');
   writeFileSync(composeFile, composeText);
 
@@ -151,15 +152,6 @@ test('egress-proxy blocks openai.com and chatgpt.com while allowing anthropic.co
       /CONNECT tunnel failed, response 403|HTTP\/1\.1 403/,
       `egress-proxy must reject ${host} with 403, got:\n${res.out}`,
     );
-  }
-
-  // Verify egress-proxy.json allowlist has Anthropic domains and excludes OpenAI domains.
-  const proxyCfg = JSON.parse(readFileSync(join(projectDir, '.devcontainer/generated/egress-proxy.json'), 'utf8'));
-  for (const d of ['anthropic.com', 'claude.ai', 'claude.com']) {
-    assert.ok(proxyCfg.allowDomains.includes(d), `allowDomains must include ${d}`);
-  }
-  for (const d of ['openai.com', 'chatgpt.com']) {
-    assert.ok(!proxyCfg.allowDomains.includes(d), `allowDomains must exclude ${d}`);
   }
 
   // CONNECT to api.anthropic.com must NOT be rejected with 403 by egress-proxy.

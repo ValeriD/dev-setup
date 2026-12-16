@@ -233,6 +233,7 @@ export function renderHostExtensions({
   claudePolicy,
   codexConfigBase,
   egressProxyBase,
+  agents = ['claude', 'codex'],
   extraEgress = [],
   gatewayUrl = DEFAULT_MCP_GATEWAY_URL,
   gitBase = DEFAULT_GIT_BASE,
@@ -292,12 +293,14 @@ export function renderHostExtensions({
 
     normalizeWorldReadable(stage);
 
-    // 3. Commit staged artifacts into outDir, removing any stale managed entries (e.g. removed MCPs/skills).
+    // 3. Commit staged artifacts into outDir, removing any stale managed entries (e.g. removed MCPs/skills/unselected agents).
+    const activeAgents = new Set(agents);
     mkdirSync(outDir, { recursive: true });
     chmodSync(outDir, 0o755);
     for (const name of MANAGED_HOST_ENTRIES) {
       const dest = join(outDir, name);
       rmSync(dest, { recursive: true, force: true });
+      if ((name === 'claude' || name === 'codex') && !activeAgents.has(name)) continue;
       const src = join(stage, name);
       if (existsSync(src)) renameSync(src, dest);
     }
