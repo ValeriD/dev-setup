@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 
-/** Same pin as the acceptance suite (tests/lib.mjs) and CI (CLI_VERSION). */
+/** Same pin as CI (CLI_VERSION) and README.md. */
 export const DEVCONTAINER_CLI = '@devcontainers/cli@0.89.0';
 /** cosign, run through host Docker (no host install). Tag and digest are both kept current by renovate.json. */
 export const COSIGN_IMAGE = 'ghcr.io/sigstore/cosign/cosign:v3.1.3@sha256:9e5c2f2edc34351160407ca3416c61855bdf9403c3c5936e0f0be7fc261611b8';

@@ -44,11 +44,10 @@
       "depNameTemplate": "pnpm"
     },
     {
-      "description": "devcontainers CLI version pinned in the workflow env, the acceptance suite, the dev-container skill helper and the README",
+      "description": "devcontainers CLI version pinned in the workflow env, the dev-container skill helper and the README",
       "customType": "regex",
       "managerFilePatterns": [
         "/^\\.github/workflows/.+\\.ya?ml$/",
-        "/^tests/lib\\.mjs$/",
         "/^skills/dev-container/scripts/docker\\.mjs$/",
         "/^README\\.md$/"
       ],

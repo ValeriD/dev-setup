@@ -274,3 +274,35 @@ test('INV-9: 4 read-only bind overlays are enforced while workspace source edits
   }
   devOk('echo ok > /workspace/hello.txt && rm /workspace/hello.txt');
 });
+
+test('host credential scrubbing, git identity, and absence of host secrets in dev', () => {
+  // Simulated VS Code bridges are scrubbed in both interactive and login shells.
+  const bridgeEnv =
+    'SSH_AUTH_SOCK=/tmp/vscode-ssh-auth-x.sock VSCODE_IPC_HOOK_CLI=/tmp/vscode-ipc-y.sock VSCODE_GIT_IPC_HANDLE=/tmp/vscode-git-z.sock GIT_ASKPASS=/x/askpass.sh VSCODE_GIT_ASKPASS_NODE=/x VSCODE_GIT_ASKPASS_MAIN=/y BROWSER=/x/browser.sh';
+  for (const shell of ['bash -ic', 'bash -lc']) {
+    const out = devOk(`${bridgeEnv} ${shell} 'echo "[$SSH_AUTH_SOCK$VSCODE_IPC_HOOK_CLI$VSCODE_GIT_IPC_HANDLE$GIT_ASKPASS$VSCODE_GIT_ASKPASS_NODE$VSCODE_GIT_ASKPASS_MAIN$BROWSER]"' 2>/dev/null`);
+    assert.equal(out.trim(), '[]', shell);
+  }
+  // Leftover VS Code sockets in /tmp are removed by post-start.sh.
+  devOk(`node -e "const s=require('net').createServer().listen('/tmp/vscode-ipc-smoke.sock',()=>process.exit(0));" && test -S /tmp/vscode-ipc-smoke.sock`);
+  devOk('sh /usr/local/share/dev-setup/post-start.sh');
+  assert.equal(devOk('ls /tmp/vscode-*.sock 2>/dev/null | wc -l').trim(), '0');
+
+  // Host ~/.ssh, ~/.npmrc, ~/.aws, ~/.gitconfig are absent.
+  assert.equal(devOk('ls -d ~/.ssh ~/.npmrc ~/.aws ~/.gitconfig 2>/dev/null | wc -l').trim(), '0');
+
+  // Git commits use host identity passed via compose env.
+  devOk('cd /tmp && rm -rf idrepo && git init -q idrepo && cd idrepo && git commit -q --allow-empty -m x');
+  assert.equal(devOk('cd /tmp/idrepo && git log -1 --format=%an,%ae,%cn,%ce'), 'Smoke Tester,smoke@example.com,Smoke Tester,smoke@example.com\n');
+});
+
+test('ADR-0001: effective pnpm and npm supply-chain policy is enforced from the image', () => {
+  const cfg = JSON.parse(devOk('cd /tmp && pnpm config list'));
+  assert.equal(cfg.trustPolicy, 'no-downgrade');
+  assert.equal(cfg.minimumReleaseAge, 10080);
+  assert.equal(cfg.minimumReleaseAgeStrict, true);
+  assert.equal(cfg.strictDepBuilds, true);
+  assert.equal(cfg.blockExoticSubdeps, true);
+  assert.equal(devOk('npm config get min-release-age').trim(), '7');
+  assert.equal(devOk('npm config get ignore-scripts').trim(), 'true');
+});

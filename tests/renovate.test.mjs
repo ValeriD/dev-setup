@@ -44,7 +44,7 @@ test('regex managers match the workflow pins', () => {
   }
 });
 
-const CLI_FILES = ['.github/workflows/ci.yml', 'tests/lib.mjs', 'skills/dev-container/scripts/docker.mjs', 'README.md'];
+const CLI_FILES = ['.github/workflows/ci.yml', 'skills/dev-container/scripts/docker.mjs', 'README.md'];
 
 test('one manager updates the devcontainer CLI version in every file that pins it', () => {
   const managers = config.customManagers.filter((x) => x.depNameTemplate === '@devcontainers/cli');

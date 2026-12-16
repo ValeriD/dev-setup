@@ -17,7 +17,7 @@ import { copyFileFromContainer, docker } from './docker.mjs';
 import { lastObject, npmView } from './inspect.mjs';
 import { PROJECT, projectLayers } from './image-layers.mjs';
 import {
-  allowing, canon, egressCoverage, egressDeclarations, extensionIdentity, listPresets, localEnvName, readProjectManifest, readRemoteEnv, secretDeclarations,
+  allowing, canon, composeEnvName, egressCoverage, egressDeclarations, extensionIdentity, listPresets, localEnvName, readProjectManifest, readRemoteEnv, secretDeclarations,
 } from './manifests.mjs';
 import { validate } from './project.mjs';
 import { verifyImage } from './registry.mjs';
@@ -58,7 +58,7 @@ export function status([dir], { 'skip-image-check': skipImage, domain }, ctx) {
       extensions: extensionAges(manifest.extensions),
       layers: layersDoc(image),
       egress: egressStatus(image, layers, domain),
-      env: hostEnv(validated.secrets ?? [], image, remoteEnv),
+      env: hostEnv(project, validated.secrets ?? [], image, remoteEnv),
       container: containerStatus(project, validated.image, remoteEnv),
     },
   };
@@ -222,7 +222,7 @@ function extensionAges(extensions) {
  * Named Secrets of the Base and Variant layers (from the image) and of the project, then
  * git identity. Names only: a value is never read into the output.
  */
-function hostEnv(projectSecrets, image, remoteEnv) {
+function hostEnv(project, projectSecrets, image, remoteEnv) {
   const layerSecrets = image.known ? secretDeclarations(image.layers) : [];
   /** A variable passed by a remoteEnv `${localEnv:…}` line: its host variable, whether that is set, or why it is not passed. */
   const passed = (name, why = '') => {
@@ -235,15 +235,16 @@ function hostEnv(projectSecrets, image, remoteEnv) {
   ];
   const gitDocs = GIT_IDENTITY.map((name) => ({ name, ...passed(name) }));
   const missing = [...new Set([...secretDocs, ...gitDocs].filter((d) => !d.set).map((d) => d.hostEnv ?? d.name))];
-  return { secrets: secretDocs, gitIdentity: gitDocs, missing, pat: patStatus(remoteEnv) };
+  return { secrets: secretDocs, gitIdentity: gitDocs, missing, pat: patStatus(project, remoteEnv) };
 }
 
 /**
- * The host variable behind remoteEnv's DEV_SETUP_GITHUB_PAT line, by name only. An unset
- * one is a note, not a `missing` entry: only `git push` needs it. null without such a line.
+ * The host variable behind DEV_SETUP_GITHUB_PAT (either in devcontainer.json remoteEnv
+ * or in egress-proxy's docker-compose.yml environment), by name only. An unset one is a
+ * note, not a `missing` entry: only `git push` needs it. null without such a line.
  */
-function patStatus(remoteEnv) {
-  const hostVar = localEnvName(remoteEnv, PAT_ENV);
+function patStatus(project, remoteEnv) {
+  const hostVar = localEnvName(remoteEnv, PAT_ENV) ?? composeEnvName(project, 'egress-proxy', PAT_ENV);
   if (!hostVar) return null;
   const set = isSet(hostVar);
   return { name: PAT_ENV, hostEnv: hostVar, set, ...(set ? {} : { note: `${hostVar} unset: \`git push\` from the container will fail` }) };

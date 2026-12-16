@@ -68,15 +68,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-      - run: sh scripts/check-pins.sh
-      - run: node --test tests/pins.test.mjs tests/ci-changes.test.mjs tests/renovate.test.mjs
-      - run: go -C egress-proxy test ./...
-      - run: npm run test:mcp-gateway
-      # dev-container skill helper + host extension library: temp dirs only, no Docker.
+      # Tier 1 zero-Docker unit & contract checks (pins, Go proxy, mcp-gateway, skill + extensions, kits, compose template).
       - run: npx -y pnpm@11.0.0 install --frozen-lockfile
         working-directory: skills/dev-container/scripts
-      - run: npm run test:skill
-      - run: node --test tests/agent-kits.test.mjs tests/reference-kits.test.mjs tests/compose-template.test.mjs
+      - run: npm run test:unit
 
   # Builds each changed Variant image once, runs the acceptance suite against
   # that exact image, and hands it to the publish job as a zstd tarball.
@@ -114,6 +109,8 @@ jobs:
           DEV_SETUP_TEST_IMAGE: ${{ env.TEST_IMAGE }}
           DEV_SETUP_TEST_SKIP_BUILD: "1"
         run: npm test
+      - name: Skill status tests (Docker layer read)
+        run: node --test skills/dev-container/scripts/test/status.test.mjs
       - name: Save the tested image
         if: contains(fromJson(needs.changes.outputs.publish_variants), matrix.variant)
         run: docker save "$TEST_IMAGE" | zstd -T0 -3 -o image.tar.zst
