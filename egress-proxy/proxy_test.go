@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -28,6 +29,11 @@ func TestParseConfig(t *testing.T) {
 				"id": "cloudflare",
 				"upstream": "https://api.cloudflare.com",
 				"auth": { "type": "bearer", "tokenEnv": "CLOUDFLARE_API_TOKEN" }
+			},
+			{
+				"id": "custom",
+				"upstream": "https://api.example.com",
+				"auth": { "type": "header", "header": "X-API-Key", "tokenEnv": "CUSTOM_API_KEY" }
 			}
 		]
 	}`)
@@ -36,7 +42,7 @@ func TestParseConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected valid config, got error: %v", err)
 	}
-	if len(cfg.AllowDomains) != 2 || len(cfg.InjectRoutes) != 2 {
+	if len(cfg.AllowDomains) != 2 || len(cfg.InjectRoutes) != 3 {
 		t.Fatalf("unexpected counts: domains=%d routes=%d", len(cfg.AllowDomains), len(cfg.InjectRoutes))
 	}
 
@@ -51,11 +57,19 @@ func TestParseConfig(t *testing.T) {
 		{"plain http upstream", `{"allowDomains": [], "injectRoutes": [{"id": "x", "upstream": "http://example.com", "auth": {"type": "bearer", "tokenEnv": "TOK"}}]}`},
 		{"upstream with path", `{"allowDomains": [], "injectRoutes": [{"id": "x", "upstream": "https://example.com/v1", "auth": {"type": "bearer", "tokenEnv": "TOK"}}]}`},
 		{"reserved healthz route id", `{"allowDomains": [], "injectRoutes": [{"id": "healthz", "upstream": "https://example.com", "auth": {"type": "bearer", "tokenEnv": "TOK"}}]}`},
+		{"reserved status route id", `{"allowDomains": [], "injectRoutes": [{"id": "status", "upstream": "https://example.com", "auth": {"type": "bearer", "tokenEnv": "TOK"}}]}`},
 		{"invalid regex", `{"allowDomains": [], "injectRoutes": [{"id": "x", "upstream": "https://example.com", "allowedPathRegex": "[invalid", "auth": {"type": "bearer", "tokenEnv": "TOK"}}]}`},
 		{"duplicate route id", `{"allowDomains": [], "injectRoutes": [{"id": "a", "upstream": "https://a.example", "auth": {"type": "bearer", "tokenEnv": "T1"}}, {"id": "a", "upstream": "https://b.example", "auth": {"type": "bearer", "tokenEnv": "T2"}}]}`},
 		{"unknown auth type", `{"allowDomains": [], "injectRoutes": [{"id": "a", "upstream": "https://a.example", "auth": {"type": "magic"}}]}`},
 		{"missing bearer tokenEnv", `{"allowDomains": [], "injectRoutes": [{"id": "a", "upstream": "https://a.example", "auth": {"type": "bearer"}}]}`},
 		{"missing basic username", `{"allowDomains": [], "injectRoutes": [{"id": "a", "upstream": "https://a.example", "auth": {"type": "basic", "passwordEnv": "PAT"}}]}`},
+		{"missing header name", `{"allowDomains": [], "injectRoutes": [{"id": "a", "upstream": "https://a.example", "auth": {"type": "header", "tokenEnv": "TOK"}}]}`},
+		{"missing header tokenEnv", `{"allowDomains": [], "injectRoutes": [{"id": "a", "upstream": "https://a.example", "auth": {"type": "header", "header": "X-API-Key"}}]}`},
+		{"invalid header token", `{"allowDomains": [], "injectRoutes": [{"id": "a", "upstream": "https://a.example", "auth": {"type": "header", "header": "Bad Header", "tokenEnv": "TOK"}}]}`},
+		{"forbidden Host header", `{"allowDomains": [], "injectRoutes": [{"id": "a", "upstream": "https://a.example", "auth": {"type": "header", "header": "host", "tokenEnv": "TOK"}}]}`},
+		{"forbidden Content-Length header", `{"allowDomains": [], "injectRoutes": [{"id": "a", "upstream": "https://a.example", "auth": {"type": "header", "header": "Content-Length", "tokenEnv": "TOK"}}]}`},
+		{"forbidden Transfer-Encoding header", `{"allowDomains": [], "injectRoutes": [{"id": "a", "upstream": "https://a.example", "auth": {"type": "header", "header": "transfer-encoding", "tokenEnv": "TOK"}}]}`},
+		{"forbidden Connection header", `{"allowDomains": [], "injectRoutes": [{"id": "a", "upstream": "https://a.example", "auth": {"type": "header", "header": "Connection", "tokenEnv": "TOK"}}]}`},
 		{"invalid route id", `{"allowDomains": [], "injectRoutes": [{"id": "bad/id", "upstream": "https://a.example", "auth": {"type": "bearer", "tokenEnv": "T"}}]}`},
 	}
 	for _, tc := range invalidCases {
@@ -208,11 +222,12 @@ func TestConnectProxy(t *testing.T) {
 }
 
 func TestInjectProxy(t *testing.T) {
-	var lastAuth, lastPath, lastQuery string
+	var lastAuth, lastAPIKey, lastPath, lastQuery string
 	var hits atomic.Int32
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
 		lastAuth = r.Header.Get("Authorization")
+		lastAPIKey = r.Header.Get("X-API-Key")
 		lastPath = r.URL.Path
 		lastQuery = r.URL.RawQuery
 		w.WriteHeader(http.StatusOK)
@@ -235,12 +250,17 @@ func TestInjectProxy(t *testing.T) {
 				"auth": { "type": "bearer", "tokenEnv": "CLOUDFLARE_API_TOKEN" }
 			},
 			{
+				"id": "custom",
+				"upstream": %q,
+				"auth": { "type": "header", "header": "x-api-key", "tokenEnv": "CUSTOM_API_KEY" }
+			},
+			{
 				"id": "unset",
 				"upstream": %q,
 				"auth": { "type": "bearer", "tokenEnv": "MISSING_SECRET" }
 			}
 		]
-	}`, upstream.URL, upstream.URL, upstream.URL)
+	}`, upstream.URL, upstream.URL, upstream.URL, upstream.URL)
 
 	cfg, err := ParseConfig([]byte(cfgJSON))
 	if err != nil {
@@ -250,6 +270,7 @@ func TestInjectProxy(t *testing.T) {
 	secrets := map[string]string{
 		"DEV_SETUP_GITHUB_PAT": "real-pat-123",
 		"CLOUDFLARE_API_TOKEN": "real-cf-token",
+		"CUSTOM_API_KEY":       "real-api-key-456",
 	}
 	p := NewProxy(cfg, Options{
 		Transport: upstream.Client().Transport,
@@ -341,6 +362,29 @@ func TestInjectProxy(t *testing.T) {
 		}
 	})
 
+	t.Run("custom header route strips incoming Authorization and target header then injects real secret", func(t *testing.T) {
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/custom/v1/items", nil)
+		req.Header.Set("Authorization", "Bearer spoofed")
+		req.Header.Set("X-API-Key", "proxy-managed")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("expected 200, got %d", resp.StatusCode)
+		}
+		if lastAPIKey != "real-api-key-456" {
+			t.Fatalf("expected injected X-API-Key %q, got %q", "real-api-key-456", lastAPIKey)
+		}
+		if lastAuth != "" {
+			t.Fatalf("expected Authorization to be stripped on header auth route, got %q", lastAuth)
+		}
+		if lastPath != "/v1/items" {
+			t.Fatalf("expected upstream path /v1/items, got %q", lastPath)
+		}
+	})
+
 	t.Run("unset secret fails closed with 503", func(t *testing.T) {
 		before := hits.Load()
 		resp, err := http.Get(srv.URL + "/unset/anything")
@@ -353,6 +397,94 @@ func TestInjectProxy(t *testing.T) {
 		}
 		if hits.Load() != before {
 			t.Fatalf("upstream should not be called when secret is unset")
+		}
+	})
+}
+
+func TestStatusEndpoint(t *testing.T) {
+	cfg, err := ParseConfig([]byte(`{
+		"allowDomains": [],
+		"injectRoutes": [
+			{"id": "gh", "upstream": "https://github.com", "auth": {"type": "basic", "username": "x-access-token", "passwordEnv": "DEV_SETUP_GITHUB_PAT"}},
+			{"id": "cf1", "upstream": "https://api.cloudflare.com", "auth": {"type": "bearer", "tokenEnv": "CLOUDFLARE_API_TOKEN"}},
+			{"id": "cf2", "upstream": "https://api.cloudflare.com", "auth": {"type": "bearer", "tokenEnv": "CLOUDFLARE_API_TOKEN"}},
+			{"id": "custom", "upstream": "https://api.example.com", "auth": {"type": "header", "header": "X-API-Key", "tokenEnv": "CUSTOM_API_KEY"}}
+		]
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("reports sorted deduplicated missing secret names without leaking any secret values", func(t *testing.T) {
+		env := map[string]string{
+			"DEV_SETUP_GITHUB_PAT": "super-secret-pat-value",
+			"CUSTOM_API_KEY":       "",
+		}
+		p := NewProxy(cfg, Options{
+			LookupEnv: func(k string) (string, bool) {
+				v, ok := env[k]
+				return v, ok
+			},
+		})
+		srv := httptest.NewServer(p.InjectHandler())
+		defer srv.Close()
+
+		resp, err := http.Get(srv.URL + "/status")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("expected 200, got %d (%s)", resp.StatusCode, string(body))
+		}
+		if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+			t.Fatalf("expected application/json Content-Type, got %q", ct)
+		}
+		if strings.Contains(string(body), "super-secret-pat-value") {
+			t.Fatalf("status response leaked secret value: %s", string(body))
+		}
+
+		var payload struct {
+			MissingSecrets []string `json:"missingSecrets"`
+		}
+		if err := json.Unmarshal(body, &payload); err != nil {
+			t.Fatalf("invalid JSON %q: %v", string(body), err)
+		}
+		want := []string{"CLOUDFLARE_API_TOKEN", "CUSTOM_API_KEY"}
+		if len(payload.MissingSecrets) != len(want) || payload.MissingSecrets[0] != want[0] || payload.MissingSecrets[1] != want[1] {
+			t.Fatalf("expected missingSecrets=%v, got %v", want, payload.MissingSecrets)
+		}
+	})
+
+	t.Run("returns empty JSON array when all secrets are set", func(t *testing.T) {
+		env := map[string]string{
+			"DEV_SETUP_GITHUB_PAT": "pat-val",
+			"CLOUDFLARE_API_TOKEN": "cf-val",
+			"CUSTOM_API_KEY":       "key-val",
+		}
+		p := NewProxy(cfg, Options{
+			LookupEnv: func(k string) (string, bool) {
+				v, ok := env[k]
+				return v, ok
+			},
+		})
+		srv := httptest.NewServer(p.InjectHandler())
+		defer srv.Close()
+
+		resp, err := http.Get(srv.URL + "/status")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("expected 200, got %d", resp.StatusCode)
+		}
+		if strings.TrimSpace(string(body)) != `{"missingSecrets":[]}` {
+			t.Fatalf("expected exact empty array JSON, got %s", string(body))
 		}
 	})
 }

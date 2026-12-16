@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"os"
 	"path"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -127,14 +129,22 @@ func copyHalfClose(wg *sync.WaitGroup, dst io.Writer, src io.Reader) {
 	}
 }
 
-// InjectHandler serves the Named Secret injection listener (:8080) and /healthz.
-// Requests to /<route-id>/<path> have incoming Authorization stripped, path validated
-// against allowedPathRegex (if configured), and real Named Secrets injected from env.
+// InjectHandler serves the Named Secret injection listener (:8080), /healthz, and /status.
+// Requests to /<route-id>/<path> have incoming Authorization and target auth headers stripped,
+// path validated against allowedPathRegex (if configured), and real Named Secrets injected from env.
 func (p *Proxy) InjectHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/healthz" {
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte("ok\n"))
+			return
+		}
+		if r.URL.Path == "/status" {
+			if r.Method != http.MethodGet {
+				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			p.handleStatus(w)
 			return
 		}
 
@@ -159,7 +169,7 @@ func (p *Proxy) InjectHandler() http.Handler {
 			return
 		}
 
-		authHeader, ok := route.Auth.BuildHeader(p.lookupEnv)
+		headerName, headerValue, ok := route.Auth.BuildHeader(p.lookupEnv)
 		if !ok {
 			http.Error(w, "route secret is not configured", http.StatusServiceUnavailable)
 			return
@@ -173,9 +183,37 @@ func (p *Proxy) InjectHandler() http.Handler {
 				pr.Out.URL.RawPath = ""
 				pr.Out.Host = route.upstreamURL.Host
 				pr.Out.Header.Del("Authorization")
-				pr.Out.Header.Set("Authorization", authHeader)
+				pr.Out.Header.Del(headerName)
+				pr.Out.Header.Set(headerName, headerValue)
 			},
 		}
 		rp.ServeHTTP(w, r)
+	})
+}
+
+func (p *Proxy) handleStatus(w http.ResponseWriter) {
+	seen := make(map[string]struct{})
+	missing := make([]string, 0)
+	for i := range p.cfg.InjectRoutes {
+		envName := p.cfg.InjectRoutes[i].Auth.SecretEnv()
+		if envName == "" {
+			continue
+		}
+		if _, already := seen[envName]; already {
+			continue
+		}
+		if val, ok := p.lookupEnv(envName); !ok || val == "" {
+			seen[envName] = struct{}{}
+			missing = append(missing, envName)
+		}
+	}
+	sort.Strings(missing)
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(struct {
+		MissingSecrets []string `json:"missingSecrets"`
+	}{
+		MissingSecrets: missing,
 	})
 }

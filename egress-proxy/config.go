@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
@@ -13,9 +14,16 @@ import (
 )
 
 var (
-	domainRe  = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`)
-	routeIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
-	envNameRe = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
+	domainRe               = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`)
+	routeIDRe              = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+	envNameRe              = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
+	headerTokenRe          = regexp.MustCompile("^[!#$%&'*+\\-.^_`|~0-9A-Za-z]+$")
+	forbiddenInjectHeaders = map[string]bool{
+		"Host":              true,
+		"Content-Length":    true,
+		"Transfer-Encoding": true,
+		"Connection":        true,
+	}
 )
 
 // Config is the validated runtime configuration for the Egress Proxy.
@@ -41,6 +49,19 @@ type AuthConfig struct {
 	TokenEnv    string `json:"tokenEnv,omitempty"`
 	Username    string `json:"username,omitempty"`
 	PasswordEnv string `json:"passwordEnv,omitempty"`
+	Header      string `json:"header,omitempty"`
+}
+
+// SecretEnv returns the environment variable name holding the secret for this auth config.
+func (a AuthConfig) SecretEnv() string {
+	switch a.Type {
+	case "bearer", "header":
+		return a.TokenEnv
+	case "basic":
+		return a.PasswordEnv
+	default:
+		return ""
+	}
 }
 
 // Validate checks that the auth configuration names a valid scheme and env var(s).
@@ -54,29 +75,46 @@ func (a AuthConfig) Validate() error {
 		if a.Username == "" || !envNameRe.MatchString(a.PasswordEnv) {
 			return fmt.Errorf("basic auth requires username and valid passwordEnv")
 		}
+	case "header":
+		if !headerTokenRe.MatchString(a.Header) {
+			return fmt.Errorf("header auth requires a valid HTTP header name")
+		}
+		canonical := http.CanonicalHeaderKey(a.Header)
+		if forbiddenInjectHeaders[canonical] {
+			return fmt.Errorf("header auth cannot target forbidden header %q", canonical)
+		}
+		if !envNameRe.MatchString(a.TokenEnv) {
+			return fmt.Errorf("header auth requires valid tokenEnv")
+		}
 	default:
-		return fmt.Errorf("unsupported auth type %q (expected bearer or basic)", a.Type)
+		return fmt.Errorf("unsupported auth type %q (expected bearer, basic, or header)", a.Type)
 	}
 	return nil
 }
 
-// BuildHeader constructs the upstream Authorization header from the Egress Proxy's environment.
-func (a AuthConfig) BuildHeader(lookupEnv func(string) (string, bool)) (string, bool) {
+// BuildHeader constructs the upstream auth header name and value from the Egress Proxy's environment.
+func (a AuthConfig) BuildHeader(lookupEnv func(string) (string, bool)) (string, string, bool) {
 	switch a.Type {
 	case "bearer":
 		tok, ok := lookupEnv(a.TokenEnv)
 		if !ok || tok == "" {
-			return "", false
+			return "", "", false
 		}
-		return "Bearer " + tok, true
+		return "Authorization", "Bearer " + tok, true
 	case "basic":
 		pass, ok := lookupEnv(a.PasswordEnv)
 		if !ok || pass == "" {
-			return "", false
+			return "", "", false
 		}
-		return "Basic " + base64.StdEncoding.EncodeToString([]byte(a.Username+":"+pass)), true
+		return "Authorization", "Basic " + base64.StdEncoding.EncodeToString([]byte(a.Username+":"+pass)), true
+	case "header":
+		tok, ok := lookupEnv(a.TokenEnv)
+		if !ok || tok == "" {
+			return "", "", false
+		}
+		return http.CanonicalHeaderKey(a.Header), tok, true
 	default:
-		return "", false
+		return "", "", false
 	}
 }
 
@@ -121,7 +159,7 @@ func ParseConfig(data []byte) (*Config, error) {
 	seen := make(map[string]struct{}, len(cfg.InjectRoutes))
 	for i := range cfg.InjectRoutes {
 		r := &cfg.InjectRoutes[i]
-		if !routeIDRe.MatchString(r.ID) || r.ID == "healthz" {
+		if !routeIDRe.MatchString(r.ID) || r.ID == "healthz" || r.ID == "status" {
 			return nil, fmt.Errorf("injectRoutes[%d]: invalid or reserved route id %q", i, r.ID)
 		}
 		if _, dup := seen[r.ID]; dup {
