@@ -2,5 +2,5 @@
 !base/
 !installer/
 !extensions/
-!variants/node/extensions.json
+!variants/*/extensions.json
 installer/node_modules

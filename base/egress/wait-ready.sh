@@ -8,6 +8,7 @@ while [ "$i" -lt 600 ]; do
   [ -e "$RUN/ready" ] && exit 0
   if [ -e "$RUN/failed" ]; then
     echo "dev-setup start-up step failed: $(cat "$RUN/failed")" >&2
+    printf '1\n' >"$RUN/failed-ack" 2>/dev/null || true
     exit 1
   fi
   sleep 0.2

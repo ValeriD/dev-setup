@@ -19,21 +19,16 @@ if getent ahostsv4 not-allowlisted.example.com >/dev/null 2>&1; then
   exit 1
 fi
 
-# Behavioural checks over the wire (node is in the image).
-exec node -e '
-const net = require("node:net");
-const https = require("node:https");
-const tryConnect = (host, port) => new Promise((res) => {
-  const s = net.connect({ host, port, timeout: 3000 });
-  s.on("connect", () => { s.destroy(); res(true); });
-  s.on("timeout", () => { s.destroy(); res(false); });
-  s.on("error", () => res(false));
-});
-(async () => {
-  if (await tryConnect("1.1.1.1", 443)) throw new Error("direct IP egress is open");
-  if (await tryConnect("2606:4700:4700::1111", 443)) throw new Error("IPv6 egress is open");
-  await new Promise((res, rej) =>
-    https.get({ host: process.argv[1], path: "/", timeout: 8000 }, (r) => { r.resume(); res(); })
-      .on("error", rej).on("timeout", () => rej(new Error("allowlisted host unreachable"))));
-})().catch((e) => { console.error(e.message); process.exit(1); });
-' "$first"
+# Behavioural checks over the wire (pure POSIX sh + curl, no Variant runtime).
+if curl -4 -k -sS --connect-timeout 3 --max-time 3 -o /dev/null https://1.1.1.1/ 2>/dev/null; then
+  echo "direct IP egress is open" >&2
+  exit 1
+fi
+if curl -6 -k -sS --connect-timeout 3 --max-time 3 -o /dev/null 'https://[2606:4700:4700::1111]/' 2>/dev/null; then
+  echo "IPv6 egress is open" >&2
+  exit 1
+fi
+if ! curl -4 -sS --connect-timeout 8 --max-time 8 -o /dev/null "https://$first/"; then
+  echo "allowlisted host $first unreachable" >&2
+  exit 1
+fi

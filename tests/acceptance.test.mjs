@@ -144,7 +144,7 @@ test('SC-18: .git/hooks, .git/config, .devcontainer/ and .vscode/ are read-only;
   assert.ok(existsSync(join(a.dir, 'index.js')));
 });
 
-// Probes run as `node` through `node -` (the image has no curl or dig).
+// Probes run as `node` through `node -` (the image has no dig).
 const probe = (p, code) => sh(p, 'node -', { input: code });
 const fetchStatus = (host) => `
   require('https').get({host:${JSON.stringify(host)},path:'/',timeout:10000},r=>{console.log('HTTP',r.statusCode);r.resume()})

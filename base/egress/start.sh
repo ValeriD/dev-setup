@@ -31,8 +31,15 @@ fail() {
   # Best effort: nothing leaves while the failure is reported and the container stops.
   printf 'table inet closed { chain output { type filter hook output priority 0; policy drop; } }\n' | nft -f - 2>/dev/null || true
   mkdir -p "$RUN" 2>/dev/null || true
-  printf '%s\n' "$*" >"$RUN/failed" 2>/dev/null || true
-  sleep 3 # let wait-ready.sh read the reason before the container stops
+  printf '%s\n' "$*" >"$RUN/failed.tmp" 2>/dev/null && mv "$RUN/failed.tmp" "$RUN/failed" 2>/dev/null || true
+  # Handshake with wait-ready.sh: wait up to 10s for it to read and ack the reason.
+  : >"$RUN/failed-ack" 2>/dev/null && chmod 666 "$RUN/failed-ack" 2>/dev/null || true
+  i=0
+  while [ "$i" -lt 50 ]; do
+    [ -s "$RUN/failed-ack" ] && break
+    sleep 0.2
+    i=$((i + 1))
+  done
   kill -TERM 1
   exit 1
 }
@@ -59,7 +66,7 @@ apply() {
 main() {
   [ "$(id -u)" = 0 ] || fail "not running as root"
   mkdir -p "$RUN" || fail "cannot create $RUN"
-  rm -f "$RUN/ready" "$RUN/failed" # a restarted container reuses its filesystem
+  rm -f "$RUN/ready" "$RUN/failed" "$RUN/failed.tmp" "$RUN/failed-ack" # a restarted container reuses its filesystem
   # Keep Docker's resolv.conf: dnsmasq's upstreams come from it, and /etc/resolv.conf is replaced below.
   cp /etc/resolv.conf "$RUN/resolv.orig" || fail "cannot read /etc/resolv.conf"
   apply "$ALLOWLIST" "$RUN/resolv.orig"
@@ -74,12 +81,19 @@ main() {
     # Hashed before the installer reads it, so a later edit always shows as a difference.
     sum=$(sha256sum <"$PROJECT_MANIFEST") || fail "cannot hash $PROJECT_MANIFEST"
     applied="sha256:${sum%% *}"
-    gitbase=
-    [ -z "${DEV_SETUP_GIT_BASE:-}" ] || gitbase="--git-base $DEV_SETUP_GIT_BASE" # test seam: local git fixtures
-    # shellcheck disable=SC2086
-    node "$INSTALLER" install --mode start $gitbase \
-      --manifest "$MANIFESTS/base.json" --manifest "$MANIFESTS/node.json" \
-      --project "$PROJECT_MANIFEST" --egress-out "$RUN/allowlist.full" 2>"$RUN/installer.log" \
+    [ -r "$MANIFESTS/base.json" ] || fail "missing $MANIFESTS/base.json"
+    set -- install --mode start
+    if [ -n "${DEV_SETUP_GIT_BASE:-}" ]; then
+      set -- "$@" --git-base "$DEV_SETUP_GIT_BASE" # test seam: local git fixtures
+    fi
+    set -- "$@" --manifest "$MANIFESTS/base.json"
+    for mf in "$MANIFESTS"/*.json; do
+      [ -e "$mf" ] || continue
+      [ "$mf" = "$MANIFESTS/base.json" ] && continue
+      set -- "$@" --manifest "$mf"
+    done
+    set -- "$@" --project "$PROJECT_MANIFEST" --egress-out "$RUN/allowlist.full"
+    node "$INSTALLER" "$@" 2>"$RUN/installer.log" \
       || fail "project layer rejected: $(tr '\n' ' ' <"$RUN/installer.log")"
     apply "$RUN/allowlist.full" "$RUN/resolv.orig"
     echo "egress: full allowlist applied ($(grep -c . "$RUN/domains") domains)"
