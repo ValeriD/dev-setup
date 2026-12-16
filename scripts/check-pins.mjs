@@ -32,7 +32,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const wf = join(root, '.github/workflows');
   const files = readdirSync(wf).filter((f) => /\.ya?ml$/.test(f)).map((f) => join('.github/workflows', f));
-  files.push('variants/node/Dockerfile');
+  files.push('variants/node/Dockerfile', 'egress-proxy/Dockerfile', 'mcp-gateway/Dockerfile');
   const bad = files.flatMap((f) => findUnpinned(f, readFileSync(join(root, f), 'utf8')));
   bad.forEach((m) => console.error(m));
   if (bad.length) process.exit(1);

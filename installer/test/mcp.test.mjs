@@ -5,7 +5,14 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'smol-toml';
-import { writeMcpConfig, secretNames } from '../src/index.mjs';
+import {
+  writeMcpConfig,
+  secretNames,
+  renderMcpGatewayConfig,
+  hasStdioMcp,
+  gatewayMcpUrl,
+  DEFAULT_MCP_GATEWAY_URL,
+} from '../src/index.mjs';
 
 const root = mkdtempSync(join(tmpdir(), 'mcp-render-'));
 const mcpRoot = join(root, 'mcp');
@@ -52,4 +59,67 @@ test('an entry for one Agent is not rendered for the other; no Claude entries wr
   assert.equal(existsSync(p.claudeMcp), false, 'managed-mcp.json takes exclusive control, so it needs a server');
   assert.deepEqual(Object.keys(parse(readFileSync(p.codexConfig, 'utf8')).mcp_servers), ['docs']);
   assert.deepEqual(secretNames({ kind: 'mcp-remote' }), []);
+});
+
+test('gateway mode renders stdio MCPs as internal HTTP URLs for both Agents and writes mcp-gateway.json', () => {
+  const p = paths();
+  const gatewayConfig = join(p.claudeMcp, '../../mcp-gateway.json');
+  writeFileSync(p.codexConfig, base);
+
+  const r = writeMcpConfig([stdio, remote], {
+    claudeMcp: p.claudeMcp,
+    codexConfig: p.codexConfig,
+    gateway: true,
+    gatewayConfig,
+  });
+
+  assert.equal(hasStdioMcp([stdio, remote]), true);
+  assert.equal(gatewayMcpUrl('gh'), `${DEFAULT_MCP_GATEWAY_URL}/mcp/gh`);
+  assert.equal(gatewayMcpUrl('gh', 'http://mcp-gateway:8090/'), 'http://mcp-gateway:8090/mcp/gh');
+  assert.deepEqual(r.servers, ['gh', 'docs']);
+  assert.deepEqual(r.gatewayServers, ['gh']);
+
+  // Claude managed-mcp.json: stdio entry becomes internal HTTP URL with no env/secrets.
+  const claude = JSON.parse(readFileSync(p.claudeMcp, 'utf8')).mcpServers;
+  assert.deepEqual(claude.gh, { type: 'http', url: 'http://mcp-gateway:8090/mcp/gh' });
+  assert.deepEqual(claude.docs, { type: 'http', url: 'https://mcp.example.com/x', headers: { Authorization: 'Bearer ${DOCS_TOKEN}' } });
+
+  // Codex config.toml: stdio entry becomes internal HTTP URL with no env_vars.
+  const codex = parse(readFileSync(p.codexConfig, 'utf8'));
+  assert.equal(codex.sandbox_mode, 'danger-full-access');
+  assert.deepEqual({ ...codex.mcp_servers.gh }, { url: 'http://mcp-gateway:8090/mcp/gh' });
+  assert.equal(codex.mcp_servers.docs.url, 'https://mcp.example.com/x');
+  assert.equal(codex.mcp_servers.docs.bearer_token_env_var, 'DOCS_TOKEN');
+
+  // mcp-gateway.json: only kind="mcp" entries, pinned npm@version, env names only (never values).
+  const gw = JSON.parse(readFileSync(gatewayConfig, 'utf8'));
+  assert.deepEqual(gw, {
+    servers: [
+      {
+        name: 'gh',
+        source: { npm: '@acme/gh-server', version: '1.0.0' },
+        env: ['GH_TOKEN'],
+      },
+    ],
+  });
+});
+
+test('gateway mode omits mcp-gateway.json when no stdio MCP servers are declared', () => {
+  const p = paths();
+  const gatewayConfig = join(p.claudeMcp, '../../mcp-gateway.json');
+  writeFileSync(p.codexConfig, base);
+
+  assert.equal(hasStdioMcp([remote]), false);
+  assert.deepEqual(renderMcpGatewayConfig([remote]), { servers: [] });
+
+  const r = writeMcpConfig([remote], {
+    claudeMcp: p.claudeMcp,
+    codexConfig: p.codexConfig,
+    gateway: true,
+    gatewayConfig,
+  });
+
+  assert.deepEqual(r.servers, ['docs']);
+  assert.deepEqual(r.gatewayServers, []);
+  assert.equal(existsSync(gatewayConfig), false, 'projects with zero stdio MCPs omit mcp-gateway.json');
 });
