@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/base64"
 	"io"
 	"net"
 	"net/http"
@@ -21,7 +20,7 @@ type Options struct {
 	LookupEnv   func(key string) (string, bool)
 }
 
-// Proxy serves both the L7 SNI-verified CONNECT proxy and the secret-injecting reverse proxy.
+// Proxy serves both the L7 SNI-verified CONNECT listener and the Named Secret injection listener.
 type Proxy struct {
 	cfg       *Config
 	dial      func(ctx context.Context, network, addr string) (net.Conn, error)
@@ -59,7 +58,7 @@ func NewProxy(cfg *Config, opts Options) *Proxy {
 	}
 }
 
-// ConnectHandler serves the L7 HTTPS CONNECT proxy (:3128).
+// ConnectHandler serves the L7 HTTPS CONNECT listener (:3128).
 // Only port 443 to allowlisted hostnames with matching TLS ClientHello SNI is permitted.
 func (p *Proxy) ConnectHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -72,7 +71,7 @@ func (p *Proxy) ConnectHandler() http.Handler {
 			http.Error(w, "only port 443 is allowed", http.StatusForbidden)
 			return
 		}
-		host = strings.ToLower(strings.TrimSuffix(host, "."))
+		host = normalizeHost(host)
 		if !p.cfg.AllowsDomain(host) {
 			http.Error(w, "domain not allowlisted", http.StatusForbidden)
 			return
@@ -114,27 +113,23 @@ func (p *Proxy) ConnectHandler() http.Handler {
 
 		var wg sync.WaitGroup
 		wg.Add(2)
-		go func() {
-			defer wg.Done()
-			_, _ = io.Copy(upstreamConn, bufRW)
-			if tc, ok := upstreamConn.(interface{ CloseWrite() error }); ok {
-				_ = tc.CloseWrite()
-			}
-		}()
-		go func() {
-			defer wg.Done()
-			_, _ = io.Copy(clientConn, upstreamConn)
-			if tc, ok := clientConn.(interface{ CloseWrite() error }); ok {
-				_ = tc.CloseWrite()
-			}
-		}()
+		go copyHalfClose(&wg, upstreamConn, bufRW)
+		go copyHalfClose(&wg, clientConn, upstreamConn)
 		wg.Wait()
 	})
 }
 
-// InjectHandler serves the secret-injecting reverse proxy (:8080) and /healthz.
+func copyHalfClose(wg *sync.WaitGroup, dst io.Writer, src io.Reader) {
+	defer wg.Done()
+	_, _ = io.Copy(dst, src)
+	if tc, ok := dst.(interface{ CloseWrite() error }); ok {
+		_ = tc.CloseWrite()
+	}
+}
+
+// InjectHandler serves the Named Secret injection listener (:8080) and /healthz.
 // Requests to /<route-id>/<path> have incoming Authorization stripped, path validated
-// against allowedPathRegex (if configured), and real credentials injected from env.
+// against allowedPathRegex (if configured), and real Named Secrets injected from env.
 func (p *Proxy) InjectHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/healthz" {
@@ -164,7 +159,7 @@ func (p *Proxy) InjectHandler() http.Handler {
 			return
 		}
 
-		authHeader, ok := p.buildAuthHeader(route.Auth)
+		authHeader, ok := route.Auth.BuildHeader(p.lookupEnv)
 		if !ok {
 			http.Error(w, "route secret is not configured", http.StatusServiceUnavailable)
 			return
@@ -183,23 +178,4 @@ func (p *Proxy) InjectHandler() http.Handler {
 		}
 		rp.ServeHTTP(w, r)
 	})
-}
-
-func (p *Proxy) buildAuthHeader(a AuthConfig) (string, bool) {
-	switch a.Type {
-	case "bearer":
-		tok, ok := p.lookupEnv(a.TokenEnv)
-		if !ok || tok == "" {
-			return "", false
-		}
-		return "Bearer " + tok, true
-	case "basic":
-		pass, ok := p.lookupEnv(a.PasswordEnv)
-		if !ok || pass == "" {
-			return "", false
-		}
-		return "Basic " + base64.StdEncoding.EncodeToString([]byte(a.Username+":"+pass)), true
-	default:
-		return "", false
-	}
 }

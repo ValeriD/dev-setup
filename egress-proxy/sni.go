@@ -6,15 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 )
 
 const (
-	tlsRecordHandshake    = 0x16
-	tlsHandshakeClientHel = 0x01
-	tlsExtServerName      = 0x0000
-	tlsServerNameHostName = 0x00
-	maxClientHelloBytes   = 16384
+	tlsRecordHandshake      = 0x16
+	tlsHandshakeClientHello = 0x01
+	tlsExtServerName        = 0x0000
+	tlsServerNameHostName   = 0x00
+	maxClientHelloBytes     = 16384
 )
 
 // PeekClientHelloSNI reads the first TLS record from r, extracts the SNI host name
@@ -49,7 +48,7 @@ func PeekClientHelloSNI(r io.Reader) (string, []byte, error) {
 }
 
 func parseClientHelloSNI(b []byte) (string, error) {
-	if len(b) < 4 || b[0] != tlsHandshakeClientHel {
+	if len(b) < 4 || b[0] != tlsHandshakeClientHello {
 		return "", errors.New("not a TLS ClientHello")
 	}
 	hsLen := int(b[1])<<16 | int(b[2])<<8 | int(b[3])
@@ -123,7 +122,7 @@ func parseClientHelloSNI(b []byte) (string, error) {
 				return "", errors.New("truncated SNI entry")
 			}
 			if nameType == tlsServerNameHostName {
-				return strings.ToLower(strings.TrimSuffix(string(list[3:3+nameLen]), ".")), nil
+				return normalizeHost(string(list[3 : 3+nameLen])), nil
 			}
 			list = list[3+nameLen:]
 		}

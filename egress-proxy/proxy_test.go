@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
-	"encoding/base64"
 	"fmt"
 	"io"
 	"net"
@@ -46,9 +45,12 @@ func TestParseConfig(t *testing.T) {
 		raw  string
 	}{
 		{"malformed JSON", `{`},
+		{"trailing garbage JSON", `{"allowDomains": []} garbage`},
 		{"raw IP in allowDomains", `{"allowDomains": ["1.1.1.1"]}`},
 		{"uppercase or wildcard domain", `{"allowDomains": ["*.github.com"]}`},
 		{"plain http upstream", `{"allowDomains": [], "injectRoutes": [{"id": "x", "upstream": "http://example.com", "auth": {"type": "bearer", "tokenEnv": "TOK"}}]}`},
+		{"upstream with path", `{"allowDomains": [], "injectRoutes": [{"id": "x", "upstream": "https://example.com/v1", "auth": {"type": "bearer", "tokenEnv": "TOK"}}]}`},
+		{"reserved healthz route id", `{"allowDomains": [], "injectRoutes": [{"id": "healthz", "upstream": "https://example.com", "auth": {"type": "bearer", "tokenEnv": "TOK"}}]}`},
 		{"invalid regex", `{"allowDomains": [], "injectRoutes": [{"id": "x", "upstream": "https://example.com", "allowedPathRegex": "[invalid", "auth": {"type": "bearer", "tokenEnv": "TOK"}}]}`},
 		{"duplicate route id", `{"allowDomains": [], "injectRoutes": [{"id": "a", "upstream": "https://a.example", "auth": {"type": "bearer", "tokenEnv": "T1"}}, {"id": "a", "upstream": "https://b.example", "auth": {"type": "bearer", "tokenEnv": "T2"}}]}`},
 		{"unknown auth type", `{"allowDomains": [], "injectRoutes": [{"id": "a", "upstream": "https://a.example", "auth": {"type": "magic"}}]}`},
@@ -105,7 +107,6 @@ func TestConnectProxy(t *testing.T) {
 		target string
 	}{
 		{"port 80 blocked", "github.com:80"},
-		{"non-443 port blocked", "github.com:8443"},
 		{"raw IPv4 blocked", "1.1.1.1:443"},
 		{"raw IPv6 blocked", "[2606:4700:4700::1111]:443"},
 		{"non-allowlisted domain blocked", "evil.example:443"},
@@ -147,21 +148,38 @@ func TestConnectProxy(t *testing.T) {
 		return conn
 	}
 
-	t.Run("allows subdomain with matching TLS SNI", func(t *testing.T) {
+	t.Run("allows exact domain and subdomain with matching TLS SNI", func(t *testing.T) {
+		for _, host := range []string{"github.com", "api.github.com"} {
+			conn := dialTunnel(t, host+":443")
+			tlsConn := tls.Client(conn, &tls.Config{ServerName: host, InsecureSkipVerify: true})
+			if err := tlsConn.Handshake(); err != nil {
+				conn.Close()
+				t.Fatalf("expected TLS handshake to succeed for %s, got: %v", host, err)
+			}
+			fmt.Fprintf(tlsConn, "GET / HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", host)
+			resp, err := http.ReadResponse(bufio.NewReader(tlsConn), nil)
+			if err != nil {
+				conn.Close()
+				t.Fatalf("failed reading upstream response for %s: %v", host, err)
+			}
+			body, _ := io.ReadAll(resp.Body)
+			conn.Close()
+			if resp.StatusCode != http.StatusOK || string(body) != "hello-from-upstream" {
+				t.Fatalf("unexpected response for %s: %d %q", host, resp.StatusCode, string(body))
+			}
+		}
+	})
+
+	t.Run("rejects TLS ClientHello omitting SNI", func(t *testing.T) {
+		before := upstreamHits.Load()
 		conn := dialTunnel(t, "api.github.com:443")
 		defer conn.Close()
-		tlsConn := tls.Client(conn, &tls.Config{ServerName: "api.github.com", InsecureSkipVerify: true})
-		if err := tlsConn.Handshake(); err != nil {
-			t.Fatalf("expected TLS handshake to succeed with matching SNI, got: %v", err)
+		tlsConn := tls.Client(conn, &tls.Config{ServerName: "", InsecureSkipVerify: true})
+		if err := tlsConn.Handshake(); err == nil {
+			t.Fatalf("expected TLS handshake to fail when SNI is omitted")
 		}
-		fmt.Fprintf(tlsConn, "GET / HTTP/1.1\r\nHost: api.github.com\r\nConnection: close\r\n\r\n")
-		resp, err := http.ReadResponse(bufio.NewReader(tlsConn), nil)
-		if err != nil {
-			t.Fatalf("failed reading upstream response: %v", err)
-		}
-		body, _ := io.ReadAll(resp.Body)
-		if resp.StatusCode != http.StatusOK || string(body) != "hello-from-upstream" {
-			t.Fatalf("unexpected response: %d %q", resp.StatusCode, string(body))
+		if upstreamHits.Load() != before {
+			t.Fatalf("upstream should not be hit when SNI is omitted")
 		}
 	})
 
@@ -276,7 +294,7 @@ func TestInjectProxy(t *testing.T) {
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("expected 200, got %d", resp.StatusCode)
 		}
-		wantAuth := "Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:real-pat-123"))
+		wantAuth := "Basic eC1hY2Nlc3MtdG9rZW46cmVhbC1wYXQtMTIz"
 		if lastAuth != wantAuth {
 			t.Fatalf("expected injected auth %q, got %q", wantAuth, lastAuth)
 		}

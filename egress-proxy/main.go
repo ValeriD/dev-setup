@@ -16,7 +16,7 @@ import (
 func main() {
 	configPath := flag.String("config", "/etc/egress-proxy/config.json", "path to egress-proxy JSON config")
 	connectAddr := flag.String("connect-addr", ":3128", "listen address for L7 HTTPS CONNECT proxy")
-	injectAddr := flag.String("inject-addr", ":8080", "listen address for secret-injecting reverse proxy and /healthz")
+	injectAddr := flag.String("inject-addr", ":8080", "listen address for Named Secret injection routes and /healthz")
 	healthcheck := flag.Bool("healthcheck", false, "probe local /healthz and exit 0 if healthy")
 	flag.Parse()
 
@@ -49,7 +49,7 @@ func main() {
 		}
 	}()
 	go func() {
-		log.Printf("egress-proxy: inject reverse proxy listening on %s (%d routes)", *injectAddr, len(cfg.InjectRoutes))
+		log.Printf("egress-proxy: inject listener on %s (%d routes)", *injectAddr, len(cfg.InjectRoutes))
 		if err := injectSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- fmt.Errorf("inject listener: %w", err)
 		}

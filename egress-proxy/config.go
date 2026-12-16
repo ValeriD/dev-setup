@@ -1,8 +1,10 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/netip"
 	"net/url"
 	"os"
@@ -16,13 +18,13 @@ var (
 	envNameRe = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
 )
 
-// Config is the validated runtime configuration for egress-proxy.
+// Config is the validated runtime configuration for the Egress Proxy.
 type Config struct {
 	AllowDomains []string      `json:"allowDomains"`
 	InjectRoutes []InjectRoute `json:"injectRoutes"`
 }
 
-// InjectRoute maps /<ID>/* on the reverse proxy to an HTTPS upstream with secret injection.
+// InjectRoute maps /<ID>/* on the inject listener to an HTTPS upstream origin with Named Secret injection.
 type InjectRoute struct {
 	ID               string     `json:"id"`
 	Upstream         string     `json:"upstream"`
@@ -33,12 +35,60 @@ type InjectRoute struct {
 	pathPattern *regexp.Regexp
 }
 
-// AuthConfig describes how a Named Secret is injected from egress-proxy's environment.
+// AuthConfig describes how a Named Secret is injected from the Egress Proxy's environment.
 type AuthConfig struct {
 	Type        string `json:"type"`
 	TokenEnv    string `json:"tokenEnv,omitempty"`
 	Username    string `json:"username,omitempty"`
 	PasswordEnv string `json:"passwordEnv,omitempty"`
+}
+
+// Validate checks that the auth configuration names a valid scheme and env var(s).
+func (a AuthConfig) Validate() error {
+	switch a.Type {
+	case "bearer":
+		if !envNameRe.MatchString(a.TokenEnv) {
+			return fmt.Errorf("bearer auth requires valid tokenEnv")
+		}
+	case "basic":
+		if a.Username == "" || !envNameRe.MatchString(a.PasswordEnv) {
+			return fmt.Errorf("basic auth requires username and valid passwordEnv")
+		}
+	default:
+		return fmt.Errorf("unsupported auth type %q (expected bearer or basic)", a.Type)
+	}
+	return nil
+}
+
+// BuildHeader constructs the upstream Authorization header from the Egress Proxy's environment.
+func (a AuthConfig) BuildHeader(lookupEnv func(string) (string, bool)) (string, bool) {
+	switch a.Type {
+	case "bearer":
+		tok, ok := lookupEnv(a.TokenEnv)
+		if !ok || tok == "" {
+			return "", false
+		}
+		return "Bearer " + tok, true
+	case "basic":
+		pass, ok := lookupEnv(a.PasswordEnv)
+		if !ok || pass == "" {
+			return "", false
+		}
+		return "Basic " + base64.StdEncoding.EncodeToString([]byte(a.Username+":"+pass)), true
+	default:
+		return "", false
+	}
+}
+
+func normalizeHost(host string) string {
+	return strings.ToLower(strings.TrimSuffix(host, "."))
+}
+
+func isValidDomain(host string) bool {
+	if _, err := netip.ParseAddr(host); err == nil {
+		return false
+	}
+	return domainRe.MatchString(host)
 }
 
 // LoadConfig reads and validates a JSON config file.
@@ -50,7 +100,7 @@ func LoadConfig(path string) (*Config, error) {
 	return ParseConfig(data)
 }
 
-// ParseConfig parses and strictly validates egress-proxy JSON configuration.
+// ParseConfig parses and strictly validates Egress Proxy JSON configuration.
 func ParseConfig(data []byte) (*Config, error) {
 	var cfg Config
 	dec := json.NewDecoder(strings.NewReader(string(data)))
@@ -58,21 +108,21 @@ func ParseConfig(data []byte) (*Config, error) {
 	if err := dec.Decode(&cfg); err != nil {
 		return nil, fmt.Errorf("invalid config JSON: %w", err)
 	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return nil, fmt.Errorf("invalid config JSON: unexpected trailing data")
+	}
 
 	for _, d := range cfg.AllowDomains {
-		if _, err := netip.ParseAddr(d); err == nil {
-			return nil, fmt.Errorf("allowDomains entry %q must be a hostname, not an IP address", d)
-		}
-		if !domainRe.MatchString(d) {
-			return nil, fmt.Errorf("allowDomains entry %q is not a valid lower-case hostname", d)
+		if !isValidDomain(d) {
+			return nil, fmt.Errorf("allowDomains entry %q must be a valid lower-case hostname (not an IP)", d)
 		}
 	}
 
 	seen := make(map[string]struct{}, len(cfg.InjectRoutes))
 	for i := range cfg.InjectRoutes {
 		r := &cfg.InjectRoutes[i]
-		if !routeIDRe.MatchString(r.ID) {
-			return nil, fmt.Errorf("injectRoutes[%d]: invalid route id %q", i, r.ID)
+		if !routeIDRe.MatchString(r.ID) || r.ID == "healthz" {
+			return nil, fmt.Errorf("injectRoutes[%d]: invalid or reserved route id %q", i, r.ID)
 		}
 		if _, dup := seen[r.ID]; dup {
 			return nil, fmt.Errorf("injectRoutes[%d]: duplicate route id %q", i, r.ID)
@@ -80,8 +130,9 @@ func ParseConfig(data []byte) (*Config, error) {
 		seen[r.ID] = struct{}{}
 
 		u, err := url.Parse(r.Upstream)
-		if err != nil || u.Scheme != "https" || u.Host == "" {
-			return nil, fmt.Errorf("injectRoutes[%d] (%s): upstream %q must be a valid https:// URL", i, r.ID, r.Upstream)
+		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil ||
+			(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+			return nil, fmt.Errorf("injectRoutes[%d] (%s): upstream %q must be a valid https:// origin without path, query, or userinfo", i, r.ID, r.Upstream)
 		}
 		r.upstreamURL = u
 
@@ -93,17 +144,8 @@ func ParseConfig(data []byte) (*Config, error) {
 			r.pathPattern = re
 		}
 
-		switch r.Auth.Type {
-		case "bearer":
-			if !envNameRe.MatchString(r.Auth.TokenEnv) {
-				return nil, fmt.Errorf("injectRoutes[%d] (%s): bearer auth requires valid tokenEnv", i, r.ID)
-			}
-		case "basic":
-			if r.Auth.Username == "" || !envNameRe.MatchString(r.Auth.PasswordEnv) {
-				return nil, fmt.Errorf("injectRoutes[%d] (%s): basic auth requires username and valid passwordEnv", i, r.ID)
-			}
-		default:
-			return nil, fmt.Errorf("injectRoutes[%d] (%s): unsupported auth type %q (expected bearer or basic)", i, r.ID, r.Auth.Type)
+		if err := r.Auth.Validate(); err != nil {
+			return nil, fmt.Errorf("injectRoutes[%d] (%s): %w", i, r.ID, err)
 		}
 	}
 
@@ -112,11 +154,8 @@ func ParseConfig(data []byte) (*Config, error) {
 
 // AllowsDomain reports whether host is an exact match or subdomain of any allowlisted domain.
 func (c *Config) AllowsDomain(host string) bool {
-	h := strings.ToLower(strings.TrimSuffix(host, "."))
-	if _, err := netip.ParseAddr(h); err == nil {
-		return false
-	}
-	if !domainRe.MatchString(h) {
+	h := normalizeHost(host)
+	if !isValidDomain(h) {
 		return false
 	}
 	for _, d := range c.AllowDomains {
