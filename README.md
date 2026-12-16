@@ -27,8 +27,8 @@ Terms such as Variant, Template and Preset are defined in [`CONTEXT.md`](CONTEXT
 Install the skill once from this checkout:
 
 ```sh
-(cd installer && npx -y pnpm@11.0.0 install --frozen-lockfile)
-(cd skills/dev-container/scripts && npx -y pnpm@11.0.0 install --frozen-lockfile)
+(cd installer && npx -y pnpm@11.29.0 install --frozen-lockfile)
+(cd skills/dev-container/scripts && npx -y pnpm@11.29.0 install --frozen-lockfile)
 ln -s "$PWD/skills/dev-container" ~/.claude/skills/dev-container
 ```
 

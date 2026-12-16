@@ -61,8 +61,8 @@ try {
 } catch (err) {
   if (err?.code !== 'ERR_MODULE_NOT_FOUND') throw err;
   const message = `Helper dependencies are not installed (${err.message.split('\n')[0]}). Run once in ${REPO}:\n` +
-    '  (cd installer && npx -y pnpm@11.0.0 install --frozen-lockfile)\n' +
-    '  (cd skills/dev-container/scripts && npx -y pnpm@11.0.0 install --frozen-lockfile)';
+    '  (cd installer && npx -y pnpm@11.29.0 install --frozen-lockfile)\n' +
+    '  (cd skills/dev-container/scripts && npx -y pnpm@11.29.0 install --frozen-lockfile)';
   console.error(message);
   emit({ ok: false, setup: true, message }, 1);
 }

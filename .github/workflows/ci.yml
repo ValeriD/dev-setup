@@ -112,11 +112,11 @@ jobs:
       - run: node scripts/check-pins.mjs
       - run: node --test tests/pins.test.mjs
       # Installer tests use local fixtures; only its two pinned deps come from the registry.
-      - run: npx -y pnpm@11.0.0 install --frozen-lockfile
+      - run: npx -y pnpm@11.29.0 install --frozen-lockfile
         working-directory: installer
       - run: npm run test:installer
       # dev-container skill helper: temp dirs only, no Docker.
-      - run: npx -y pnpm@11.0.0 install --frozen-lockfile
+      - run: npx -y pnpm@11.29.0 install --frozen-lockfile
         working-directory: skills/dev-container/scripts
       - run: npm run test:skill
 
@@ -152,8 +152,8 @@ jobs:
         run: docker build -f quarterdeck/Dockerfile -t dev-setup-quarterdeck:ci --build-arg "REVISION=$DEV_SETUP_REVISION" .
       - name: Host deps for the skill helper test
         run: |
-          (cd installer && npx -y pnpm@11.0.0 install --frozen-lockfile)
-          (cd skills/dev-container/scripts && npx -y pnpm@11.0.0 install --frozen-lockfile)
+          (cd installer && npx -y pnpm@11.29.0 install --frozen-lockfile)
+          (cd skills/dev-container/scripts && npx -y pnpm@11.29.0 install --frozen-lockfile)
       - name: Acceptance suite
         env:
           DEV_SETUP_TEST_IMAGE: ${{ env.TEST_IMAGE }}

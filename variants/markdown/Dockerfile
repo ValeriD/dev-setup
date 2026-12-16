@@ -5,7 +5,7 @@ FROM node:24-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054f
 
 # Exact tool versions: the single place to change them. pnpm is here only because
 # Base's installer installs and runs under it; the image holds no project toolchain.
-ARG PNPM_VERSION=11.0.0
+ARG PNPM_VERSION=11.29.0
 ARG CLAUDE_CODE_VERSION=2.1.310
 ARG MARKDOWNLINT_CLI2_VERSION=0.24.0
 

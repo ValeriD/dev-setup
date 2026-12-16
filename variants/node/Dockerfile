@@ -4,7 +4,7 @@
 FROM node:24-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205
 
 # Exact tool versions: the single place to change them. tests/ reads these.
-ARG PNPM_VERSION=11.0.0
+ARG PNPM_VERSION=11.29.0
 ARG CLAUDE_CODE_VERSION=2.1.310
 ARG CODEX_VERSION=0.164.0
 
