@@ -1,0 +1,41 @@
+{
+  "$schema": "../kit.schema.json",
+  "name": "cloudflare",
+  "description": "Pinned Cloudflare wrangler CLI feature + proxy-injected CLOUDFLARE_API_TOKEN + Cloudflare MCP server",
+  "notes": [
+    "Real CLOUDFLARE_API_TOKEN lives exclusively in egress-proxy and is injected only on https://api.cloudflare.com/* (ADR-0006, INV-3).",
+    "dev receives CLOUDFLARE_API_TOKEN=proxy-managed and CLOUDFLARE_API_BASE_URL=http://egress-proxy:8080/cloudflare."
+  ],
+  "devFeature": "./feature",
+  "devEnv": {
+    "CLOUDFLARE_API_TOKEN": "proxy-managed",
+    "CLOUDFLARE_API_BASE_URL": "http://egress-proxy:8080/cloudflare"
+  },
+  "egress": [
+    "api.cloudflare.com"
+  ],
+  "injectRoutes": [
+    {
+      "id": "cloudflare",
+      "upstream": "https://api.cloudflare.com",
+      "auth": {
+        "type": "bearer",
+        "tokenEnv": "CLOUDFLARE_API_TOKEN"
+      }
+    }
+  ],
+  "extensions": [
+    {
+      "kind": "mcp",
+      "name": "cloudflare",
+      "agents": [
+        "claude",
+        "codex"
+      ],
+      "source": {
+        "npm": "@cloudflare/mcp-server-cloudflare",
+        "version": "0.2.0"
+      }
+    }
+  ]
+}

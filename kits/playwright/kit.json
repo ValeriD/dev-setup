@@ -1,0 +1,61 @@
+{
+  "$schema": "../kit.schema.json",
+  "name": "playwright",
+  "description": "Isolated Playwright browser sidecar on sandbox-net + Playwright MCP server (zero Chromium binaries in dev)",
+  "notes": [
+    "Sidecar image tag v${param:version}-noble is pinned to the project's exact @playwright/test version; operators can append @sha256:... in the assembled docker-compose.yml when strict digest pinning is desired.",
+    "The playwright sidecar sits exclusively on internal sandbox-net (cap_drop: ALL, no-new-privileges, init: true) with zero internet route."
+  ],
+  "params": {
+    "version": {
+      "type": "string",
+      "description": "Exact @playwright/test version matching the project's package.json",
+      "detectFrom": "package.json:@playwright/test",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"
+    }
+  },
+  "sidecar": {
+    "service": "playwright",
+    "image": "mcr.microsoft.com/playwright:v${param:version}-noble",
+    "command": [
+      "npx",
+      "-y",
+      "playwright@${param:version}",
+      "run-server",
+      "--port",
+      "3000",
+      "--host",
+      "0.0.0.0"
+    ],
+    "networks": [
+      "sandbox-net"
+    ],
+    "cap_drop": [
+      "ALL"
+    ],
+    "security_opt": [
+      "no-new-privileges:true"
+    ],
+    "init": true,
+    "shm_size": "1gb"
+  },
+  "devEnv": {
+    "PW_TEST_CONNECT_WS_ENDPOINT": "ws://playwright:3000/"
+  },
+  "egress": [],
+  "injectRoutes": [],
+  "extensions": [
+    {
+      "kind": "mcp",
+      "name": "playwright",
+      "agents": [
+        "claude",
+        "codex"
+      ],
+      "source": {
+        "npm": "@playwright/mcp",
+        "version": "0.0.28"
+      }
+    }
+  ]
+}

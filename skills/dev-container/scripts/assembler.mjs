@@ -1,8 +1,8 @@
 // Deep module for Kit manifest validation, parameter substitution, multi-Kit
 // merge with fail-closed collision detection, and deterministic host-side
 // Compose sandbox assembly (ADR-0006, ADR-0007, ADR-0008).
-import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
+import { dirname, join, resolve, sep } from 'node:path';
 import {
   compileSchema,
   DEFAULT_MCP_GATEWAY_URL,
@@ -751,6 +751,53 @@ export function renderDevcontainerJson(plan) {
   return `${JSON.stringify(dc, null, 2)}\n`;
 }
 
+// ---------- Local Dev Container Feature staging ----------
+
+function resolveLocalDevFeature(kitName, devFeature, baseKitsDir) {
+  if (typeof devFeature !== 'string' || !devFeature) return null;
+  const kitDir = resolve(baseKitsDir, kitName);
+  const candidate = resolve(kitDir, devFeature);
+  if (candidate !== kitDir && !candidate.startsWith(kitDir + sep)) return null;
+  if (!existsSync(candidate) || !statSync(candidate).isDirectory()) return null;
+  if (!existsSync(join(candidate, 'devcontainer-feature.json'))) return null;
+  return { kitName, srcDir: candidate, targetRef: `./features/${kitName}` };
+}
+
+function normalizeFeaturePerms(dir) {
+  chmodSync(dir, 0o755);
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      normalizeFeaturePerms(full);
+    } else if (entry.isFile()) {
+      chmodSync(full, entry.name.endsWith('.sh') ? 0o755 : 0o644);
+    }
+  }
+}
+
+function syncLocalFeatures(dcDir, localFeatures) {
+  const featuresDir = join(dcDir, 'features');
+  if (localFeatures.length === 0) {
+    if (existsSync(featuresDir)) rmSync(featuresDir, { recursive: true, force: true });
+    return [];
+  }
+  const stageDir = join(dcDir, `.features.tmp-${process.pid}-${Date.now()}`);
+  try {
+    mkdirSync(stageDir, { recursive: true });
+    for (const feat of localFeatures) {
+      const dest = join(stageDir, feat.kitName);
+      cpSync(feat.srcDir, dest, { recursive: true });
+      normalizeFeaturePerms(dest);
+    }
+    if (existsSync(featuresDir)) rmSync(featuresDir, { recursive: true, force: true });
+    renameSync(stageDir, featuresDir);
+  } catch (err) {
+    if (existsSync(stageDir)) rmSync(stageDir, { recursive: true, force: true });
+    throw err;
+  }
+  return localFeatures.map((f) => `.devcontainer/features/${f.kitName}/devcontainer-feature.json`);
+}
+
 // ---------- End-to-end host assembly ----------
 
 /**
@@ -829,6 +876,8 @@ export function assembleProject({
     if (!allKitNames.includes(name)) allKitNames.push(name);
   }
 
+  const baseKitsDir = kitsDir ?? join(repo, 'kits');
+  const localFeatures = [];
   const resolvedParamsByKit = {};
   for (const name of allKitNames) {
     const rawKit = loadKit(repo, name, { kitsDir });
@@ -836,6 +885,13 @@ export function assembleProject({
       projectDir: project,
       explicitParams: params,
     });
+    if (resolvedKit.devFeature) {
+      const localFeature = resolveLocalDevFeature(name, resolvedKit.devFeature, baseKitsDir);
+      if (localFeature) {
+        localFeatures.push(localFeature);
+        resolvedKit.devFeature = localFeature.targetRef;
+      }
+    }
     loadedRequested.push(resolvedKit);
     if (Object.keys(resolvedParams).length > 0) {
       resolvedParamsByKit[name] = resolvedParams;
@@ -903,6 +959,9 @@ export function assembleProject({
     ...(gitBase ? { gitBase } : {}),
   });
 
+  // Stage local devFeatures into .devcontainer/features/<kit>/ (or clean up stale ones)
+  const featureFiles = syncLocalFeatures(dcDir, localFeatures);
+
   // Atomically write docker-compose.yml and devcontainer.json
   const composePath = join(dcDir, 'docker-compose.yml');
   const devcontainerPath = join(dcDir, 'devcontainer.json');
@@ -915,6 +974,7 @@ export function assembleProject({
     '.devcontainer/extensions.json',
     '.devcontainer/generated/egress-proxy.json',
     ...(plan.hasGateway ? ['.devcontainer/generated/mcp-gateway.json'] : []),
+    ...featureFiles,
   ];
 
   return {
