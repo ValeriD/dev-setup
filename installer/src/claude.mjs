@@ -78,7 +78,7 @@ function fetchPlugin(entry, dest, gitBase) {
   }
 }
 
-/** Copy one hook script out of its pinned commit; returns its installed path. */
+/** Copy one hook script out of its pinned commit; returns its installed filename. */
 function fetchHook(entry, hooksDir, index, gitBase) {
   const s = entry.source;
   const co = fetchBySha(repoUrl(s.github, gitBase), s.sha);
@@ -86,10 +86,11 @@ function fetchHook(entry, hooksDir, index, gitBase) {
     const src = pathInCheckout(co.dir, s.path);
     if (!statSync(src).isFile()) throw new Error(`hook source "${s.path}" must be a file`);
     mkdirSync(hooksDir, { recursive: true });
-    const dest = join(hooksDir, `${String(index).padStart(2, '0')}-${basename(s.path)}`);
+    const fileName = `${String(index).padStart(2, '0')}-${basename(s.path)}`;
+    const dest = join(hooksDir, fileName);
     copyFileSync(src, dest);
     chmodSync(dest, 0o755);
-    return dest;
+    return fileName;
   } finally {
     co.cleanup();
   }
@@ -100,12 +101,14 @@ function fetchHook(entry, hooksDir, index, gitBase) {
  * fragment that enables them. A marketplace is generated even when the layer has
  * no plugins, so the strict marketplace allowlist always names it.
  * @param {object[]} entries the layer's extensions (any kind; only plugin/hook are used)
- * @param {{layer: string, marketplaces: string, hooks: string, gitBase: string}} o
+ * @param {{layer: string, marketplaces: string, hooks: string, containerMarketplaces?: string, containerHooks?: string, gitBase: string}} o
  */
-export function installClaude(entries, { layer, marketplaces, hooks, gitBase }) {
+export function installClaude(entries, { layer, marketplaces, hooks, containerMarketplaces = marketplaces, containerHooks = hooks, gitBase }) {
   const mktName = `dev-setup-${layer}`;
   const mktDir = join(marketplaces, layer);
   const hooksDir = join(hooks, layer);
+  const containerMktDir = join(containerMarketplaces, layer);
+  const containerHooksDir = join(containerHooks, layer);
   // Both directories are owned by this step; a restarted container re-runs it on its old filesystem.
   rmSync(mktDir, { recursive: true, force: true });
   rmSync(hooksDir, { recursive: true, force: true });
@@ -129,7 +132,8 @@ export function installClaude(entries, { layer, marketplaces, hooks, gitBase }) 
         enabledPlugins[`${name}@${mktName}`] = true;
         plugins.push({ name, sha: pin.sha });
       } else {
-        const command = fetchHook(entry, hooksDir, i, gitBase);
+        const fileName = fetchHook(entry, hooksDir, i, gitBase);
+        const command = join(containerHooksDir, fileName);
         const group = { hooks: [{ type: 'command', command }] };
         if (entry.matcher) group.matcher = entry.matcher;
         (hookSettings[entry.event] ??= []).push(group);
@@ -148,18 +152,19 @@ export function installClaude(entries, { layer, marketplaces, hooks, gitBase }) 
   writeFileSync(join(mktDir, 'pins.json'), JSON.stringify(pins, null, 2) + '\n');
 
   const settings = {
-    strictKnownMarketplaces: [{ source: 'directory', path: mktDir }],
-    extraKnownMarketplaces: { [mktName]: { source: { source: 'directory', path: mktDir } } },
+    strictKnownMarketplaces: [{ source: 'directory', path: containerMktDir }],
+    extraKnownMarketplaces: { [mktName]: { source: { source: 'directory', path: containerMktDir } } },
   };
   if (Object.keys(enabledPlugins).length) settings.enabledPlugins = enabledPlugins;
   if (Object.keys(hookSettings).length) settings.hooks = hookSettings;
   return { settings, plugins, hooks: Object.values(hookSettings).reduce((n, g) => n + g.length, 0) };
 }
 
-/** Write JSON atomically (world-readable; the caller runs as root). */
+/** Write JSON atomically (world-readable regardless of umask). */
 export function writeJson(file, value) {
   mkdirSync(dirname(file), { recursive: true });
   const tmp = `${file}.tmp`;
-  writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n', { mode: 0o644 });
+  writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n');
+  chmodSync(tmp, 0o644);
   renameSync(tmp, file);
 }

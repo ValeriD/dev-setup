@@ -1,9 +1,9 @@
 // Layer merge, skill rendering for both Agents, and Egress Allowlist assembly.
-import { readFileSync, mkdirSync, writeFileSync, existsSync, renameSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, dirname } from 'node:path';
 import { assertValidManifest, describeEntry, ManifestError } from './validate.mjs';
-import { installMcpPackages, writeMcpConfig } from './mcp.mjs';
-import { writeAtomic } from './files.mjs';
+import { DEFAULT_MCP_GATEWAY_URL, installMcpPackages, writeMcpConfig } from './mcp.mjs';
+import { normalizeWorldReadable, writeAtomic } from './files.mjs';
 import { secretDeclarers, renderSecretsList } from './secrets.mjs';
 import { installClaude, writeJson } from './claude.mjs';
 import { fetchBySha, repoUrl, copyTree, pathInCheckout, DEFAULT_GIT_BASE } from './fetch.mjs';
@@ -203,4 +203,117 @@ export function installStart({ manifests, project, gitBase, ...paths }) {
   writeJson(out.claudeDropin, claude.settings);
   writeAllowlist(out.egressOut, merged.egress, files);
   return { skills, mcp, plugins: claude.plugins, hooks: claude.hooks, egress: merged.egress, secrets };
+}
+
+const MANAGED_HOST_ENTRIES = ['claude', 'codex', 'marketplaces', 'hooks', 'egress-proxy.json', 'mcp-gateway.json', 'secrets'];
+
+/**
+ * Host-side extension rendering (Ticket 04 / ADR-0006 / ADR-0007):
+ * Validates and merges all layer manifests, fetches pinned skills/plugins/hooks
+ * on the host, and renders `.devcontainer/generated/` with world-readable
+ * permissions (0644/0755) for read-only bind-mounting into `dev`, `egress-proxy`,
+ * and `mcp-gateway`.
+ *
+ * Renders into a staging directory first so any validation or fetch failure
+ * leaves existing generated artifacts untouched (fail closed).
+ *
+ * @param {{
+ *   manifests: string[],
+ *   outDir: string,
+ *   claudePolicy: string,
+ *   codexConfigBase: string,
+ *   egressProxyBase?: { allowDomains?: string[], injectRoutes?: object[] },
+ *   gatewayUrl?: string,
+ *   gitBase?: string,
+ *   containerMarketplaces?: string,
+ *   containerHooks?: string,
+ * }} opts
+ */
+export function renderHostExtensions({
+  manifests,
+  outDir,
+  claudePolicy,
+  codexConfigBase,
+  egressProxyBase,
+  gatewayUrl = DEFAULT_MCP_GATEWAY_URL,
+  gitBase = DEFAULT_GIT_BASE,
+  containerMarketplaces = SYSTEM_PATHS.marketplaces,
+  containerHooks = SYSTEM_PATHS.hooks,
+}) {
+  // 1. Validate and merge all layers before touching the filesystem.
+  const merged = mergeLayers(loadLayers(manifests));
+  const policy = JSON.parse(readFileSync(claudePolicy, 'utf8'));
+  const codexBase = readFileSync(codexConfigBase, 'utf8');
+  const injectRoutes = Array.isArray(egressProxyBase?.injectRoutes) ? egressProxyBase.injectRoutes : [];
+
+  // 2. Stage everything in a sibling temp directory so fetch errors leave outDir untouched.
+  mkdirSync(dirname(outDir), { recursive: true });
+  const stage = mkdtempSync(join(dirname(outDir), '.dev-setup-generated-'));
+  try {
+    const claudeDir = join(stage, 'claude');
+    const codexDir = join(stage, 'codex');
+    const claudeSkills = join(claudeDir, '.claude/skills');
+    const codexSkills = join(codexDir, 'skills');
+    const marketplaces = join(stage, 'marketplaces');
+    const hooks = join(stage, 'hooks');
+    const claudeMcp = join(claudeDir, 'managed-mcp.json');
+    const codexConfig = join(codexDir, 'config.toml');
+    const gatewayConfig = join(stage, 'mcp-gateway.json');
+    const egressProxyOut = join(stage, 'egress-proxy.json');
+    const secretsOut = join(stage, 'secrets');
+
+    mkdirSync(claudeSkills, { recursive: true });
+    mkdirSync(codexSkills, { recursive: true });
+
+    const skills = installSkills(merged.extensions, { claudeSkills, codexSkills, gitBase, overwrite: true });
+    const claude = installClaude(merged.extensions, {
+      layer: 'host',
+      marketplaces,
+      hooks,
+      containerMarketplaces,
+      containerHooks,
+      gitBase,
+    });
+    writeJson(join(claudeDir, 'managed-settings.json'), { ...policy, ...claude.settings });
+
+    // Seed base Codex config before MCP block rendering; if no Codex MCPs exist, base config stands as-is.
+    writeAtomic(codexConfig, codexBase);
+    const mcp = writeMcpConfig(merged.extensions, {
+      claudeMcp,
+      codexConfig,
+      gateway: true,
+      gatewayUrl,
+      gatewayConfig,
+    });
+
+    const secrets = writeSecretsList(secretsOut, merged);
+    writeJson(egressProxyOut, {
+      allowDomains: merged.egress,
+      injectRoutes,
+    });
+
+    normalizeWorldReadable(stage);
+
+    // 3. Commit staged artifacts into outDir, removing any stale managed entries (e.g. removed MCPs/skills).
+    mkdirSync(outDir, { recursive: true });
+    chmodSync(outDir, 0o755);
+    for (const name of MANAGED_HOST_ENTRIES) {
+      const dest = join(outDir, name);
+      rmSync(dest, { recursive: true, force: true });
+      const src = join(stage, name);
+      if (existsSync(src)) renameSync(src, dest);
+    }
+
+    return {
+      skills,
+      plugins: claude.plugins,
+      hooks: claude.hooks,
+      mcp: mcp.servers,
+      gatewayServers: mcp.gatewayServers,
+      egress: merged.egress,
+      secrets,
+    };
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
+  }
 }

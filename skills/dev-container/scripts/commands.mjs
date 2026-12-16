@@ -4,16 +4,16 @@
 // only inside the container); every other project edit is the agent's,
 // followed by `validate`.
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { CONTAINER_WIDE, describeEntry, schema } from '../../../installer/src/index.mjs';
+import { CONTAINER_WIDE, describeEntry, ManifestError, normalizeWorldReadable, renderHostExtensions, schema } from '../../../installer/src/index.mjs';
 import {
   allowing, composeFiles, countTags, covers, egressDeclarations, egressGoing, listPresets, LOCAL_ENV_REF, localEnvName, manifestProblems, readJson, readJsonc,
   readProjectManifest, readRemoteEnv, resolveDevcontainerImage, secretDeclarations, secretsGoing, secretsNeededBy, TOP_LEVEL_EGRESS,
 } from './manifests.mjs';
-import { PROJECT, projectLayers } from './image-layers.mjs';
+import { pinnedImage, PROJECT, projectLayers } from './image-layers.mjs';
 import { inspect } from './inspect.mjs';
 import { status } from './status.mjs';
 import { UsageError } from './errors.mjs';
@@ -52,6 +52,9 @@ const USAGE = `usage: dev-container.mjs <command> [args]
                                                 --current, the version and git-log changes since that image
   render-template VARIANT DIR --image REF@sha256:... [--option NAME=VALUE]... [--replace]
                                                 --replace deletes an existing .devcontainer/ first (migrate)
+  render-extensions DIR [--variant NAME] [--git-base URL] [--gateway-url URL]
+                                                validate manifests, fetch pinned extensions on the host, and render
+                                                .devcontainer/generated/ for read-only mounting into the sandbox
   validate DIR                                  check .devcontainer/devcontainer.json and extensions.json
                                                 (incl. a remoteEnv \${localEnv:…} entry for every named secret)
   presets [--name NAME]                         list Presets (presets/*.json) with descriptions and problems
@@ -84,6 +87,7 @@ const COMMANDS = {
   'image-digest': { positionals: 1, options: { ref: { type: 'string' } }, fn: imageDigest },
   'verify-image': { positionals: 1, options: { ref: { type: 'string' }, current: { type: 'string' } }, fn: verifyImage },
   'render-template': { positionals: 2, options: { image: { type: 'string' }, option: { type: 'string', multiple: true }, replace: { type: 'boolean' } }, fn: renderTemplate },
+  'render-extensions': { positionals: 1, options: { variant: { type: 'string' }, 'git-base': { type: 'string' }, 'gateway-url': { type: 'string' } }, fn: renderExtensions },
   validate: { positionals: 1, options: {}, fn: validate },
   presets: { positionals: 0, options: { name: { type: 'string' } }, fn: presets },
   'plan-remove-preset': { positionals: 2, options: {}, fn: planRemovePreset },
@@ -428,10 +432,59 @@ function renderTemplate([variant, dir], { image, option = [], replace }, { repo 
     const target = join(project, '.devcontainer', f.rel);
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, f.text);
-    // Sidecars like egress-proxy run as distroless nonroot (uid 65532) and need world-read on mounted config files.
-    if (f.rel.startsWith('generated/')) chmodSync(target, 0o644);
   }
+  const generatedDir = join(project, '.devcontainer/generated');
+  if (existsSync(generatedDir)) normalizeWorldReadable(generatedDir);
   return { doc: { ok: true, dir: project, variant, options: values, files: out.map((f) => join('.devcontainer', f.rel)), replaced } };
+}
+
+// ---------- Host extension rendering ----------
+
+function renderExtensions([dir], { variant: explicitVariant, 'git-base': gitBase, 'gateway-url': gatewayUrl }, { repo }) {
+  const project = resolve(dir);
+  if (!existsSync(project) || !statSync(project).isDirectory()) throw new Error(`${project} is not a directory`);
+  const projectManifest = join(project, '.devcontainer/extensions.json');
+  if (!existsSync(projectManifest)) {
+    return { doc: { ok: false, dir: project, error: `${projectManifest} (Extension Manifest) is missing` } };
+  }
+
+  let variant = explicitVariant ?? variantOfImage(repo, pinnedImage(project));
+  if (!variant) {
+    throw new UsageError(`cannot determine Variant for ${project}; pass --variant <name> (known: ${listVariants(repo).map((v) => v.name).join(', ')})`);
+  }
+  requireVariant(repo, variant);
+
+  const outDir = join(project, '.devcontainer/generated');
+  const existingProxyFile = join(outDir, 'egress-proxy.json');
+  let egressProxyBase;
+  if (existsSync(existingProxyFile)) {
+    const read = readJson(existingProxyFile);
+    if (read.error) return { doc: { ok: false, dir: project, variant, error: `${existingProxyFile}: ${read.error}` } };
+    egressProxyBase = read.value;
+  }
+
+  const manifests = [
+    join(repo, 'extensions/base.json'),
+    join(repo, 'variants', variant, 'extensions.json'),
+    projectManifest,
+  ];
+  try {
+    const result = renderHostExtensions({
+      manifests,
+      outDir,
+      claudePolicy: join(repo, 'base/claude/managed-settings.json'),
+      codexConfigBase: join(repo, 'base/codex/config.toml'),
+      egressProxyBase,
+      ...(gatewayUrl ? { gatewayUrl } : {}),
+      ...(gitBase ? { gitBase } : {}),
+    });
+    return { doc: { ok: true, dir: project, variant, outDir, ...result } };
+  } catch (err) {
+    if (err instanceof ManifestError) {
+      return { doc: { ok: false, dir: project, variant, problems: err.problems } };
+    }
+    throw err;
+  }
 }
 
 // ---------- Validation ----------

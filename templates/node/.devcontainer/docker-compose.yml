@@ -57,6 +57,12 @@ services:
       - ../.git/config:/workspace/.git/config:ro
       - ../.devcontainer:/workspace/.devcontainer:ro
       - ../.vscode:/workspace/.vscode:ro
+      # Host-rendered extensions (skills, Claude settings/plugins/hooks, Codex config, secrets list).
+      - ./generated/claude:/etc/claude-code:ro
+      - ./generated/codex:/etc/codex:ro
+      - ./generated/marketplaces:/opt/dev-setup/marketplaces:ro
+      - ./generated/hooks:/opt/dev-setup/hooks:ro
+      - ./generated/secrets:/etc/dev-setup/secrets:ro
       - claude-login:/home/node/.claude
       - codex-login:/home/node/.codex
 

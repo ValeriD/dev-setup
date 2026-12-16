@@ -2,7 +2,7 @@
 // rootless devcontainer hardening (Ticket 02: static security & shell-syntax guards).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -57,7 +57,22 @@ test('templates/node renders Compose hardening, Base allowlist sync, and repo-sc
     for (const overlay of ['.git/hooks', '.git/config', '.devcontainer', '.vscode']) {
       assert.ok(devSection.includes(`../${overlay}:/workspace/${overlay}:ro`), `missing RO overlay for ${overlay}`);
     }
+    for (const mount of [
+      './generated/claude:/etc/claude-code:ro',
+      './generated/codex:/etc/codex:ro',
+      './generated/marketplaces:/opt/dev-setup/marketplaces:ro',
+      './generated/hooks:/opt/dev-setup/hooks:ro',
+      './generated/secrets:/etc/dev-setup/secrets:ro',
+    ]) {
+      assert.ok(devSection.includes(mount), `missing RO extension mount: ${mount}`);
+    }
     assert.doesNotMatch(compose, /docker\.sock/);
+
+    // Starter generated/ extension tree is world-readable so non-root dev can read it regardless of host umask.
+    assert.equal(statSync(join(dir, '.devcontainer/generated')).mode & 0o777, 0o755);
+    assert.equal(statSync(join(dir, '.devcontainer/generated/claude/managed-settings.json')).mode & 0o777, 0o644);
+    assert.equal(statSync(join(dir, '.devcontainer/generated/codex/config.toml')).mode & 0o777, 0o644);
+    assert.equal(statSync(join(dir, '.devcontainer/generated/marketplaces/host/.claude-plugin/marketplace.json')).mode & 0o777, 0o644);
 
     // Starter egress-proxy.json stays synced with Base allowDomains and scopes GitHub inject route.
     const proxyCfg = JSON.parse(proxyCfgText);
@@ -92,4 +107,10 @@ test('base scripts pass sh -n and static guards keep rootless dev + git proxy ro
   const variantDc = readFileSync(join(REPO, 'variants/node/devcontainer.json'), 'utf8');
   assert.doesNotMatch(variantDc, /"containerUser"\s*:\s*"root"/);
   assert.doesNotMatch(variantDc, /"capAdd"/);
+
+  // Ticket 04: installer/ and pnpm/node build-time extension install are completely removed from base/install.sh and variants/node/Dockerfile.
+  const baseInstall = readFileSync(join(REPO, 'base/install.sh'), 'utf8');
+  const nodeDockerfile = readFileSync(join(REPO, 'variants/node/Dockerfile'), 'utf8');
+  assert.doesNotMatch(baseInstall, /\/opt\/dev-setup\/installer|pnpm install|cli\.mjs|--installer-dir/);
+  assert.doesNotMatch(nodeDockerfile, /source=installer|--installer-dir/);
 });

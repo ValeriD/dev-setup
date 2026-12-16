@@ -1,0 +1,23 @@
+{
+  "env": {
+    "DISABLE_AUTOUPDATER": "1"
+  },
+  "allowManagedHooksOnly": true,
+  "disableSkillShellExecution": true,
+  "disableSideloadFlags": true,
+  "disableCommandPluginSources": true,
+  "strictKnownMarketplaces": [
+    {
+      "source": "directory",
+      "path": "/opt/dev-setup/marketplaces/host"
+    }
+  ],
+  "extraKnownMarketplaces": {
+    "dev-setup-host": {
+      "source": {
+        "source": "directory",
+        "path": "/opt/dev-setup/marketplaces/host"
+      }
+    }
+  }
+}

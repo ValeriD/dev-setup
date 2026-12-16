@@ -28,17 +28,15 @@ RUN npm install -g --ignore-scripts \
  && node "$(npm root -g)/@anthropic-ai/claude-code/install.cjs" \
  && claude --version && codex --version
 
-# Base material, Extension Installer (Base + Variant layers), login mount points,
+# Base material, Base+Variant manifests, extension/login mount points,
 # permissions, and setuid/setgid stripping — all owned by base/install.sh.
 RUN --mount=type=bind,source=base,target=/tmp/dev-setup-ctx/base \
-    --mount=type=bind,source=installer,target=/tmp/dev-setup-ctx/installer \
     --mount=type=bind,source=extensions/base.json,target=/tmp/dev-setup-ctx/base.json \
     --mount=type=bind,source=variants/node/extensions.json,target=/tmp/dev-setup-ctx/variant.json \
     sh /tmp/dev-setup-ctx/base/install.sh setup \
       --user node \
       --variant node \
       --base-dir /tmp/dev-setup-ctx/base \
-      --installer-dir /tmp/dev-setup-ctx/installer \
       --base-manifest /tmp/dev-setup-ctx/base.json \
       --variant-manifest /tmp/dev-setup-ctx/variant.json
 

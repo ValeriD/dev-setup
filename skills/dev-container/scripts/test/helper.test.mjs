@@ -99,7 +99,14 @@ test('render-template writes a .devcontainer that validate accepts', () => {
     '.devcontainer/devcontainer.json',
     '.devcontainer/docker-compose.yml',
     '.devcontainer/extensions.json',
+    '.devcontainer/generated/claude/.claude/skills/.gitkeep',
+    '.devcontainer/generated/claude/managed-settings.json',
+    '.devcontainer/generated/codex/config.toml',
+    '.devcontainer/generated/codex/skills/.gitkeep',
     '.devcontainer/generated/egress-proxy.json',
+    '.devcontainer/generated/hooks/.gitkeep',
+    '.devcontainer/generated/marketplaces/host/.claude-plugin/marketplace.json',
+    '.devcontainer/generated/secrets',
   ]);
   const dc = readFileSync(join(p, '.devcontainer/devcontainer.json'), 'utf8');
   const compose = readFileSync(join(p, '.devcontainer/docker-compose.yml'), 'utf8');
@@ -145,7 +152,29 @@ test('render-template --replace swaps an existing .devcontainer/ for the Templat
   const r = h(['render-template', 'node', p, '--image', IMAGE, '--replace']);
   assert.equal(r.code, 0, r.err);
   assert.deepEqual(r.doc.replaced.sort(), ['.devcontainer/Dockerfile', '.devcontainer/devcontainer.json', '.devcontainer/scripts/setup.sh']);
-  assert.deepEqual(snapshot(join(p, '.devcontainer')), ['devcontainer.json', 'docker-compose.yml', 'extensions.json', 'generated', 'generated/egress-proxy.json']);
+  assert.deepEqual(snapshot(join(p, '.devcontainer')), [
+    'devcontainer.json',
+    'docker-compose.yml',
+    'extensions.json',
+    'generated',
+    'generated/claude',
+    'generated/claude/.claude',
+    'generated/claude/.claude/skills',
+    'generated/claude/.claude/skills/.gitkeep',
+    'generated/claude/managed-settings.json',
+    'generated/codex',
+    'generated/codex/config.toml',
+    'generated/codex/skills',
+    'generated/codex/skills/.gitkeep',
+    'generated/egress-proxy.json',
+    'generated/hooks',
+    'generated/hooks/.gitkeep',
+    'generated/marketplaces',
+    'generated/marketplaces/host',
+    'generated/marketplaces/host/.claude-plugin',
+    'generated/marketplaces/host/.claude-plugin/marketplace.json',
+    'generated/secrets',
+  ]);
   assert.equal(h(['validate', p]).code, 0);
 });
 
