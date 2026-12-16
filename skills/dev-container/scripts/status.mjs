@@ -13,11 +13,14 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DEFAULT_GIT_BASE, describeEntry, fetchBySha, repoUrl } from '../../../installer/src/index.mjs';
+import { copyFileFromContainer, docker } from './docker.mjs';
 import { lastObject, npmView } from './inspect.mjs';
 import { PROJECT, projectLayers } from './image-layers.mjs';
 import {
-  allowing, egressCoverage, egressDeclarations, listPresets, localEnvName, readProjectManifest, readRemoteEnv, secretDeclarations,
+  allowing, canon, egressCoverage, egressDeclarations, extensionIdentity, listPresets, localEnvName, readProjectManifest, readRemoteEnv, secretDeclarations,
 } from './manifests.mjs';
+import { validate } from './project.mjs';
+import { verifyImage } from './registry.mjs';
 
 /** Written by the start-up step (base/egress/start.sh): the hash of the project manifest it applied, or "none". */
 export const APPLIED_HASH_PATH = '/run/dev-setup/applied-manifest';
@@ -33,15 +36,15 @@ const ageDays = (iso) => (iso ? Math.floor((Date.now() - Date.parse(iso)) / DAY)
 const sha256 = (buf) => `sha256:${createHash('sha256').update(buf).digest('hex')}`;
 
 /**
- * `ctx` carries `repo` plus the `validate` and `verifyImage` subcommands, handed over by
- * commands.mjs so this module does not import it back.
+ * `ctx` carries `repo` (and optional `validate` / `verifyImage` overrides for tests).
  */
 export function status([dir], { 'skip-image-check': skipImage, domain }, ctx) {
   const project = resolve(dir);
   const read = readProjectManifest(project);
   if (read.error) return { doc: { ok: false, dir: project, ...read } };
   const { manifest } = read;
-  const validated = ctx.validate([project], {}, ctx).doc;
+  const runValidate = ctx.validate ?? validate;
+  const validated = runValidate([project], {}, ctx).doc;
   const remoteEnv = readRemoteEnv(project);
   const { image, layers } = projectLayers(project, manifest);
 
@@ -97,7 +100,8 @@ function imageStatus(validated, skip, ctx) {
   const doc = { current: validated.image ?? null, variant: validated.variant ?? null };
   if (skip) return { ...doc, latest: null, newerVerified: null, note: 'registry not checked (--skip-image-check)' };
   if (!doc.variant) return { ...doc, latest: null, newerVerified: null, note: 'the image is not one of this repository\'s Variants; nothing to compare with' };
-  const r = ctx.verifyImage([doc.variant], { current: doc.current }, ctx).doc;
+  const runVerifyImage = ctx.verifyImage ?? verifyImage;
+  const r = runVerifyImage([doc.variant], { current: doc.current }, ctx).doc;
   if (!r.ok) return { ...doc, latest: { ok: false, failed: r.failed, error: r.error, ...(r.image ? { image: r.image } : {}) }, newerVerified: null };
   const newer = r.changes?.newer ?? null;
   return {
@@ -112,19 +116,6 @@ function imageStatus(validated, skip, ctx) {
 }
 
 // ---------- Presets ----------
-
-/** Canonical JSON (sorted keys), so equal entries compare equal whatever their key order. */
-function canon(v) {
-  if (Array.isArray(v)) return `[${v.map(canon).join(',')}]`;
-  if (v && typeof v === 'object') return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(',')}}`;
-  return JSON.stringify(v);
-}
-
-/** The same extension at any Pinned Ref: a change, not an addition plus a removal. */
-function extensionKey(e) {
-  const { sha, version, ...where } = e.source ?? {};
-  return canon([e.kind, where, e.url ?? null]);
-}
 
 const untagged = ({ preset, ...rest }) => rest;
 
@@ -153,7 +144,7 @@ function presetStatus(repo, manifest) {
     const added = [];
     const changed = [];
     for (const want of pending) {
-      const hit = take((t) => extensionKey(t.entry) === extensionKey(want));
+      const hit = take((t) => extensionIdentity(t.entry) === extensionIdentity(want));
       if (hit) changed.push({ index: hit.index, from: hit.entry, to: want, describe: describeEntry(want, hit.index) });
       else added.push(want);
     }
@@ -260,23 +251,10 @@ function patStatus(remoteEnv) {
 
 // ---------- Container ----------
 
-function docker(args) {
-  const r = spawnSync('docker', args, { encoding: 'utf8' });
-  return { code: r.status, out: (r.stdout ?? '').trim(), err: (r.stderr || r.error?.message || '').trim() };
-}
-
 /** The applied hash of a running container, read as `node`, or null. */
 function execRead(id) {
   const r = docker(['exec', '-u', 'node', id, 'cat', APPLIED_HASH_PATH]);
   return r.code === 0 ? r.out : null;
-}
-
-/** The applied hash of a stopped container: `docker cp` streams a one-file tar (512-byte header, size in octal at 124). */
-function copyRead(id) {
-  const r = spawnSync('docker', ['cp', `${id}:${APPLIED_HASH_PATH}`, '-']);
-  if (r.status !== 0 || !r.stdout || r.stdout.length < 512) return null;
-  const size = parseInt(r.stdout.subarray(124, 136).toString('latin1').replace(/\0.*$/s, '').trim(), 8);
-  return Number.isFinite(size) ? r.stdout.subarray(512, 512 + size).toString('utf8').trim() : null;
 }
 
 const layers = (ref) => {
@@ -325,7 +303,7 @@ function containerStatus(project, configured, remoteEnv) {
   } else unknown.push('the container has no devcontainer metadata to compare remoteEnv with');
 
   // Running: read as node. Stopped: copy the file out (a start would re-apply the manifest).
-  const appliedHash = state === 'running' ? execRead(id) : copyRead(id);
+  const appliedHash = state === 'running' ? execRead(id) : copyFileFromContainer(id, APPLIED_HASH_PATH);
   if (appliedHash === null) unknown.push(`${APPLIED_HASH_PATH} cannot be read from the ${state} container (an image from before the applied hash existed, or a container that never finished starting); recreate to compare`);
   else if (appliedHash !== manifestHash) reasons.push('.devcontainer/extensions.json changed after the container started');
   const pendingRecreate = reasons.length ? true : unknown.length ? null : false;

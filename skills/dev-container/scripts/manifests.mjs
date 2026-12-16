@@ -242,6 +242,19 @@ export function secretsGoing(manifest, indexes, imageLayers = []) {
   }));
 }
 
+/** Canonical JSON (sorted keys), so equal entries compare equal whatever their key order. */
+export function canon(v) {
+  if (Array.isArray(v)) return `[${v.map(canon).join(',')}]`;
+  if (v && typeof v === 'object') return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(',')}}`;
+  return JSON.stringify(v);
+}
+
+/** Canonical identity of an extension across Pinned Refs (same extension at any SHA/version). */
+export function extensionIdentity(e) {
+  const { sha, version, ...where } = e?.source ?? {};
+  return canon([e?.kind ?? null, where, e?.url ?? null]);
+}
+
 /**
  * The egress that goes with removing the entries at `indexes`: each removed entry's own
  * domains, once, with what keeps each allowed in the project layer (a staying entry's egress

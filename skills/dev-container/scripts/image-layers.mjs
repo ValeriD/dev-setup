@@ -6,22 +6,17 @@
 // The image is never run and never pulled: `docker create --pull never` makes a container
 // that is never started, `docker cp` copies the folder out, and `docker rm -v` removes it.
 // When the image is not in the local image store the layers are "unknown".
-import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { validateManifest } from '../../../installer/src/index.mjs';
+import { docker } from './docker.mjs';
 import { readJson, readJsonc, resolveDevcontainerImage } from './manifests.mjs';
 
 export const IMAGE_MANIFESTS = '/opt/dev-setup/manifests';
 const BASE = 'Base';
 const VARIANT = 'Variant';
 export const PROJECT = 'Consuming Project';
-
-function docker(args) {
-  const r = spawnSync('docker', args, { encoding: 'utf8' });
-  return { code: r.status, err: (r.stderr || r.error?.message || '').trim(), out: (r.stdout ?? '').trim() };
-}
 
 /** The `image` a project's devcontainer.json (or its Compose dev service) names, or null when it cannot be read. */
 export function pinnedImage(project) {

@@ -49,7 +49,7 @@
       "managerFilePatterns": [
         "/^\\.github/workflows/.+\\.ya?ml$/",
         "/^tests/lib\\.mjs$/",
-        "/^skills/dev-container/scripts/commands\\.mjs$/",
+        "/^skills/dev-container/scripts/docker\\.mjs$/",
         "/^README\\.md$/"
       ],
       "matchStrings": [
@@ -62,7 +62,7 @@
     {
       "description": "cosign container (tag plus digest) used by the dev-container skill's verify-image",
       "customType": "regex",
-      "managerFilePatterns": ["/^skills/dev-container/scripts/commands\\.mjs$/"],
+      "managerFilePatterns": ["/^skills/dev-container/scripts/docker\\.mjs$/"],
       "matchStrings": ["'(?<depName>ghcr\\.io/sigstore/cosign/cosign):(?<currentValue>v\\d+\\.\\d+\\.\\d+)@(?<currentDigest>sha256:[0-9a-f]{64})'"],
       "datasourceTemplate": "docker"
     },

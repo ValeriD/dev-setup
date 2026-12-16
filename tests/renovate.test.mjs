@@ -44,7 +44,7 @@ test('regex managers match the workflow pins', () => {
   }
 });
 
-const CLI_FILES = ['.github/workflows/ci.yml', 'tests/lib.mjs', 'skills/dev-container/scripts/commands.mjs', 'README.md'];
+const CLI_FILES = ['.github/workflows/ci.yml', 'tests/lib.mjs', 'skills/dev-container/scripts/docker.mjs', 'README.md'];
 
 test('one manager updates the devcontainer CLI version in every file that pins it', () => {
   const managers = config.customManagers.filter((x) => x.depNameTemplate === '@devcontainers/cli');
@@ -74,7 +74,7 @@ test('every file pinning the devcontainer CLI is covered by the manager', () => 
 });
 
 test('the cosign container pin in the skill helper is tracked with its tag and digest', () => {
-  const file = 'skills/dev-container/scripts/commands.mjs';
+  const file = 'skills/dev-container/scripts/docker.mjs';
   const m = config.customManagers.find((x) => x.datasourceTemplate === 'docker' && patternMatches(x, file));
   const hits = run(m, read(file));
   assert.equal(hits.length, 1);
