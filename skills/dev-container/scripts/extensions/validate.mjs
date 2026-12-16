@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import Ajv from 'ajv';
 
-export const schema = JSON.parse(readFileSync(new URL('../extensions.schema.json', import.meta.url), 'utf8'));
+export const schema = JSON.parse(readFileSync(new URL('./extensions.schema.json', import.meta.url), 'utf8'));
 
 export const AGENTS = ['claude', 'codex'];
 
@@ -75,7 +75,7 @@ export function checkKindAgent(kind, agents) {
 const ajv = new Ajv({ allErrors: true, strict: true });
 const validateShape = ajv.compile(schema);
 
-/** Compile a Draft-07 JSON Schema with the installer's strict Ajv instance. */
+/** Compile a Draft-07 JSON Schema with the strict Ajv instance. */
 export function compileSchema(targetSchema) {
   return ajv.compile(targetSchema);
 }

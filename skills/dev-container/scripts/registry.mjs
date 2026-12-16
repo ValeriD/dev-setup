@@ -120,7 +120,7 @@ export function verifyImage([variant], { ref, current }, { repo }) {
 }
 
 /** Paths an image of `variant` is built from: what "Base-layer and Variant changes" means. */
-const imagePaths = (variant) => ['base', 'installer', 'extensions', `variants/${variant}`];
+const imagePaths = (variant) => ['base', 'kits', 'extensions', `variants/${variant}`];
 
 /** Agent/pnpm version changes and the image-relevant git log between two labelled images. */
 export function imageChanges(repo, variant, from, to) {

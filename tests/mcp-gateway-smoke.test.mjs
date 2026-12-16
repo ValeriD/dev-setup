@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { renderMcpGatewayConfig, gatewayMcpUrl } from '../installer/src/index.mjs';
+import { renderMcpGatewayConfig, gatewayMcpUrl } from '../skills/dev-container/scripts/extensions/index.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 const GATEWAY_IMAGE = process.env.DEV_SETUP_MCP_GATEWAY_IMAGE || 'dev-setup-mcp-gateway:smoke';

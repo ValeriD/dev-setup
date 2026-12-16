@@ -10,7 +10,7 @@ import {
   schema as extensionsSchema,
   validateManifest,
   writeAtomic,
-} from '../../../installer/src/index.mjs';
+} from './extensions/index.mjs';
 import {
   renderComposeYaml,
   renderDevcontainerJson,

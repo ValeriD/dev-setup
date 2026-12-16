@@ -102,9 +102,9 @@ test('per-variant template-only change on main publishes only that template, not
   });
 });
 
-test('shared inputs (base/, kits/, .dockerignore, extensions/, installer/) trigger all variants', () => {
+test('shared inputs (base/, kits/, .dockerignore, extensions/) trigger all variants', () => {
   withVariants(['node', 'python'], (variantsDir) => {
-    for (const file of ['base/install.sh', 'kits/claude/kit.json', '.dockerignore', 'extensions/base.json', 'installer/src/index.mjs']) {
+    for (const file of ['base/install.sh', 'kits/claude/kit.json', '.dockerignore', 'extensions/base.json']) {
       const r = runChanges({
         EVENT_NAME: 'push',
         REF: 'refs/heads/main',

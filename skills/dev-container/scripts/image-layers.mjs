@@ -9,7 +9,7 @@
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { validateManifest } from '../../../installer/src/index.mjs';
+import { validateManifest } from './extensions/index.mjs';
 import { docker } from './docker.mjs';
 import { readJson, readJsonc, resolveDevcontainerImage } from './manifests.mjs';
 

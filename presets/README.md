@@ -1,10 +1,10 @@
 # Presets
 
-A Preset is a named, reusable set of Agent Extensions. Each `<name>.json` here is one Preset: an Extension Manifest (`installer/extensions.schema.json`) with a required one-line `description`. The file name is the Preset's name (lower case, digits, `.`, `_`, `-`).
+A Preset is a named, reusable set of Agent Extensions. Each `<name>.json` here is one Preset: an Extension Manifest (`skills/dev-container/scripts/extensions/extensions.schema.json`) with a required one-line `description`. The file name is the Preset's name (lower case, digits, `.`, `_`, `-`).
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/ValeriD/dev-setup/main/installer/extensions.schema.json",
+  "$schema": "https://raw.githubusercontent.com/ValeriD/dev-setup/main/skills/dev-container/scripts/extensions/extensions.schema.json",
   "description": "What this set is for, in one line.",
   "extensions": [
     { "kind": "skill", "agents": ["claude", "codex"], "source": { "github": "owner/repo", "path": "skills/x", "sha": "<40-char commit SHA>" }, "egress": ["example.com"] }

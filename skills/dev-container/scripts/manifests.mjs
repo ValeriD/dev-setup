@@ -3,7 +3,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse as parseJsonc, printParseErrorCode } from 'jsonc-parser';
-import { describeEntry, ManifestError, mergeLayers, schema, secretDeclarers, validateManifest } from '../../../installer/src/index.mjs';
+import { describeEntry, ManifestError, mergeLayers, schema, secretDeclarers, validateManifest } from './extensions/index.mjs';
 
 /** Strict JSON (Extension Manifests and Presets are plain JSON): { value } or { error }. */
 export function readJson(file) {

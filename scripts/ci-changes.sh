@@ -146,7 +146,7 @@ else
   for f in $files; do
     [ -n "$f" ] || continue
     case "$f" in
-      base/*|installer/*|extensions/*|kits/*|.dockerignore)
+      base/*|extensions/*|kits/*|.dockerignore)
         all_img=true
         all_tst=true
         ;;

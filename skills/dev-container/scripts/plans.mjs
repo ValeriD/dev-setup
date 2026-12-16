@@ -7,7 +7,7 @@
 // Secret's `remoteEnv` line goes only with its last declaration (an MCP entry, the top-level
 // `secrets`, or a Base or Variant layer). The agent makes the edits; nothing here writes.
 import { join, resolve } from 'node:path';
-import { CONTAINER_WIDE, describeEntry } from '../../../installer/src/index.mjs';
+import { CONTAINER_WIDE, describeEntry } from './extensions/index.mjs';
 import { UsageError } from './errors.mjs';
 import { PROJECT, projectLayers } from './image-layers.mjs';
 import {

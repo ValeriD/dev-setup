@@ -1,7 +1,5 @@
 *
 !base/
 !kits/
-!installer/
 !extensions/
 !variants/*/extensions.json
-installer/node_modules

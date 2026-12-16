@@ -71,12 +71,8 @@ jobs:
       - run: sh scripts/check-pins.sh
       - run: node --test tests/pins.test.mjs tests/ci-changes.test.mjs tests/renovate.test.mjs
       - run: go -C egress-proxy test ./...
-      # Installer tests use local fixtures; only its pinned deps come from the registry.
-      - run: npx -y pnpm@11.0.0 install --frozen-lockfile
-        working-directory: installer
-      - run: npm run test:installer
       - run: npm run test:mcp-gateway
-      # dev-container skill helper: temp dirs only, no Docker.
+      # dev-container skill helper + host extension library: temp dirs only, no Docker.
       - run: npx -y pnpm@11.0.0 install --frozen-lockfile
         working-directory: skills/dev-container/scripts
       - run: npm run test:skill
@@ -112,9 +108,7 @@ jobs:
             --platform "$PLATFORM" \
             --image-name "$TEST_IMAGE"
       - name: Host deps for the skill helper test
-        run: |
-          (cd installer && npx -y pnpm@11.0.0 install --frozen-lockfile)
-          (cd skills/dev-container/scripts && npx -y pnpm@11.0.0 install --frozen-lockfile)
+        run: (cd skills/dev-container/scripts && npx -y pnpm@11.0.0 install --frozen-lockfile)
       - name: Acceptance suite
         env:
           DEV_SETUP_TEST_IMAGE: ${{ env.TEST_IMAGE }}

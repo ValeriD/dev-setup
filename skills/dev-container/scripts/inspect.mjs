@@ -9,7 +9,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node
 import { join, posix, resolve } from 'node:path';
 import {
   CAPABILITIES, DEFAULT_GIT_BASE, describeEntry, externalSource, fetchBySha, pathInCheckout, repoUrl, schema, validateManifest,
-} from '../../../installer/src/index.mjs';
+} from './extensions/index.mjs';
 import { UsageError } from './errors.mjs';
 import { projectLayers } from './image-layers.mjs';
 import { covers, egressDeclarations, extensionIdentity, manifestProblems, readJson, readProjectManifest } from './manifests.mjs';

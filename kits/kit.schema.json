@@ -116,7 +116,7 @@
     "extensions": {
       "type": "array",
       "items": { "$ref": "#/definitions/extensionEntry" },
-      "description": "Agent Extensions bundled with this Kit. Validated against installer/extensions.schema.json (including Pinned Refs) after parameter substitution."
+      "description": "Agent Extensions bundled with this Kit. Validated against skills/dev-container/scripts/extensions/extensions.schema.json (including Pinned Refs) after parameter substitution."
     }
   },
   "definitions": {

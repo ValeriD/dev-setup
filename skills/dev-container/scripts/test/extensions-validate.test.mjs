@@ -1,21 +1,21 @@
-// SC-14: installer integration tests through the CLI, against local bare-git
-// fixtures. No network. Run with `node --test`.
+// Validation, Pinned Ref, kind x Agent, layer merge, skill rendering, and
+// Named Secrets unit tests against local bare-git fixtures. No network, no Docker.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync, symlinkSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as lib from '../extensions/index.mjs';
 
-const CLI = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
-const POLICY = fileURLToPath(new URL('../../kits/claude/managed-settings.json', import.meta.url));
-/** Claude plugin/hook and MCP outputs and the secrets list redirected into a scratch directory (the defaults are system paths). */
-const outArgs = (d) => ['--claude-mcp', join(d, 'managed-mcp.json'), '--codex-config', join(d, 'codex.toml'), '--mcp-root', join(d, 'mcp'), '--claude-policy', POLICY, '--claude-settings', join(d, 'managed-settings.json'), '--claude-dropin', join(d, 'dropin.json'), '--marketplaces', join(d, 'mkts'), '--hooks', join(d, 'hooks'), '--secrets-out', join(d, 'secrets')];
-const SCHEMA = fileURLToPath(new URL('../extensions.schema.json', import.meta.url));
-const root = mkdtempSync(join(tmpdir(), 'installer-test-'));
+const REPO = fileURLToPath(new URL('../../../..', import.meta.url));
+const POLICY = join(REPO, 'kits/claude/managed-settings.json');
+const CODEX_BASE = join(REPO, 'kits/codex/config.toml');
+const SCHEMA = fileURLToPath(new URL('../extensions/extensions.schema.json', import.meta.url));
+const root = mkdtempSync(join(tmpdir(), 'extensions-validate-'));
 const gitBase = join(root, 'git');
-let sha; // commit of fixture repo acme/skills
+let sha;
 let shaOld;
 
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' }).trim();
@@ -48,8 +48,7 @@ before(() => {
 after(() => rmSync(root, { recursive: true, force: true }));
 
 let n = 0;
-/** Write manifests, run the CLI, return {code, out, err, dirs}. */
-function install(...manifests) {
+function render(...manifests) {
   const d = join(root, `run${n++}`);
   mkdirSync(d);
   const files = manifests.map((m, i) => {
@@ -57,20 +56,37 @@ function install(...manifests) {
     writeFileSync(f, typeof m === 'string' ? m : JSON.stringify(m));
     return f;
   });
-  const dirs = { claude: join(d, 'claude'), codex: join(d, 'codex'), egress: join(d, 'out/allowlist.txt'), marker: join(d, 'marker'), secrets: join(d, 'secrets') };
-  const args = [CLI, 'install', '--mode', 'build', '--git-base', gitBase, '--claude-skills', dirs.claude, '--codex-skills', dirs.codex, '--egress-out', dirs.egress, ...outArgs(d)];
-  for (const f of files) args.push('--manifest', f);
-  const r = spawnSync('node', args, { encoding: 'utf8', env: { ...process.env, MARKER: dirs.marker } });
-  return { code: r.status, out: r.stdout, err: r.stderr, dirs, files };
+  const outDir = join(d, 'out');
+  const dirs = {
+    claude: join(outDir, 'claude/.claude/skills'),
+    codex: join(outDir, 'codex/skills'),
+    egress: join(outDir, 'egress-proxy.json'),
+    secrets: join(outDir, 'secrets'),
+    marker: join(d, 'marker'),
+  };
+  try {
+    const res = lib.renderHostExtensions({
+      manifests: files,
+      outDir,
+      claudePolicy: POLICY,
+      codexConfigBase: CODEX_BASE,
+      gitBase,
+    });
+    return { ok: true, res, dirs, outDir };
+  } catch (err) {
+    if (err instanceof lib.ManifestError) return { ok: false, err: err.message, dirs, outDir };
+    throw err;
+  }
 }
+
 const skill = (extra = {}, path = 'skills/lint', s = sha) => ({
   kind: 'skill', agents: ['claude', 'codex'], source: { github: 'acme/skills', path, sha: s }, ...extra,
 });
 const manifest = (...extensions) => ({ extensions });
 
 test('a skill for both Agents lands in both skill directories, copied verbatim, and nothing is executed', () => {
-  const r = install(manifest(skill(), skill({}, 'skills/fmt')));
-  assert.equal(r.code, 0, r.err);
+  const r = render(manifest(skill(), skill({}, 'skills/fmt')));
+  assert.equal(r.ok, true, r.err);
   for (const agent of ['claude', 'codex']) {
     assert.match(readFileSync(join(r.dirs[agent], 'lint/SKILL.md'), 'utf8'), /v2/);
     assert.equal(readFileSync(join(r.dirs[agent], 'fmt/refs/a.txt'), 'utf8'), 'ref\n');
@@ -80,27 +96,27 @@ test('a skill for both Agents lands in both skill directories, copied verbatim, 
 });
 
 test('the Pinned Ref decides the content: an older SHA installs the older content', () => {
-  const r = install(manifest(skill({}, 'skills/lint', shaOld)));
-  assert.equal(r.code, 0, r.err);
+  const r = render(manifest(skill({}, 'skills/lint', shaOld)));
+  assert.equal(r.ok, true, r.err);
   assert.match(readFileSync(join(r.dirs.claude, 'lint/SKILL.md'), 'utf8'), /v1/);
 });
 
 test('an entry for one Agent only is installed for that Agent only', () => {
-  const r = install(manifest(skill({ agents: ['codex'] })));
-  assert.equal(r.code, 0, r.err);
+  const r = render(manifest(skill({ agents: ['codex'] })));
+  assert.equal(r.ok, true, r.err);
   assert.ok(existsSync(join(r.dirs.codex, 'lint')));
   assert.ok(!existsSync(join(r.dirs.claude, 'lint')));
 });
 
 test('name overrides the directory name', () => {
-  const r = install(manifest(skill({ name: 'linter' })));
-  assert.equal(r.code, 0, r.err);
+  const r = render(manifest(skill({ name: 'linter' })));
+  assert.equal(r.ok, true, r.err);
   assert.ok(existsSync(join(r.dirs.claude, 'linter/SKILL.md')));
 });
 
 test('a Preset tag and a description are accepted and do not change what is installed', () => {
-  const r = install({ description: 'Linting.', extensions: [skill({ preset: 'web-app' })] });
-  assert.equal(r.code, 0, r.err);
+  const r = render({ description: 'Linting.', extensions: [skill({ preset: 'web-app' })] });
+  assert.equal(r.ok, true, r.err);
   assert.ok(existsSync(join(r.dirs.claude, 'lint/SKILL.md')));
 });
 
@@ -129,89 +145,82 @@ const rejected = [
 ];
 for (const [what, entry, message] of rejected) {
   test(`rejects ${what}, naming the entry`, () => {
-    const r = install(manifest(skill({ name: 'ok' }), entry));
-    assert.equal(r.code, 1, r.out);
+    const r = render(manifest(skill({ name: 'ok' }), entry));
+    assert.equal(r.ok, false);
     assert.match(r.err, message);
     assert.match(r.err, /extensions\[1\] \(/, 'the error must name the entry by index');
     assert.doesNotMatch(r.err, /extensions\[0\]/, 'a valid entry is not blamed');
     assert.ok(!existsSync(join(r.dirs.claude, 'ok')), 'nothing is installed when validation fails');
-    assert.ok(!existsSync(r.dirs.egress), 'no allowlist is written when validation fails');
+    assert.ok(!existsSync(r.dirs.egress), 'no egress config is written when validation fails');
   });
 }
 
 test('the error names the entry by kind and source', () => {
-  const r = install(manifest(skill({}, 'skills/lint', 'main')));
+  const r = render(manifest(skill({}, 'skills/lint', 'main')));
   assert.match(r.err, /extensions\[0\] \(skill "acme\/skills\/skills\/lint"\)/);
 });
 
 test('every problem is reported, from every layer file', () => {
-  const r = install(manifest(skill({}, 'skills/lint', 'main')), manifest(skill({}, 'skills/lint', 'v1.0')));
-  assert.equal(r.code, 1);
+  const r = render(manifest(skill({}, 'skills/lint', 'main')), manifest(skill({}, 'skills/lint', 'v1.0')));
+  assert.equal(r.ok, false);
   assert.equal(r.err.trim().split('\n').length, 2);
   assert.match(r.err, /m0\.json: extensions\[0\]/);
   assert.match(r.err, /m1\.json: extensions\[0\]/);
 });
 
 test('malformed JSON and a missing "extensions" array fail with the file named', () => {
-  let r = install('{ nope');
-  assert.equal(r.code, 1);
+  let r = render('{ nope');
+  assert.equal(r.ok, false);
   assert.match(r.err, /m0\.json: cannot read manifest/);
-  r = install({});
-  assert.equal(r.code, 1);
+  r = render({});
+  assert.equal(r.ok, false);
   assert.match(r.err, /must have required property 'extensions'/);
 });
 
-test('a SHA the server does not have fails the build naming the entry', () => {
-  const r = install(manifest(skill({}, 'skills/lint', 'e'.repeat(40))));
-  assert.equal(r.code, 1);
+test('a SHA the server does not have fails naming the entry', () => {
+  const r = render(manifest(skill({}, 'skills/lint', 'e'.repeat(40))));
+  assert.equal(r.ok, false);
   assert.match(r.err, /extensions\[0\] \(skill .*cannot fetch e{40}/);
 });
 
 test('a missing repo, missing path, missing SKILL.md and symlinked content fail naming the entry', () => {
-  let r = install(manifest({ ...skill(), source: { github: 'acme/nope', path: 'x', sha } }));
+  let r = render(manifest({ ...skill(), source: { github: 'acme/nope', path: 'x', sha } }));
   assert.match(r.err, /extensions\[0\] \(skill "acme\/nope\/x"\): cannot fetch/);
-  r = install(manifest(skill({}, 'skills/absent')));
+  r = render(manifest(skill({}, 'skills/absent')));
   assert.match(r.err, /path "skills\/absent" does not exist/);
-  r = install(manifest(skill({}, 'skills/nomd')));
+  r = render(manifest(skill({}, 'skills/nomd')));
   assert.match(r.err, /no SKILL\.md/);
-  r = install(manifest(skill({}, 'skills/link')));
+  r = render(manifest(skill({}, 'skills/link')));
   assert.match(r.err, /symlinks and special files are not allowed/);
 });
 
 test('two skills with the same name are rejected, within and across layers', () => {
-  let r = install(manifest(skill(), skill()));
-  assert.equal(r.code, 1);
+  let r = render(manifest(skill(), skill()));
+  assert.equal(r.ok, false);
   assert.match(r.err, /skill name "lint" is already declared/);
-  r = install(manifest(skill()), manifest(skill()));
-  assert.equal(r.code, 1);
+  r = render(manifest(skill()), manifest(skill()));
+  assert.equal(r.ok, false);
   assert.match(r.err, /m1\.json: extensions\[0\].*already declared by .*m0\.json extensions\[0\]/);
 });
 
-test('layers are unioned and the Egress Allowlist is assembled from them in order, deduplicated', () => {
+test('layers are unioned and egress domains are assembled from them in order, deduplicated', () => {
   const base = { extensions: [], egress: ['registry.npmjs.org', 'github.com'] };
   const variant = { extensions: [skill()], egress: ['github.com', 'example.org'] };
-  const r = install(base, variant);
-  assert.equal(r.code, 0, r.err);
-  const domains = readFileSync(r.dirs.egress, 'utf8').split('\n').filter((l) => l && !l.startsWith('#'));
-  assert.deepEqual(domains, ['registry.npmjs.org', 'github.com', 'example.org']);
+  const r = render(base, variant);
+  assert.equal(r.ok, true, r.err);
+  const proxyCfg = JSON.parse(readFileSync(r.dirs.egress, 'utf8'));
+  assert.deepEqual(proxyCfg.allowDomains, ['registry.npmjs.org', 'github.com', 'example.org']);
   assert.ok(existsSync(join(r.dirs.claude, 'lint')));
 });
 
-test('the assembled allowlist is accepted by the start-up renderer format (plain hostnames only)', () => {
-  const r = install({ extensions: [], egress: ['Bad_Domain.example'] });
-  assert.equal(r.code, 1);
+test('egress domains must be plain hostnames only', () => {
+  const r = render({ extensions: [], egress: ['Bad_Domain.example'] });
+  assert.equal(r.ok, false);
   assert.match(r.err, /manifest\/egress\/0 must match pattern/);
 });
 
-test('only build and start modes exist, and usage errors exit non-zero', () => {
-  const r = spawnSync('node', [CLI, 'install', '--mode', 'watch', '--manifest', 'x.json'], { encoding: 'utf8' });
-  assert.equal(r.status, 1);
-  assert.match(r.err ?? r.stderr, /unsupported --mode/);
-});
-
-test('the library entry point exports the core functions for host-side reuse', async () => {
-  const lib = await import('../src/index.mjs');
-  for (const f of ['validateManifest', 'checkPinnedRef', 'checkKindAgent', 'fetchBySha', 'installBuild', 'mergeLayers']) {
+test('the library entry point exports the host-side core functions and schema', () => {
+  for (const f of ['validateManifest', 'checkPinnedRef', 'checkKindAgent', 'fetchBySha', 'renderHostExtensions', 'mergeLayers']) {
     assert.equal(typeof lib[f], 'function', f);
   }
   assert.deepEqual(lib.CAPABILITIES.plugin, ['claude']);
@@ -224,73 +233,32 @@ test('the library entry point exports the core functions for host-side reuse', a
   assert.equal(s.$id, lib.schema.$id);
 });
 
-/** Start mode: build layers are validated and contribute egress; only the project layer is installed. */
-function start(build, project, d = join(root, `start${n++}`)) {
-  mkdirSync(d, { recursive: true });
-  const write = (name, m) => { const f = join(d, name); writeFileSync(f, JSON.stringify(m)); return f; };
-  const dirs = { claude: join(d, 'claude'), codex: join(d, 'codex'), egress: join(d, 'out/allowlist.txt'), secrets: join(d, 'secrets') };
-  const r = spawnSync('node', [CLI, 'install', '--mode', 'start', '--git-base', gitBase, '--claude-skills', dirs.claude, '--codex-skills', dirs.codex,
-    '--egress-out', dirs.egress, ...outArgs(d), '--manifest', write('build.json', build), '--project', write('project.json', project)], { encoding: 'utf8' });
-  return { code: r.status, err: r.stderr, dirs, d };
-}
-
-test('start mode installs only the project layer and writes the union of egress lists', () => {
-  const r = start({ extensions: [skill({}, 'skills/lint')], egress: ['base.example.org'] }, { extensions: [skill({}, 'skills/fmt')], egress: ['proj.example.org'] });
-  assert.equal(r.code, 0, r.err);
-  assert.ok(existsSync(join(r.dirs.claude, 'fmt/SKILL.md')) && existsSync(join(r.dirs.codex, 'fmt/SKILL.md')));
-  assert.ok(!existsSync(join(r.dirs.claude, 'lint')), 'build-layer skills are not re-installed');
-  const lines = readFileSync(r.dirs.egress, 'utf8').split('\n').filter((l) => l && !l.startsWith('#'));
-  assert.deepEqual(lines, ['base.example.org', 'proj.example.org']);
-});
-
-test('start mode rejects an invalid project entry naming it, and writes nothing', () => {
-  const r = start({ extensions: [] }, { extensions: [skill({}, 'skills/lint', 'main')] });
-  assert.notEqual(r.code, 0);
-  assert.match(r.err, /project\.json.*extensions\[0\].*not a full 40-character commit SHA/);
-  assert.ok(!existsSync(r.dirs.egress) && !existsSync(r.dirs.claude));
-});
-
-test('start mode rejects a project skill that collides with a build-layer skill, and re-running overwrites', () => {
-  const r = start({ extensions: [skill()] }, { extensions: [skill()] });
-  assert.notEqual(r.code, 0);
-  assert.match(r.err, /skill name "lint" is already declared/);
-  const first = start({ extensions: [] }, { extensions: [skill()] });
-  assert.equal(first.code, 0, first.err);
-  const again = start({ extensions: [] }, { extensions: [skill()] }, first.d);
-  assert.equal(again.code, 0, again.err);
-});
-
 // ---------- Container-wide Named Secrets ----------
 
 const remote = (name, token) => ({ kind: 'mcp-remote', agents: ['claude', 'codex'], name, url: `https://${name}.example.com/mcp`, egress: [`${name}.example.com`], bearerTokenEnv: token });
 
-test('top-level secrets are listed by both modes without any MCP server, and no MCP config is written', () => {
-  const b = install({ extensions: [], secrets: ['BASE_WIDE'] }, { extensions: [skill()], secrets: ['VARIANT_WIDE', 'BASE_WIDE'] });
-  assert.equal(b.code, 0, b.err);
+test('top-level secrets are listed without any MCP server, and no MCP config is written', () => {
+  const b = render({ extensions: [], secrets: ['BASE_WIDE'] }, { extensions: [skill()], secrets: ['VARIANT_WIDE', 'BASE_WIDE'] });
+  assert.equal(b.ok, true, b.err);
   assert.equal(readFileSync(b.dirs.secrets, 'utf8'), 'BASE_WIDE\tcontainer-wide\nVARIANT_WIDE\tcontainer-wide\n');
-  assert.match(b.out, /2 secret name\(s\)/);
+  assert.ok(!existsSync(join(b.outDir, 'claude/managed-mcp.json')), 'no MCP, no exclusive MCP config');
 
-  const s = start({ extensions: [], secrets: ['BASE_WIDE'] }, { extensions: [], secrets: ['PROJECT_WIDE'] });
-  assert.equal(s.code, 0, s.err);
-  assert.equal(readFileSync(s.dirs.secrets, 'utf8'), 'BASE_WIDE\tcontainer-wide\nPROJECT_WIDE\tcontainer-wide\n', 'start mode lists every layer');
-  assert.ok(!existsSync(join(s.d, 'managed-mcp.json')), 'no MCP, no exclusive MCP config');
-
-  const none = install({ extensions: [] });
-  assert.equal(none.code, 0, none.err);
-  assert.equal(readFileSync(none.dirs.secrets, 'utf8'), '', 'an empty list replaces any older one');
+  const none = render({ extensions: [] });
+  assert.equal(none.ok, true, none.err);
+  assert.equal(readFileSync(none.dirs.secrets, 'utf8'), '');
 });
 
 test('a name an MCP server and the top level both declare is listed once with both declarers', () => {
-  const r = start({ extensions: [remote('docs', 'DOCS_TOKEN')] }, { extensions: [], secrets: ['DOCS_TOKEN', 'OTHER'] });
-  assert.equal(r.code, 0, r.err);
+  const r = render({ extensions: [remote('docs', 'DOCS_TOKEN')] }, { extensions: [], secrets: ['DOCS_TOKEN', 'OTHER'] });
+  assert.equal(r.ok, true, r.err);
   assert.equal(readFileSync(r.dirs.secrets, 'utf8'), 'DOCS_TOKEN\tMCP server "docs", container-wide\nOTHER\tcontainer-wide\n');
 });
 
 test('a top-level secret must be an env var name, once', () => {
-  const r = install({ extensions: [], secrets: ['lower-case'] });
-  assert.equal(r.code, 1);
+  const r = render({ extensions: [], secrets: ['lower-case'] });
+  assert.equal(r.ok, false);
   assert.match(r.err, /manifest\/secrets\/0 must match pattern/);
-  const dup = install({ extensions: [], secrets: ['A', 'A'] });
-  assert.equal(dup.code, 1);
+  const dup = render({ extensions: [], secrets: ['A', 'A'] });
+  assert.equal(dup.ok, false);
   assert.match(dup.err, /must NOT have duplicate items/);
 });

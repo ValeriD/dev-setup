@@ -561,13 +561,13 @@ test('imageChanges lists Agent version changes and only the commits that touch t
   change('docs/x.md', 'docs only');
   change('base/egress/start.sh', 'tighten egress');
   change('variants/other/Dockerfile', 'other variant');
-  change('installer/src/index.mjs', 'installer fix');
+  change('kits/claude/install.sh', 'kit fix');
   const to = change('variants/node/Dockerfile', 'bump codex');
 
   const v = (claudeCode, codex) => ({ claudeCode, codex, pnpm: '11.0.0' });
   const c = imageChanges(repo, 'node', { revision: from, versions: v('2.1.0', '0.1.0') }, { revision: to, versions: v('2.1.0', '0.2.0') });
   assert.deepEqual(c.versions, [{ name: 'codex', from: '0.1.0', to: '0.2.0' }]);
-  assert.deepEqual(c.log.map((e) => e.subject), ['bump codex', 'installer fix', 'tighten egress']);
+  assert.deepEqual(c.log.map((e) => e.subject), ['bump codex', 'kit fix', 'tighten egress']);
   assert.equal(c.newer, true);
   const back = imageChanges(repo, 'node', { revision: to, versions: v('2.1.0', '0.2.0') }, { revision: from, versions: v('2.1.0', '0.1.0') });
   assert.equal(back.newer, false, 'an older signed image is flagged as a rollback');

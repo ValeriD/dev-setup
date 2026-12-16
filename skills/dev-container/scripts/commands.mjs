@@ -4,7 +4,7 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { ManifestError, normalizeWorldReadable, renderHostExtensions, schema } from '../../../installer/src/index.mjs';
+import { ManifestError, normalizeWorldReadable, renderHostExtensions, schema } from './extensions/index.mjs';
 import { assembleProject, DEFAULT_AGENT_KITS, loadKit } from './assembler.mjs';
 import { COSIGN_IMAGE, DEVCONTAINER_CLI } from './docker.mjs';
 import { UsageError } from './errors.mjs';

@@ -2,7 +2,7 @@
 // local Dev Container Feature staging for assembled projects.
 import { cpSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
-import { normalizeWorldReadable } from '../../../installer/src/index.mjs';
+import { normalizeWorldReadable } from './extensions/index.mjs';
 
 function yamlScalar(value) {
   if (typeof value === 'boolean' || typeof value === 'number') return String(value);

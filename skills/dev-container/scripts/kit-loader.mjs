@@ -8,7 +8,7 @@ import {
   ManifestError,
   mergeLayers,
   validateManifest,
-} from '../../../installer/src/index.mjs';
+} from './extensions/index.mjs';
 import { DIGEST_REF } from './registry.mjs';
 
 let cachedKitSchema = null;

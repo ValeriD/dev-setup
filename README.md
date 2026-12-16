@@ -27,7 +27,6 @@ Terms such as Variant, Template and Preset are defined in [`CONTEXT.md`](CONTEXT
 Install the skill once from this checkout:
 
 ```sh
-(cd installer && npx -y pnpm@11.0.0 install --frozen-lockfile)
 (cd skills/dev-container/scripts && npx -y pnpm@11.0.0 install --frozen-lockfile)
 ln -s "$PWD/skills/dev-container" ~/.claude/skills/dev-container
 ```
@@ -58,8 +57,8 @@ VS Code's "Reopen in Container" works too, but VS Code passes more of the host i
 
 | Command | What it tests | Needs |
 |---|---|---|
-| `npm run test:installer` | the Agent Extension installer | Node 24 |
-| `npm run test:skill` | the skill's helper scripts | Node 24 |
+| `npm run test:skill` | the skill's helper scripts and host-side Agent Extension library | Node 24 |
+| `npm run test:mcp-gateway` | the isolated MCP gateway sidecar | Node 24 |
 | `npm test` | the whole image: build, Template, hardening, extensions, the skill against a real container | Docker, about 4 min |
 
 `npm test` deletes only the Docker containers, images and volumes it created. `DEV_SETUP_TEST_KEEP=1` keeps them so you can debug. Logins, VS Code and the skill's conversations are checked by hand: [`docs/manual/`](docs/manual/).

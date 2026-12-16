@@ -8,13 +8,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseToml } from 'smol-toml';
-import { ManifestError, renderHostExtensions } from '../src/index.mjs';
+import { ManifestError, renderHostExtensions } from '../extensions/index.mjs';
 
-const REPO = fileURLToPath(new URL('../..', import.meta.url));
+const REPO = fileURLToPath(new URL('../../../..', import.meta.url));
 const CLAUDE_POLICY = join(REPO, 'kits/claude/managed-settings.json');
 const CODEX_BASE = join(REPO, 'kits/codex/config.toml');
 
-const root = mkdtempSync(join(tmpdir(), 'installer-host-render-'));
+const root = mkdtempSync(join(tmpdir(), 'extensions-host-render-'));
 const gitBase = join(root, 'git');
 const sha = {};
 const git = (cwd, ...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd, encoding: 'utf8' }).trim();
