@@ -63,7 +63,7 @@ test('SC-07: a version published less than 7 days ago is refused', () => {
   const cd = project('fresh', { fresh: '1.0.0' }, { lock: false });
   const r = sh(`${cd} && pnpm install --no-frozen-lockfile`);
   assert.notEqual(r.code, 0, out(r));
-  assert.match(out(r), /Published at/);
+  assert.match(out(r), /published at/i);
   ok(`${cd} && test ! -e node_modules/fresh`);
 });
 
