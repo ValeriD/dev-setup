@@ -40,8 +40,14 @@ const KIT_NAME_RE = /^[a-z0-9][a-z0-9-]*$/;
 const DIGEST_REF = /@sha256:[0-9a-f]{64}$/;
 const DOMAIN_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
 const EXACT_VERSION_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/;
+const GITHUB_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const PARAM_PLACEHOLDER_RE = /\$\{param:([a-zA-Z][a-zA-Z0-9_-]*)\}/g;
 const RESERVED_SERVICES = new Set(['dev', 'egress-proxy', 'mcp-gateway']);
+const SUBSTITUTABLE_SECTIONS = ['sidecar', 'devEnv', 'egress', 'injectRoutes', 'extensions'];
+
+function escapeRegexLiteral(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
 /** Collect all ${param:<key>} keys referenced anywhere inside a value. */
 function collectParamRefs(value, out = new Set()) {
@@ -192,7 +198,7 @@ export function validateKit(kit, label = '') {
 
   // Every ${param:<key>} reference must be declared in kit.params
   const declaredParams = new Set(Object.keys(kit.params ?? {}));
-  for (const section of ['sidecar', 'devEnv', 'egress', 'injectRoutes', 'extensions']) {
+  for (const section of SUBSTITUTABLE_SECTIONS) {
     if (kit[section] === undefined) continue;
     for (const ref of collectParamRefs(kit[section])) {
       if (!declaredParams.has(ref)) {
@@ -310,7 +316,7 @@ export function resolveKitParams(kit, { projectDir, explicitParams = {} } = {}) 
   if (problems.length > 0) throw new ManifestError(problems);
 
   const resolvedKit = { ...kit };
-  for (const section of ['sidecar', 'devEnv', 'egress', 'injectRoutes', 'extensions']) {
+  for (const section of SUBSTITUTABLE_SECTIONS) {
     if (resolvedKit[section] !== undefined) {
       resolvedKit[section] = substituteParams(resolvedKit[section], resolvedParams);
     }
@@ -318,7 +324,7 @@ export function resolveKitParams(kit, { projectDir, explicitParams = {} } = {}) 
 
   // Post-substitution fail-closed checks
   const postProblems = [];
-  for (const section of ['sidecar', 'devEnv', 'egress', 'injectRoutes', 'extensions']) {
+  for (const section of SUBSTITUTABLE_SECTIONS) {
     if (resolvedKit[section] === undefined) continue;
     for (const leftover of collectParamRefs(resolvedKit[section])) {
       postProblems.push(`kit "${kit.name}": unresolved placeholder "\${param:${leftover}}" in ${section}`);
@@ -362,11 +368,13 @@ export function mergeAssembly({
   variantUser = 'node',
   devImage,
   egressProxyImage,
-  mcpGatewayImage = DEFAULT_MCP_GATEWAY_IMAGE,
+  mcpGatewayImage,
   githubRepo,
   patEnvVar = 'DEV_SETUP_GITHUB_PAT',
-  baseEgress = [],
-  variantEgress = [],
+  baseManifest = { extensions: [], egress: [] },
+  variantManifest = { extensions: [], egress: [] },
+  baseEgress,
+  variantEgress,
   kits = [],
   projectManifest = { extensions: [] },
   activeAgents = DEFAULT_AGENT_KITS,
@@ -387,20 +395,25 @@ export function mergeAssembly({
   const loginVolumes = [];
   const kitEgress = [];
 
-  // Base GitHub secret-injection route (ADR-0006)
+  // Base GitHub secret-injection route (ADR-0006, INV-4: strict owner/repo validation + regex escaping)
   if (githubRepo) {
-    injectRoutes.push({
-      id: 'github',
-      upstream: 'https://github.com',
-      allowedPathRegex: `^/${githubRepo}(\\.git)?/(info/refs|git-upload-pack|git-receive-pack)$`,
-      auth: {
-        type: 'basic',
-        username: 'x-access-token',
-        passwordEnv: 'DEV_SETUP_GITHUB_PAT',
-      },
-    });
-    routeOwners.set('github', 'base');
-    egressProxyEnv.DEV_SETUP_GITHUB_PAT = `\${${patEnvVar}:-}`;
+    if (typeof githubRepo !== 'string' || !GITHUB_REPO_RE.test(githubRepo)) {
+      problems.push(`invalid githubRepo ${JSON.stringify(githubRepo)} (expected <owner>/<repo>)`);
+    } else {
+      const escapedRepo = escapeRegexLiteral(githubRepo);
+      injectRoutes.push({
+        id: 'github',
+        upstream: 'https://github.com',
+        allowedPathRegex: `^/${escapedRepo}(\\.git)?/(info/refs|git-upload-pack|git-receive-pack)$`,
+        auth: {
+          type: 'basic',
+          username: 'x-access-token',
+          passwordEnv: 'DEV_SETUP_GITHUB_PAT',
+        },
+      });
+      routeOwners.set('github', 'base');
+      egressProxyEnv.DEV_SETUP_GITHUB_PAT = `\${${patEnvVar}:-}`;
+    }
   }
 
   // Core dev environment keys (Kits cannot overwrite these with conflicting values)
@@ -493,19 +506,30 @@ export function mergeAssembly({
     for (const d of kit.egress ?? []) kitEgress.push(d);
   }
 
-  // INV-3 guard: devEnv must never pass host-expanded secret values for injectRoute secrets
-  const secretEnvNames = new Set(Object.keys(egressProxyEnv));
+  // INV-3 guard: neither devEnv nor any sidecar.environment may contain Compose host-env
+  // expansions (${...}); real host secrets live exclusively in egress-proxy.
   for (const [k, v] of Object.entries(kitDevEnv)) {
-    if (secretEnvNames.has(k) && /\$\{/.test(v)) {
-      problems.push(`INV-3 violation: devEnv "${k}" must be a placeholder (e.g. "proxy-managed"), never a host env expansion (${JSON.stringify(v)})`);
+    if (/\$\{/.test(v)) {
+      problems.push(`INV-3 violation: devEnv "${k}" must not use host env expansion (${JSON.stringify(v)}); use a placeholder like "proxy-managed"`);
+    }
+  }
+  for (const sc of sidecars) {
+    for (const [k, v] of Object.entries(sc.environment ?? {})) {
+      if (/\$\{/.test(v)) {
+        problems.push(`INV-3 violation: sidecar "${sc.service}" environment "${k}" must not use host env expansion (${JSON.stringify(v)})`);
+      }
     }
   }
 
-  // Merge extensions across Kits + Project via installer's mergeLayers (checks duplicate skills & MCP server names)
+  // Merge extensions across Base + Variant + Kits + Project via installer's mergeLayers
+  // (checks duplicate skills & MCP server names across all layers).
+  const kitExtensionLayers = kits
+    .filter((k) => Array.isArray(k.extensions) && k.extensions.length > 0)
+    .map((k) => ({ label: `kit:${k.name}`, manifest: { extensions: k.extensions } }));
   const extensionLayers = [
-    ...kits
-      .filter((k) => Array.isArray(k.extensions) && k.extensions.length > 0)
-      .map((k) => ({ label: `kit:${k.name}`, manifest: { extensions: k.extensions } })),
+    { label: 'base:extensions/base.json', manifest: { extensions: baseManifest.extensions ?? [], egress: baseEgress ?? baseManifest.egress ?? [] } },
+    { label: `variant:variants/${variant}/extensions.json`, manifest: { extensions: variantManifest.extensions ?? [], egress: variantEgress ?? variantManifest.egress ?? [] } },
+    ...kitExtensionLayers,
     { label: 'project:.devcontainer/extensions.json', manifest: projectManifest },
   ];
   let mergedExtensions;
@@ -538,7 +562,9 @@ export function mergeAssembly({
     ...Object.fromEntries(Object.entries(kitDevEnv).sort(([a], [b]) => a.localeCompare(b))),
   };
 
-  const allowDomains = [...new Set([...baseEgress, ...variantEgress, ...kitEgress, ...mergedExtensions.egress])];
+  const resolvedBaseEgress = baseEgress ?? baseManifest.egress ?? [];
+  const resolvedVariantEgress = variantEgress ?? variantManifest.egress ?? [];
+  const allowDomains = [...new Set([...resolvedBaseEgress, ...resolvedVariantEgress, ...kitEgress, ...mergedExtensions.egress])];
 
   return {
     variant,
@@ -556,9 +582,7 @@ export function mergeAssembly({
     allowDomains,
     hasGateway,
     gatewayNoProxy: gatewayNoProxyHosts.join(','),
-    kitExtensionLayers: kits
-      .filter((k) => Array.isArray(k.extensions) && k.extensions.length > 0)
-      .map((k) => ({ label: `kit:${k.name}`, manifest: { extensions: k.extensions } })),
+    kitExtensionLayers,
     mergedExtensions,
   };
 }
@@ -741,7 +765,7 @@ export function assembleProject({
   projectDir,
   image,
   egressProxyImage,
-  mcpGatewayImage = DEFAULT_MCP_GATEWAY_IMAGE,
+  mcpGatewayImage,
   githubRepo,
   patEnvVar,
   kits = [],
@@ -763,12 +787,25 @@ export function assembleProject({
     throw new ManifestError([`unknown Variant "${variant}"`]);
   }
 
-  // Read Template defaults for egressProxyImage, patEnvVar, githubRepo when not explicitly passed
+  // Read Template defaults for egressProxyImage, patEnvVar, githubRepo, and remoteUser when not explicitly passed
   const tplManifestPath = join(repo, 'templates', variant, 'devcontainer-template.json');
   const tplOptions = existsSync(tplManifestPath)
     ? (JSON.parse(readFileSync(tplManifestPath, 'utf8')).options ?? {})
     : {};
-  const resolvedProxyImage = egressProxyImage ?? tplOptions.egressProxyImage?.default ?? 'ghcr.io/valerid/dev-setup/egress-proxy:latest';
+  const tplDcPath = join(repo, 'templates', variant, '.devcontainer/devcontainer.json');
+  let variantUser = 'node';
+  if (existsSync(tplDcPath)) {
+    const m = readFileSync(tplDcPath, 'utf8').match(/"remoteUser"\s*:\s*"([^"]+)"/);
+    if (m) variantUser = m[1];
+  }
+  const resolvedProxyImage = egressProxyImage ?? tplOptions.egressProxyImage?.default;
+  if (typeof resolvedProxyImage !== 'string' || !DIGEST_REF.test(resolvedProxyImage)) {
+    throw new ManifestError([`--egress-proxy-image must be digest-pinned (…@sha256:<64 hex>), got ${JSON.stringify(resolvedProxyImage)}`]);
+  }
+  const resolvedGatewayImage = mcpGatewayImage ?? tplOptions.mcpGatewayImage?.default;
+  if (resolvedGatewayImage !== undefined && (typeof resolvedGatewayImage !== 'string' || !DIGEST_REF.test(resolvedGatewayImage))) {
+    throw new ManifestError([`--mcp-gateway-image must be digest-pinned (…@sha256:<64 hex>), got ${JSON.stringify(resolvedGatewayImage)}`]);
+  }
   const resolvedPatEnvVar = patEnvVar ?? tplOptions.patEnvVar?.default ?? 'DEV_SETUP_GITHUB_PAT';
   const resolvedGithubRepo = githubRepo ?? tplOptions.githubRepo?.default ?? 'owner/repo';
 
@@ -827,18 +864,22 @@ export function assembleProject({
   // Merge everything and fail closed BEFORE writing any file
   const plan = mergeAssembly({
     variant,
-    variantUser: 'node',
+    variantUser,
     devImage: image,
     egressProxyImage: resolvedProxyImage,
-    mcpGatewayImage,
+    mcpGatewayImage: resolvedGatewayImage,
     githubRepo: resolvedGithubRepo,
     patEnvVar: resolvedPatEnvVar,
-    baseEgress: baseManifest.egress ?? [],
-    variantEgress: variantManifest.egress ?? [],
+    baseManifest,
+    variantManifest,
     kits: loadedRequested,
     projectManifest,
     activeAgents,
   });
+
+  if (plan.hasGateway && (typeof plan.mcpGatewayImage !== 'string' || !DIGEST_REF.test(plan.mcpGatewayImage))) {
+    throw new ManifestError([`--mcp-gateway-image must be digest-pinned (…@sha256:<64 hex>) when stdio MCP servers are declared, got ${JSON.stringify(plan.mcpGatewayImage)}`]);
+  }
 
   // Prepare .devcontainer/ and ensure extensions.json exists for renderHostExtensions
   const dcDir = join(project, '.devcontainer');

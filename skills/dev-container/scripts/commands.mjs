@@ -16,7 +16,7 @@ import {
 import { pinnedImage, PROJECT, projectLayers } from './image-layers.mjs';
 import { inspect } from './inspect.mjs';
 import { status } from './status.mjs';
-import { assembleProject } from './assembler.mjs';
+import { assembleProject, DEFAULT_AGENT_KITS, loadKit } from './assembler.mjs';
 import { UsageError } from './errors.mjs';
 
 /** Same pin as the acceptance suite (tests/lib.mjs) and CI (CLI_VERSION). */
@@ -461,10 +461,11 @@ function renderTemplate([variant, dir], { image, option = [], replace }, { repo 
 
 // ---------- Host Compose assembly (ADR-0008) ----------
 
+const parseCsvList = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
+
 function assemble([variant, dir], opts, { repo }) {
   requireVariant(repo, variant);
   if (!opts.image) throw new UsageError('assemble: --image is required');
-  const parseList = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
   const params = {};
   for (const p of opts.param ?? []) {
     const eq = p.indexOf('=');
@@ -477,8 +478,8 @@ function assemble([variant, dir], opts, { repo }) {
       variant,
       projectDir: dir,
       image: opts.image,
-      kits: opts.kits !== undefined ? parseList(opts.kits) : [],
-      agentKits: opts['agent-kits'] !== undefined ? parseList(opts['agent-kits']) : undefined,
+      kits: opts.kits !== undefined ? parseCsvList(opts.kits) : [],
+      agentKits: opts['agent-kits'] !== undefined ? parseCsvList(opts['agent-kits']) : undefined,
       params,
       egressProxyImage: opts['egress-proxy-image'],
       mcpGatewayImage: opts['mcp-gateway-image'],
@@ -498,27 +499,17 @@ function assemble([variant, dir], opts, { repo }) {
 
 // ---------- Host extension rendering ----------
 
-const DEFAULT_AGENT_KITS = ['claude', 'codex'];
-const KIT_NAME_RE = /^[a-z0-9-]+$/;
-
 function loadAgentKitEgress(repo, agentKitsOpt) {
-  const names = agentKitsOpt === undefined
-    ? DEFAULT_AGENT_KITS
-    : agentKitsOpt.split(',').map((s) => s.trim()).filter(Boolean);
+  const names = agentKitsOpt === undefined ? DEFAULT_AGENT_KITS : parseCsvList(agentKitsOpt);
   const egress = [];
   for (const name of names) {
-    if (!KIT_NAME_RE.test(name)) {
-      throw new UsageError(`unknown agent kit: ${JSON.stringify(name)}`);
+    let kit;
+    try {
+      kit = loadKit(repo, name);
+    } catch (err) {
+      throw new UsageError(`unknown agent kit: ${JSON.stringify(name)} (${err.message})`);
     }
-    const kitFile = join(repo, 'kits', name, 'kit.json');
-    if (!existsSync(kitFile)) {
-      throw new UsageError(`unknown agent kit: ${JSON.stringify(name)} (${kitFile} not found)`);
-    }
-    const { value, error } = readJson(kitFile);
-    if (error || !value || typeof value !== 'object' || !Array.isArray(value.egress)) {
-      throw new UsageError(`invalid agent kit manifest: ${kitFile}${error ? ` (${error})` : ''}`);
-    }
-    egress.push(...value.egress);
+    egress.push(...(kit.egress ?? []));
   }
   return { agentKits: names, extraEgress: [...new Set(egress)] };
 }

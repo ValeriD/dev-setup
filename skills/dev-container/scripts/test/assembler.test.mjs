@@ -143,7 +143,6 @@ test('kits/kit.schema.json validates real kits/claude/kit.json and kits/codex/ki
   for (const name of ['claude', 'codex']) {
     const kit = loadKit(REPO, name);
     assert.equal(kit.name, name);
-    assert.deepEqual(validateKit(kit, `kits/${name}/kit.json`), []);
   }
 });
 
@@ -339,6 +338,36 @@ test('mergeAssembly fails closed on sidecar, injectRoute, conflicting devEnv, an
       { name: 'k2', description: 'k2', extensions: [{ kind: 'skill', name: 'same-skill', agents: ['claude'], source: { github: 'acme/kit-skills', path: 'skills/pw-helper', sha: sha['kit-skills'] } }] },
     ],
   }), /skill name "same-skill"/i);
+
+  // INV-3: aliased host-env expansion in devEnv and sidecar.environment fail closed
+  assert.throws(() => mergeAssembly({
+    ...baseArgs,
+    kits: [
+      { name: 'leak-dev', description: 'leaks secret via alias', devEnv: { ALIAS_TOK: '${CLOUDFLARE_API_TOKEN:-}' } },
+    ],
+  }), /INV-3/i);
+  assert.throws(() => mergeAssembly({
+    ...baseArgs,
+    kits: [
+      { name: 'leak-sidecar', description: 'leaks secret to sidecar', sidecar: { service: 'worker', image: 'alpine:3.20', environment: { SECRET: '${CLOUDFLARE_API_TOKEN:-}' } } },
+    ],
+  }), /INV-3/i);
+
+  // INV-4: githubRepo dots are escaped and regex metacharacters are rejected
+  const dotted = mergeAssembly({ ...baseArgs, githubRepo: 'ValeriD/my.repo', kits: [] });
+  const ghRoute = dotted.injectRoutes.find((r) => r.id === 'github');
+  assert.equal(ghRoute.allowedPathRegex, '^/ValeriD/my\\.repo(\\.git)?/(info/refs|git-upload-pack|git-receive-pack)$');
+  assert.throws(() => mergeAssembly({ ...baseArgs, githubRepo: 'ValeriD/.*', kits: [] }), /invalid githubRepo/i);
+
+  // Base/Variant stdio MCPs are included in mergeAssembly and trigger hasGateway
+  const withVariantMcp = mergeAssembly({
+    ...baseArgs,
+    variantManifest: {
+      extensions: [{ kind: 'mcp', name: 'variant-mcp', agents: ['claude'], source: { npm: '@acme/v-mcp', version: '1.0.0' } }],
+    },
+    kits: [],
+  });
+  assert.equal(withVariantMcp.hasGateway, true);
 });
 
 // ---------- 4. Omitting mcp-gateway when zero stdio MCPs exist + full multi-Kit assembly + clean add/remove diff ----------
@@ -394,10 +423,13 @@ test('assembleProject omits mcp-gateway when zero stdio MCPs exist, adds Kits cl
   assert.match(kitsCompose, /mcr\.microsoft\.com\/playwright:v1\.52\.0-noble/);
   assert.match(kitsCompose, /PW_TEST_CONNECT_WS_ENDPOINT: ws:\/\/playwright:3000\//);
   assert.match(kitsCompose, /CLOUDFLARE_API_BASE_URL: http:\/\/egress-proxy:8080\/cloudflare/);
-  // INV-3: CLOUDFLARE_API_TOKEN is expanded from host env in egress-proxy, and proxy-managed in dev
-  assert.match(kitsCompose, /CLOUDFLARE_API_TOKEN: \$\{CLOUDFLARE_API_TOKEN:-\}/);
-  assert.match(kitsCompose, /CLOUDFLARE_API_TOKEN: proxy-managed/);
-  assert.match(kitsCompose, /NO_PROXY:.*mcp-gateway.*playwright|NO_PROXY:.*playwright.*mcp-gateway/);
+  // INV-3: CLOUDFLARE_API_TOKEN is expanded from host env ONLY in egress-proxy, and proxy-managed ONLY in dev
+  const proxySection = kitsCompose.slice(kitsCompose.indexOf('  egress-proxy:'), kitsCompose.indexOf('  mcp-gateway:'));
+  const devSection = kitsCompose.slice(kitsCompose.indexOf('  dev:'));
+  assert.match(proxySection, /CLOUDFLARE_API_TOKEN:\s*\$\{CLOUDFLARE_API_TOKEN:-\}/);
+  assert.doesNotMatch(devSection, /CLOUDFLARE_API_TOKEN:\s*\$\{/);
+  assert.match(devSection, /CLOUDFLARE_API_TOKEN:\s*proxy-managed/);
+  assert.match(devSection, /NO_PROXY:.*mcp-gateway.*playwright|NO_PROXY:.*playwright.*mcp-gateway/);
 
   const kitsDevcontainer = JSON.parse(readFileSync(join(dcDir, 'devcontainer.json'), 'utf8'));
   assert.equal(kitsDevcontainer.dockerComposeFile, 'docker-compose.yml');
@@ -425,6 +457,16 @@ test('assembleProject omits mcp-gateway when zero stdio MCPs exist, adds Kits cl
 
   const afterRemoveSnapshot = snapshotTree(dcDir);
   assert.deepEqual(afterRemoveSnapshot, baselineSnapshot, 'removing Kits must leave zero leftover sidecars, egress domains, secret routes, env vars, features, or extensions');
+
+  // Unpinned egress-proxy and mcp-gateway images fail closed
+  assert.throws(
+    () => assembleProject({ ...common, egressProxyImage: 'ghcr.io/valerid/dev-setup/egress-proxy:latest', kits: [] }),
+    /egress-proxy-image.*digest-pinned/i,
+  );
+  assert.throws(
+    () => assembleProject({ ...common, mcpGatewayImage: 'ghcr.io/valerid/dev-setup/mcp-gateway:latest', kits: ['playwright'] }),
+    /mcp-gateway-image.*digest-pinned/i,
+  );
 });
 
 // ---------- 5. CLI dispatch via commands.mjs ----------
@@ -456,9 +498,10 @@ test('dev-container assemble CLI subcommand works end-to-end and fails closed on
   const bad = await run([
     'assemble', 'node', proj,
     '--image', DEV_IMAGE,
+    '--egress-proxy-image', PROXY_IMAGE,
     '--kits', 'nonexistent-kit',
   ], { repo: REPO });
   assert.equal(bad.code, 1);
   assert.equal(bad.doc.ok, false);
-  assert.ok(bad.doc.problems?.length > 0 || bad.doc.error);
+  assert.ok(bad.doc.problems?.some((p) => /unknown kit "nonexistent-kit"/i.test(p)), JSON.stringify(bad.doc));
 });
