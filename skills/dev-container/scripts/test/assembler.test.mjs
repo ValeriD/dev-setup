@@ -11,7 +11,9 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   assembleProject,
+  expandKitSecrets,
   getKitSchema,
+  listKits,
   loadKit,
   mergeAssembly,
   resolveKitParams,
@@ -80,6 +82,8 @@ before(() => {
 
   writeKit('playwright', {
     name: 'playwright',
+    type: 'service',
+    version: '1.0.0',
     description: 'Isolated Playwright browser sidecar + MCP server (no Chromium in dev container)',
     params: {
       version: { type: 'string', detectFrom: 'package.json:@playwright/test' },
@@ -96,7 +100,6 @@ before(() => {
       PW_TEST_CONNECT_WS_ENDPOINT: 'ws://playwright:3000/',
     },
     egress: [],
-    injectRoutes: [],
     extensions: [
       {
         kind: 'mcp',
@@ -109,18 +112,20 @@ before(() => {
 
   writeKit('cloudflare', {
     name: 'cloudflare',
+    type: 'cli',
+    version: '4.14.0',
     description: 'Cloudflare wrangler CLI + proxy-injected API token + Cloudflare skill',
-    devFeature: './kits/cloudflare/feature',
-    devEnv: {
-      CLOUDFLARE_API_TOKEN: 'proxy-managed',
-      CLOUDFLARE_API_BASE_URL: 'http://egress-proxy:8080/cloudflare',
-    },
-    egress: ['api.cloudflare.com'],
-    injectRoutes: [
+    overlay: `ghcr.io/valerid/dev-setup/kits/cloudflare:4.14.0@${DIGEST}`,
+    requiresVariant: ['node'],
+    egress: [],
+    secrets: [
       {
-        id: 'cloudflare',
+        name: 'CLOUDFLARE_API_TOKEN',
+        routeId: 'cloudflare',
         upstream: 'https://api.cloudflare.com',
-        auth: { type: 'bearer', tokenEnv: 'CLOUDFLARE_API_TOKEN' },
+        auth: { type: 'bearer' },
+        baseUrlEnv: 'CLOUDFLARE_API_BASE_URL',
+        allowedPathRegex: '^/client/v4/.*',
       },
     ],
     extensions: [
@@ -138,21 +143,68 @@ after(() => rmSync(root, { recursive: true, force: true }));
 
 // ---------- 1. Kit schema validation ----------
 
-test('kits/kit.schema.json validates real kits/claude/kit.json and kits/codex/kit.json', () => {
+test('kits/kit.schema.json validates real kits and all kits/_template/* starters, and listKits ignores _-prefixed dirs', () => {
   assert.equal(getKitSchema().$schema, 'http://json-schema.org/draft-07/schema#');
-  for (const name of ['claude', 'codex']) {
+  const discovered = listKits(REPO);
+  assert.deepEqual(discovered, ['claude', 'cloudflare', 'codex', 'playwright']);
+  assert.ok(!discovered.includes('_template'), 'listKits must ignore _-prefixed directories');
+  assert.throws(() => loadKit(REPO, '_template'), /invalid kit name/i);
+
+  for (const name of discovered) {
     const kit = loadKit(REPO, name);
     assert.equal(kit.name, name);
   }
+
+  for (const kind of ['agent', 'cli', 'service']) {
+    const tplPath = join(REPO, 'kits/_template', kind, 'kit.json');
+    const tpl = JSON.parse(readFileSync(tplPath, 'utf8'));
+    assert.equal(tpl.type, kind);
+    assert.deepEqual(validateKit(tpl, tplPath), [], `kits/_template/${kind}/kit.json must be valid`);
+  }
 });
 
-test('validateKit rejects invalid kits: unknown keys, egress-net sidecar, docker.sock mount, reserved service, unpinned ref, bad injectRoute, undeclared param', () => {
-  // Unknown top-level property
-  assert.ok(validateKit({ name: 'bad', description: 'bad', unknownField: true }).length > 0);
+test('validateKit enforces discriminated agent/cli/service rules, overlay pinning, policyPath, and secret invariants', () => {
+  const validOverlay = `ghcr.io/valerid/dev-setup/kits/demo:1.0.0@${DIGEST}`;
+
+  // Missing required type-specific fields
+  assert.ok(validateKit({ name: 'a', type: 'agent', version: '1.0.0', description: 'a' }).some((p) => /overlay|loginVolume|policyPath/.test(p)));
+  assert.ok(validateKit({ name: 'c', type: 'cli', version: '1.0.0', description: 'c' }).some((p) => /overlay/.test(p)));
+  assert.ok(validateKit({ name: 's', type: 'service', version: '1.0.0', description: 's' }).some((p) => /sidecar/.test(p)));
+
+  // Forbidden legacy & cross-type fields
+  for (const [label, kit, expected] of [
+    ['legacy devFeature on cli', { name: 'c', type: 'cli', version: '1.0.0', description: 'c', overlay: validOverlay, devFeature: './feature' }, /devFeature/],
+    ['legacy installScript on agent', { name: 'a', type: 'agent', version: '1.0.0', description: 'a', overlay: validOverlay, loginVolume: { name: 'a', target: '.a' }, policyPath: '/etc/dev-setup/kits/a/p.json', installScript: './install.sh' }, /installScript/],
+    ['sidecar on agent', { name: 'a', type: 'agent', version: '1.0.0', description: 'a', overlay: validOverlay, loginVolume: { name: 'a', target: '.a' }, policyPath: '/etc/dev-setup/kits/a/p.json', sidecar: { service: 'x', image: 'alpine:3.20' } }, /sidecar/],
+    ['loginVolume on cli', { name: 'c', type: 'cli', version: '1.0.0', description: 'c', overlay: validOverlay, loginVolume: { name: 'c', target: '.c' } }, /loginVolume/],
+    ['policyPath on service', { name: 's', type: 'service', version: '1.0.0', description: 's', sidecar: { service: 'x', image: 'alpine:3.20' }, policyPath: '/etc/dev-setup/kits/s/p.json' }, /policyPath/],
+  ]) {
+    const errs = validateKit(kit);
+    assert.ok(errs.some((p) => expected.test(p)), `${label}: expected ${expected}, got ${errs.join('\n')}`);
+  }
+
+  // Unpinned overlay rejected by default, allowed with allowLocalOverlay
+  const localCli = { name: 'local-cli', type: 'cli', version: '1.0.0', description: 'local', overlay: 'local/my-cli:dev' };
+  assert.ok(validateKit(localCli).some((p) => /digest-pinned/i.test(p)));
+  assert.deepEqual(validateKit(localCli, '', { allowLocalOverlay: true }), []);
+
+  // policyPath must stay under /etc/dev-setup/kits/<name>/
+  const badPolicy = validateKit({
+    name: 'a',
+    type: 'agent',
+    version: '1.0.0',
+    description: 'a',
+    overlay: validOverlay,
+    loginVolume: { name: 'a-login', target: '.a' },
+    policyPath: '/etc/dev-setup/kits/other/p.json',
+  });
+  assert.ok(badPolicy.some((p) => /policyPath/i.test(p)), badPolicy.join('\n'));
 
   // Sidecar attached to egress-net (INV-1)
   const netProblems = validateKit({
     name: 'bad-net',
+    type: 'service',
+    version: '1.0.0',
     description: 'violates INV-1',
     sidecar: { service: 'db', image: 'postgres:16.4', networks: ['sandbox-net', 'egress-net'] },
   });
@@ -161,6 +213,8 @@ test('validateKit rejects invalid kits: unknown keys, egress-net sidecar, docker
   // Sidecar mounting docker.sock (INV-6)
   const sockProblems = validateKit({
     name: 'bad-sock',
+    type: 'service',
+    version: '1.0.0',
     description: 'violates INV-6',
     sidecar: { service: 'dind', image: 'docker:27.1', volumes: ['/var/run/docker.sock:/var/run/docker.sock'] },
   });
@@ -170,6 +224,8 @@ test('validateKit rejects invalid kits: unknown keys, egress-net sidecar, docker
   for (const reserved of ['dev', 'egress-proxy', 'mcp-gateway']) {
     const resProblems = validateKit({
       name: `bad-${reserved}`,
+      type: 'service',
+      version: '1.0.0',
       description: 'reserved service',
       sidecar: { service: reserved, image: 'alpine:3.20' },
     });
@@ -179,32 +235,175 @@ test('validateKit rejects invalid kits: unknown keys, egress-net sidecar, docker
   // Unpinned ref in extensions (floating semver range)
   const pinProblems = validateKit({
     name: 'bad-pin',
+    type: 'cli',
+    version: '1.0.0',
     description: 'floating mcp version',
+    overlay: validOverlay,
     extensions: [
       { kind: 'mcp', name: 'bad', agents: ['claude'], source: { npm: '@acme/mcp', version: '^1.2.3' } },
     ],
   });
   assert.ok(pinProblems.some((p) => /exact version|range/i.test(p)), pinProblems.join('\n'));
 
-  // Invalid injectRoute (non-https upstream and reserved healthz id)
-  const routeProblems = validateKit({
-    name: 'bad-route',
-    description: 'bad routes',
-    injectRoutes: [
-      { id: 'healthz', upstream: 'https://api.example.com', auth: { type: 'bearer', tokenEnv: 'TOK' } },
-      { id: 'plain', upstream: 'http://api.example.com', auth: { type: 'bearer', tokenEnv: 'TOK' } },
+  // Invalid secrets[] (reserved healthz/status routeId, non-https upstream, forbidden auth header)
+  const secretProblems = validateKit({
+    name: 'bad-secret',
+    type: 'cli',
+    version: '1.0.0',
+    description: 'bad secrets',
+    overlay: validOverlay,
+    secrets: [
+      { name: 'TOK_A', routeId: 'healthz', upstream: 'https://api.example.com', auth: { type: 'bearer' } },
+      { name: 'TOK_B', routeId: 'status', upstream: 'http://api.example.com', auth: { type: 'header', header: 'Host' } },
     ],
   });
-  assert.ok(routeProblems.some((p) => /healthz/i.test(p)), routeProblems.join('\n'));
-  assert.ok(routeProblems.some((p) => /https/i.test(p)), routeProblems.join('\n'));
+  assert.ok(secretProblems.some((p) => /healthz/i.test(p)), secretProblems.join('\n'));
+  assert.ok(secretProblems.some((p) => /status/i.test(p)), secretProblems.join('\n'));
+  assert.ok(secretProblems.some((p) => /https/i.test(p)), secretProblems.join('\n'));
+  assert.ok(secretProblems.some((p) => /forbidden auth header/i.test(p)), secretProblems.join('\n'));
 
   // Undeclared ${param:foo}
   const paramProblems = validateKit({
     name: 'bad-param',
+    type: 'service',
+    version: '1.0.0',
     description: 'undeclared param',
+    sidecar: { service: 'svc', image: 'alpine:3.20' },
     devEnv: { FOO: 'v${param:missing}' },
   });
   assert.ok(paramProblems.some((p) => /missing/i.test(p)), paramProblems.join('\n'));
+});
+
+test('expandKitSecrets and mergeAssembly handle bearer/basic/header auth, optional baseUrlEnv, requiresVariant, overlays, loginVolume.target, and hasPrivateExtensions without widening allowDomains', () => {
+  const secretKit = {
+    name: 'multi-api',
+    type: 'cli',
+    version: '1.2.3',
+    description: 'Exercises all 3 auth types and optional baseUrlEnv',
+    overlay: `ghcr.io/valerid/dev-setup/kits/multi-api:1.2.3@${DIGEST}`,
+    requiresVariant: ['node'],
+    secrets: [
+      {
+        name: 'BEARER_TOK',
+        routeId: 'svc-bearer',
+        upstream: 'https://bearer.example.com',
+        auth: { type: 'bearer' },
+        baseUrlEnv: 'BEARER_BASE_URL',
+        allowedPathRegex: '^/v1/.*',
+      },
+      {
+        name: 'BASIC_PASS',
+        routeId: 'svc-basic',
+        upstream: 'https://basic.example.com',
+        auth: { type: 'basic', username: 'svc-user' },
+      },
+      {
+        name: 'API_KEY',
+        routeId: 'svc-header',
+        upstream: 'https://header.example.com',
+        auth: { type: 'header', header: 'X-Api-Key' },
+        baseUrlEnv: 'HEADER_BASE_URL',
+      },
+    ],
+    extensions: [
+      {
+        kind: 'mcp',
+        name: 'multi-mcp',
+        agents: ['claude'],
+        source: { npm: '@acme/multi-mcp', version: '1.0.0' },
+        env: ['BEARER_TOK', 'BEARER_BASE_URL', 'API_KEY'],
+      },
+    ],
+  };
+
+  assert.deepEqual(validateKit(secretKit), []);
+  const expanded = expandKitSecrets(secretKit);
+  assert.deepEqual(expanded.injectRoutes, [
+    {
+      id: 'svc-bearer',
+      upstream: 'https://bearer.example.com',
+      allowedPathRegex: '^/v1/.*',
+      auth: { type: 'bearer', tokenEnv: 'BEARER_TOK' },
+    },
+    {
+      id: 'svc-basic',
+      upstream: 'https://basic.example.com',
+      auth: { type: 'basic', username: 'svc-user', passwordEnv: 'BASIC_PASS' },
+    },
+    {
+      id: 'svc-header',
+      upstream: 'https://header.example.com',
+      auth: { type: 'header', header: 'X-Api-Key', tokenEnv: 'API_KEY' },
+    },
+  ]);
+  assert.deepEqual(expanded.egressProxyEnv, {
+    BEARER_TOK: '${BEARER_TOK:-}',
+    BASIC_PASS: '${BASIC_PASS:-}',
+    API_KEY: '${API_KEY:-}',
+  });
+  assert.deepEqual(expanded.devEnv, {
+    BEARER_TOK: 'proxy-managed',
+    BEARER_BASE_URL: 'http://egress-proxy:8080/svc-bearer',
+    BASIC_PASS: 'proxy-managed',
+    API_KEY: 'proxy-managed',
+    HEADER_BASE_URL: 'http://egress-proxy:8080/svc-header',
+  });
+  assert.deepEqual(expanded.gatewayEnv, {
+    BEARER_TOK: 'proxy-managed',
+    BEARER_BASE_URL: 'http://egress-proxy:8080/svc-bearer',
+    API_KEY: 'proxy-managed',
+  });
+
+  const agentKit = loadKit(REPO, 'claude');
+  const plan = mergeAssembly({
+    variant: 'node',
+    variantUser: 'devuser',
+    devImage: DEV_IMAGE,
+    egressProxyImage: PROXY_IMAGE,
+    mcpGatewayImage: GATEWAY_IMAGE,
+    baseEgress: ['registry.npmjs.org'],
+    kits: [agentKit, secretKit],
+    projectManifest: {
+      extensions: [
+        {
+          kind: 'skill',
+          name: 'priv-skill',
+          agents: ['claude'],
+          private: true,
+          source: { github: 'acme/kit-skills', path: 'skills/cf-workers', sha: sha['kit-skills'] },
+        },
+      ],
+    },
+    activeAgents: ['claude'],
+  });
+
+  // secrets[].upstream hosts must NOT be added to allowDomains
+  for (const host of ['bearer.example.com', 'basic.example.com', 'header.example.com']) {
+    assert.ok(!plan.allowDomains.includes(host), `upstream ${host} must not be auto-added to allowDomains`);
+  }
+  assert.deepEqual(plan.overlays, [
+    { name: 'claude', type: 'agent', image: agentKit.overlay, policyPath: agentKit.policyPath },
+    { name: 'multi-api', type: 'cli', image: secretKit.overlay },
+  ]);
+  assert.deepEqual(plan.loginVolumes, [{ name: 'claude-login', containerPath: '/home/devuser/.claude' }]);
+  assert.equal(plan.hasPrivateExtensions, true);
+  assert.deepEqual(plan.gatewayEnv, {
+    API_KEY: 'proxy-managed',
+    BEARER_BASE_URL: 'http://egress-proxy:8080/svc-bearer',
+    BEARER_TOK: 'proxy-managed',
+  });
+
+  // requiresVariant fails closed on mismatch
+  assert.throws(
+    () => mergeAssembly({
+      variant: 'python',
+      devImage: DEV_IMAGE,
+      egressProxyImage: PROXY_IMAGE,
+      mcpGatewayImage: GATEWAY_IMAGE,
+      kits: [secretKit],
+    }),
+    /requires variant node.*got "python"/i,
+  );
 });
 
 // ---------- 2. Parameter resolution & substitution ----------
@@ -283,12 +482,12 @@ test('mergeAssembly fails closed on sidecar, injectRoute, conflicting devEnv, an
     ],
   }), /sidecar service "cache"/i);
 
-  // Duplicate injectRoute ID (between two kits)
+  // Duplicate injectRoute ID (between two kits via secrets[])
   assert.throws(() => mergeAssembly({
     ...baseArgs,
     kits: [
-      { name: 'k1', description: 'k1', injectRoutes: [{ id: 'api', upstream: 'https://a.example.com', auth: { type: 'bearer', tokenEnv: 'A_TOK' } }] },
-      { name: 'k2', description: 'k2', injectRoutes: [{ id: 'api', upstream: 'https://b.example.com', auth: { type: 'bearer', tokenEnv: 'B_TOK' } }] },
+      { name: 'k1', description: 'k1', secrets: [{ name: 'A_TOK', routeId: 'api', upstream: 'https://a.example.com', auth: { type: 'bearer' } }] },
+      { name: 'k2', description: 'k2', secrets: [{ name: 'B_TOK', routeId: 'api', upstream: 'https://b.example.com', auth: { type: 'bearer' } }] },
     ],
   }), /injectRoute.*"api"/i);
 
@@ -296,7 +495,7 @@ test('mergeAssembly fails closed on sidecar, injectRoute, conflicting devEnv, an
   assert.throws(() => mergeAssembly({
     ...baseArgs,
     kits: [
-      { name: 'k1', description: 'k1', injectRoutes: [{ id: 'github', upstream: 'https://github.com', auth: { type: 'bearer', tokenEnv: 'G_TOK' } }] },
+      { name: 'k1', description: 'k1', secrets: [{ name: 'G_TOK', routeId: 'github', upstream: 'https://github.com', auth: { type: 'bearer' } }] },
     ],
   }), /injectRoute.*"github"/i);
 
@@ -434,11 +633,11 @@ test('assembleProject omits mcp-gateway when zero stdio MCPs exist, adds Kits cl
   const kitsDevcontainer = JSON.parse(readFileSync(join(dcDir, 'devcontainer.json'), 'utf8'));
   assert.equal(kitsDevcontainer.dockerComposeFile, 'docker-compose.yml');
   assert.equal(kitsDevcontainer.service, 'dev');
-  assert.deepEqual(kitsDevcontainer.features, { './kits/cloudflare/feature': {} });
+  assert.equal(kitsDevcontainer.features, undefined);
   assert.equal(kitsDevcontainer.remoteEnv.CLOUDFLARE_API_TOKEN, undefined, 'INV-3: real secret must never be in devcontainer.json remoteEnv');
 
   const kitsProxy = JSON.parse(readFileSync(join(dcDir, 'generated/egress-proxy.json'), 'utf8'));
-  assert.ok(kitsProxy.allowDomains.includes('api.cloudflare.com'));
+  assert.ok(!kitsProxy.allowDomains.includes('api.cloudflare.com'), 'secrets[].upstream must not be auto-added to allowDomains');
   assert.ok(kitsProxy.injectRoutes.some((r) => r.id === 'github'));
   assert.ok(kitsProxy.injectRoutes.some((r) => r.id === 'cloudflare' && r.auth.tokenEnv === 'CLOUDFLARE_API_TOKEN'));
 

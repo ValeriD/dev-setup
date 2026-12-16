@@ -1,6 +1,7 @@
-// Kit manifest schema validation, parameter resolution/substitution, and
-// multi-Kit assembly merge with fail-closed collision detection (ADR-0006, ADR-0007, ADR-0008).
-import { existsSync, readFileSync } from 'node:fs';
+// Kit manifest schema validation, parameter resolution/substitution, unified
+// secrets[] expansion, and multi-Kit assembly merge with fail-closed collision
+// detection (ADR-0006, ADR-0007, ADR-0008, ADR-0009).
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   compileSchema,
@@ -36,9 +37,12 @@ const KIT_NAME_RE = /^[a-z0-9][a-z0-9-]*$/;
 const DOMAIN_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
 const EXACT_VERSION_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/;
 const GITHUB_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const OVERLAY_REF_RE = /^ghcr\.io\/valerid\/dev-setup\/kits\/[a-z0-9-]+:[^@\s]+@sha256:[0-9a-f]{64}$/;
 const PARAM_PLACEHOLDER_RE = /\$\{param:([a-zA-Z][a-zA-Z0-9_-]*)\}/g;
 const RESERVED_SERVICES = new Set(['dev', 'egress-proxy', 'mcp-gateway']);
-const SUBSTITUTABLE_SECTIONS = ['sidecar', 'devEnv', 'egress', 'injectRoutes', 'extensions'];
+const RESERVED_ROUTE_IDS = new Set(['healthz', 'status']);
+const FORBIDDEN_AUTH_HEADERS = new Set(['host', 'content-length', 'transfer-encoding', 'connection']);
+const SUBSTITUTABLE_SECTIONS = ['sidecar', 'devEnv', 'egress', 'secrets', 'extensions'];
 
 function escapeRegexLiteral(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -72,16 +76,16 @@ function hasParamPlaceholder(value) {
   return collectParamRefs(value).size > 0;
 }
 
-/** Validate an injectRoute upstream matches egress-proxy/config.go requirements. */
-function validateInjectRouteSemantic(route, idx) {
+/** Validate a kit secrets[] entry against egress-proxy/config.go requirements. */
+function validateSecretSemantic(secret, idx) {
   const problems = [];
-  if (route.id === 'healthz') {
-    problems.push(`injectRoutes[${idx}]: reserved route id "healthz" is not allowed`);
+  if (RESERVED_ROUTE_IDS.has(secret.routeId)) {
+    problems.push(`secrets[${idx}]: reserved routeId "${secret.routeId}" is not allowed`);
   }
-  if (typeof route.upstream === 'string' && !hasParamPlaceholder(route.upstream)) {
+  if (typeof secret.upstream === 'string' && !hasParamPlaceholder(secret.upstream)) {
     let parsed;
     try {
-      parsed = new URL(route.upstream);
+      parsed = new URL(secret.upstream);
     } catch {
       parsed = null;
     }
@@ -95,14 +99,19 @@ function validateInjectRouteSemantic(route, idx) {
       parsed.search ||
       parsed.hash
     ) {
-      problems.push(`injectRoutes[${idx}] (${route.id ?? 'unknown'}): upstream ${JSON.stringify(route.upstream)} must be a valid https:// origin without path, query, or userinfo`);
+      problems.push(`secrets[${idx}] (${secret.routeId ?? 'unknown'}): upstream ${JSON.stringify(secret.upstream)} must be a valid https:// origin without path, query, or userinfo`);
     }
   }
-  if (typeof route.allowedPathRegex === 'string' && !hasParamPlaceholder(route.allowedPathRegex)) {
+  if (typeof secret.allowedPathRegex === 'string' && !hasParamPlaceholder(secret.allowedPathRegex)) {
     try {
-      new RegExp(route.allowedPathRegex);
+      new RegExp(secret.allowedPathRegex);
     } catch (err) {
-      problems.push(`injectRoutes[${idx}] (${route.id ?? 'unknown'}): invalid allowedPathRegex: ${err.message}`);
+      problems.push(`secrets[${idx}] (${secret.routeId ?? 'unknown'}): invalid allowedPathRegex: ${err.message}`);
+    }
+  }
+  if (secret.auth?.type === 'header' && typeof secret.auth.header === 'string') {
+    if (FORBIDDEN_AUTH_HEADERS.has(secret.auth.header.toLowerCase())) {
+      problems.push(`secrets[${idx}] (${secret.routeId ?? 'unknown'}): forbidden auth header ${JSON.stringify(secret.auth.header)}`);
     }
   }
   return problems;
@@ -132,11 +141,12 @@ function formatAjvError(e) {
 
 /**
  * Validate a Kit manifest object against kits/kit.schema.json plus security
- * invariants (INV-1, INV-6, reserved service names, param declarations, and
- * Pinned Ref validation on extensions).
+ * invariants (overlay digest pinning, policyPath prefix, INV-1, INV-6,
+ * reserved service names, reserved routeIds, forbidden auth headers,
+ * param declarations, and Pinned Ref validation on extensions).
  * Returns an array of problem strings (empty when valid).
  */
-export function validateKit(kit, label = '') {
+export function validateKit(kit, label = '', { allowLocalOverlay = false } = {}) {
   const prefix = (msg) => (label ? `${label}: ${msg}` : msg);
   if (kit === null || typeof kit !== 'object' || Array.isArray(kit)) {
     return [prefix('kit manifest must be a JSON object')];
@@ -146,7 +156,21 @@ export function validateKit(kit, label = '') {
   const validateShape = getKitValidator();
   if (!validateShape(kit)) {
     for (const e of validateShape.errors) {
+      if (e.keyword === 'if') continue;
       problems.push(formatAjvError(e));
+    }
+  }
+
+  // Overlay digest pinning (relaxed only when allowLocalOverlay is explicitly enabled)
+  if (typeof kit.overlay === 'string' && !allowLocalOverlay && !OVERLAY_REF_RE.test(kit.overlay)) {
+    problems.push(`overlay ${JSON.stringify(kit.overlay)} must be a digest-pinned ghcr.io/valerid/dev-setup/kits/<name>:<version>@sha256:<64 hex> reference`);
+  }
+
+  // Agent policyPath must stay strictly under /etc/dev-setup/kits/<name>/
+  if (typeof kit.policyPath === 'string' && typeof kit.name === 'string') {
+    const expectedPrefix = `/etc/dev-setup/kits/${kit.name}/`;
+    if (!kit.policyPath.startsWith(expectedPrefix) || /(^|\/)\.\.(\/|$)/.test(kit.policyPath)) {
+      problems.push(`policyPath ${JSON.stringify(kit.policyPath)} must be under ${expectedPrefix} without path traversal`);
     }
   }
 
@@ -182,11 +206,18 @@ export function validateKit(kit, label = '') {
     });
   }
 
-  // Inject routes semantic validation
-  if (Array.isArray(kit.injectRoutes)) {
-    kit.injectRoutes.forEach((route, i) => {
-      if (route && typeof route === 'object') {
-        problems.push(...validateInjectRouteSemantic(route, i));
+  // Unified secrets[] semantic validation
+  if (Array.isArray(kit.secrets)) {
+    const seenRouteIds = new Set();
+    kit.secrets.forEach((secret, i) => {
+      if (secret && typeof secret === 'object') {
+        problems.push(...validateSecretSemantic(secret, i));
+        if (typeof secret.routeId === 'string') {
+          if (seenRouteIds.has(secret.routeId)) {
+            problems.push(`secrets[${i}]: duplicate routeId "${secret.routeId}" within kit`);
+          }
+          seenRouteIds.add(secret.routeId);
+        }
       }
     });
   }
@@ -213,11 +244,28 @@ export function validateKit(kit, label = '') {
 }
 
 /**
+ * Discover Kit directory names under `<kitsDir>` (default `<repo>/kits`),
+ * ignoring any `_`-prefixed directories (such as `_template`).
+ */
+export function listKits(repo, { kitsDir } = {}) {
+  const baseDir = kitsDir ?? join(repo, 'kits');
+  if (!existsSync(baseDir)) return [];
+  const names = [];
+  for (const entry of readdirSync(baseDir, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name.startsWith('_')) continue;
+    if (existsSync(join(baseDir, entry.name, 'kit.json'))) {
+      names.push(entry.name);
+    }
+  }
+  return names.sort();
+}
+
+/**
  * Load and validate a single Kit from `<kitsDir>/<name>/kit.json`.
  * Fails closed with ManifestError on missing file, invalid JSON, name mismatch,
- * or schema/invariant violation.
+ * `_`-prefixed names, or schema/invariant violation.
  */
-export function loadKit(repo, name, { kitsDir } = {}) {
+export function loadKit(repo, name, { kitsDir, allowLocalOverlay = false } = {}) {
   if (typeof name !== 'string' || !KIT_NAME_RE.test(name)) {
     throw new ManifestError([`invalid kit name: ${JSON.stringify(name)}`]);
   }
@@ -232,7 +280,7 @@ export function loadKit(repo, name, { kitsDir } = {}) {
   } catch (err) {
     throw new ManifestError([`${file}: cannot parse kit.json: ${err.message}`]);
   }
-  const problems = validateKit(parsed, file);
+  const problems = validateKit(parsed, file, { allowLocalOverlay });
   if (parsed && typeof parsed === 'object' && parsed.name && parsed.name !== name) {
     problems.push(`${file}: kit.name "${parsed.name}" does not match directory name "${name}"`);
   }
@@ -272,7 +320,7 @@ function detectParamFromProject(detectFrom, projectDir) {
 
 /**
  * Resolve `${param:<key>}` values for a Kit from explicit overrides, `detectFrom`,
- * or defaults; substitute them into `sidecar`, `devEnv`, `egress`, `injectRoutes`,
+ * or defaults; substitute them into `sidecar`, `devEnv`, `egress`, `secrets`,
  * and `extensions`; and re-validate all resolved values (fail closed).
  */
 export function resolveKitParams(kit, { projectDir, explicitParams = {} } = {}) {
@@ -333,8 +381,8 @@ export function resolveKitParams(kit, { projectDir, explicitParams = {} } = {}) 
       postProblems.push(`kit "${kit.name}": resolved egress[${i}] ${JSON.stringify(d)} is not a valid lower-case hostname`);
     }
   }
-  for (const [i, route] of (resolvedKit.injectRoutes ?? []).entries()) {
-    postProblems.push(...validateInjectRouteSemantic(route, i).map((p) => `kit "${kit.name}": ${p}`));
+  for (const [i, secret] of (resolvedKit.secrets ?? []).entries()) {
+    postProblems.push(...validateSecretSemantic(secret, i).map((p) => `kit "${kit.name}": ${p}`));
   }
   if (Array.isArray(resolvedKit.extensions) && resolvedKit.extensions.length > 0) {
     for (const p of validateManifest({ extensions: resolvedKit.extensions })) {
@@ -346,17 +394,68 @@ export function resolveKitParams(kit, { projectDir, explicitParams = {} } = {}) 
   return { kit: resolvedKit, resolvedParams };
 }
 
-function injectRouteEnvName(route) {
-  if (route.auth?.type === 'bearer') return route.auth.tokenEnv;
-  if (route.auth?.type === 'basic') return route.auth.passwordEnv;
-  return null;
+function expandSecretAuth(secret) {
+  const { auth, name } = secret;
+  if (auth.type === 'bearer') {
+    return { type: 'bearer', tokenEnv: name };
+  }
+  if (auth.type === 'basic') {
+    return { type: 'basic', username: auth.username, passwordEnv: name };
+  }
+  if (auth.type === 'header') {
+    return { type: 'header', header: auth.header, tokenEnv: name };
+  }
+  throw new ManifestError([`unsupported secret auth type: ${JSON.stringify(auth?.type)}`]);
+}
+
+/**
+ * Expand a Kit's unified `secrets[]` declarations into:
+ * - `injectRoutes` for egress-proxy.json
+ * - `egressProxyEnv` for egress-proxy Compose service only (host env expansion)
+ * - `devEnv` (`proxy-managed` placeholder + optional `baseUrlEnv`)
+ * - `gatewayEnv` (subset of `devEnv` referenced by the Kit's stdio MCP `env`)
+ *
+ * Intentionally does NOT add `secrets[].upstream` to `allowDomains`: the `:8080`
+ * inject listener dials `upstream` directly without opening `:3128` CONNECT.
+ */
+export function expandKitSecrets(kit) {
+  const injectRoutes = [];
+  const egressProxyEnv = {};
+  const devEnv = {};
+  const gatewayEnv = {};
+
+  for (const s of kit.secrets ?? []) {
+    injectRoutes.push({
+      id: s.routeId,
+      upstream: s.upstream,
+      ...(s.allowedPathRegex ? { allowedPathRegex: s.allowedPathRegex } : {}),
+      auth: expandSecretAuth(s),
+    });
+    egressProxyEnv[s.name] = `\${${s.name}:-}`;
+    devEnv[s.name] = 'proxy-managed';
+    if (s.baseUrlEnv) {
+      devEnv[s.baseUrlEnv] = `http://egress-proxy:8080/${s.routeId}`;
+    }
+  }
+
+  for (const ext of kit.extensions ?? []) {
+    if (ext.kind !== 'mcp' || !Array.isArray(ext.env)) continue;
+    for (const envName of ext.env) {
+      if (envName in devEnv) {
+        gatewayEnv[envName] = devEnv[envName];
+      }
+    }
+  }
+
+  return { injectRoutes, egressProxyEnv, devEnv, gatewayEnv };
 }
 
 /**
  * Merge Base + Variant + resolved Kits + project Extension Manifest into a
  * normalized Compose/devcontainer assembly plan.
- * Fails closed on any collision (duplicate kit, sidecar service, injectRoute ID,
- * conflicting devEnv key, loginVolume, skill name, or MCP server name).
+ * Fails closed on any collision (duplicate kit, incompatible requiresVariant,
+ * sidecar service, injectRoute ID, conflicting devEnv key, loginVolume,
+ * skill name, or MCP server name).
  */
 export function mergeAssembly({
   variant,
@@ -386,7 +485,7 @@ export function mergeAssembly({
   const injectRoutes = [];
   const egressProxyEnv = {};
   const kitDevEnv = {};
-  const devFeatures = [];
+  const overlays = [];
   const loginVolumes = [];
   const kitEgress = [];
 
@@ -421,12 +520,43 @@ export function mergeAssembly({
     devEnvOwners.set(k, { owner: 'base', value: v });
   }
 
+  function recordDevEnv(kitName, k, v) {
+    if (k === 'NO_PROXY') {
+      problems.push(`kit "${kitName}": devEnv cannot override managed key "NO_PROXY"`);
+      return;
+    }
+    if (devEnvOwners.has(k)) {
+      const prev = devEnvOwners.get(k);
+      if (prev.value !== v) {
+        problems.push(`kit "${kitName}": conflicting devEnv "${k}" (${JSON.stringify(v)} vs ${JSON.stringify(prev.value)} from ${prev.owner})`);
+      }
+    } else {
+      devEnvOwners.set(k, { owner: `kit "${kitName}"`, value: v });
+      kitDevEnv[k] = v;
+    }
+  }
+
   for (const kit of kits) {
     if (seenKits.has(kit.name)) {
       problems.push(`duplicate kit "${kit.name}" in selection`);
       continue;
     }
     seenKits.add(kit.name);
+
+    // requiresVariant check (fail closed)
+    if (Array.isArray(kit.requiresVariant) && kit.requiresVariant.length > 0 && !kit.requiresVariant.includes(variant)) {
+      problems.push(`kit "${kit.name}": requires variant ${kit.requiresVariant.join(' or ')}, got "${variant}"`);
+    }
+
+    // Ordered OCI overlay tracking
+    if (kit.overlay) {
+      overlays.push({
+        name: kit.name,
+        type: kit.type,
+        image: kit.overlay,
+        ...(kit.policyPath ? { policyPath: kit.policyPath } : {}),
+      });
+    }
 
     // Sidecar
     if (kit.sidecar) {
@@ -446,46 +576,36 @@ export function mergeAssembly({
       }
     }
 
-    // Inject routes
-    for (const route of kit.injectRoutes ?? []) {
-      if (routeOwners.has(route.id)) {
-        problems.push(`kit "${kit.name}": duplicate injectRoute id "${route.id}" (already declared by ${routeOwners.get(route.id)})`);
-      } else {
-        routeOwners.set(route.id, `kit "${kit.name}"`);
-        injectRoutes.push(route);
-        const envVar = injectRouteEnvName(route);
-        if (envVar && !(envVar in egressProxyEnv)) {
-          egressProxyEnv[envVar] = `\${${envVar}:-}`;
+    // Unified secrets[] expansion (injectRoutes + egressProxyEnv + devEnv; never widens allowDomains)
+    if (Array.isArray(kit.secrets) && kit.secrets.length > 0) {
+      const expanded = expandKitSecrets(kit);
+      for (const route of expanded.injectRoutes) {
+        if (routeOwners.has(route.id)) {
+          problems.push(`kit "${kit.name}": duplicate injectRoute id "${route.id}" (already declared by ${routeOwners.get(route.id)})`);
+        } else {
+          routeOwners.set(route.id, `kit "${kit.name}"`);
+          injectRoutes.push(route);
         }
+      }
+      for (const [envVar, expr] of Object.entries(expanded.egressProxyEnv)) {
+        if (!(envVar in egressProxyEnv)) {
+          egressProxyEnv[envVar] = expr;
+        }
+      }
+      for (const [k, v] of Object.entries(expanded.devEnv)) {
+        recordDevEnv(kit.name, k, v);
       }
     }
 
     // devEnv
     for (const [k, v] of Object.entries(kit.devEnv ?? {})) {
-      if (k === 'NO_PROXY') {
-        problems.push(`kit "${kit.name}": devEnv cannot override managed key "NO_PROXY"`);
-        continue;
-      }
-      if (devEnvOwners.has(k)) {
-        const prev = devEnvOwners.get(k);
-        if (prev.value !== v) {
-          problems.push(`kit "${kit.name}": conflicting devEnv "${k}" (${JSON.stringify(v)} vs ${JSON.stringify(prev.value)} from ${prev.owner})`);
-        }
-      } else {
-        devEnvOwners.set(k, { owner: `kit "${kit.name}"`, value: v });
-        kitDevEnv[k] = v;
-      }
+      recordDevEnv(kit.name, k, v);
     }
 
-    // devFeature
-    if (kit.devFeature) {
-      if (!devFeatures.includes(kit.devFeature)) devFeatures.push(kit.devFeature);
-    }
-
-    // loginVolume
+    // loginVolume (target resolved under /home/<variantUser>/<target>)
     if (kit.loginVolume) {
       const volName = kit.loginVolume.name;
-      const containerPath = kit.loginVolume.containerPath.replaceAll('${user}', variantUser);
+      const containerPath = `/home/${variantUser}/${kit.loginVolume.target}`;
       if (volumeOwners.has(volName)) {
         problems.push(`kit "${kit.name}": duplicate loginVolume "${volName}" (already declared by kit "${volumeOwners.get(volName)}")`);
       } else if (volumePathOwners.has(containerPath)) {
@@ -497,7 +617,7 @@ export function mergeAssembly({
       }
     }
 
-    // Egress
+    // Egress (explicit domains only; secrets[].upstream is never added)
     for (const d of kit.egress ?? []) kitEgress.push(d);
   }
 
@@ -541,6 +661,7 @@ export function mergeAssembly({
   if (problems.length > 0) throw new ManifestError(problems);
 
   const hasGateway = hasStdioMcp(mergedExtensions.extensions);
+  const hasPrivateExtensions = mergedExtensions.extensions.some((e) => e.private === true);
   const sidecarNames = sidecars.map((s) => s.service);
   const noProxyHosts = ['localhost', '127.0.0.1', 'egress-proxy', ...(hasGateway ? ['mcp-gateway'] : []), ...sidecarNames];
   const gatewayNoProxyHosts = ['localhost', '127.0.0.1', 'egress-proxy', ...sidecarNames];
@@ -583,14 +704,15 @@ export function mergeAssembly({
     egressProxyImage,
     mcpGatewayImage,
     activeAgents: [...activeAgents],
+    overlays,
     sidecars,
     injectRoutes,
     egressProxyEnv,
     devEnv,
-    devFeatures,
     loginVolumes,
     allowDomains,
     hasGateway,
+    hasPrivateExtensions,
     gatewayNoProxy: gatewayNoProxyHosts.join(','),
     gatewayEnv,
     kitExtensionLayers,

@@ -1,16 +1,15 @@
 {
+  "$schema": "../kit.schema.json",
   "name": "codex",
-  "description": "OpenAI Codex CLI, codex-yolo wrapper, system config template, login volume, and OpenAI egress domains",
-  "agent": "codex",
-  "package": "@openai/codex",
+  "type": "agent",
   "version": "0.164.0",
-  "installScript": "./install.sh",
-  "wrapper": "./bin/codex-yolo",
-  "policyTemplate": "./config.toml",
+  "description": "OpenAI Codex CLI, codex-yolo wrapper, system config template, login volume, and OpenAI egress domains",
+  "overlay": "ghcr.io/valerid/dev-setup/kits/codex:0.164.0@sha256:0000000000000000000000000000000000000000000000000000000000000000",
   "loginVolume": {
     "name": "codex-login",
-    "containerPath": "/home/${user}/.codex"
+    "target": ".codex"
   },
+  "policyPath": "/etc/dev-setup/kits/codex/config.toml",
   "notes": [
     "OpenAI (openai.com, chatgpt.com): verified 2026-10-25 against the pinned @openai/codex@0.164.0 binary: api.openai.com, auth.openai.com (login), chatgpt.com (ChatGPT backend). It also embeds auth.api.openai.org and platform.api.openai.org, which are NOT allowed: add openai.org only if login is found to need it."
   ],
@@ -18,6 +17,5 @@
     "openai.com",
     "chatgpt.com"
   ],
-  "injectRoutes": [],
   "extensions": []
 }

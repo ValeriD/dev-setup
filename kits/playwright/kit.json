@@ -1,6 +1,8 @@
 {
   "$schema": "../kit.schema.json",
   "name": "playwright",
+  "type": "service",
+  "version": "1.0.0",
   "description": "Isolated Playwright browser sidecar on sandbox-net + Playwright MCP server (zero Chromium binaries in dev)",
   "notes": [
     "Sidecar image tag v${param:version}-noble is pinned to the project's exact @playwright/test version; operators can append @sha256:... in the assembled docker-compose.yml when strict digest pinning is desired.",
@@ -43,7 +45,6 @@
     "PW_TEST_CONNECT_WS_ENDPOINT": "ws://playwright:3000/"
   },
   "egress": [],
-  "injectRoutes": [],
   "extensions": [
     {
       "kind": "mcp",

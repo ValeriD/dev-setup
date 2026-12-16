@@ -4,8 +4,7 @@
 // Zero Docker, zero network.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -34,9 +33,11 @@ function snapshotTree(dir, prefix = '') {
   return out;
 }
 
-test('kits/playwright/kit.json validates against kit.schema.json with exact pins and sandbox-net hardening', () => {
+test('kits/playwright/kit.json validates as a typed service Kit with exact pins and sandbox-net hardening', () => {
   const kit = loadKit(REPO, 'playwright');
   assert.equal(kit.name, 'playwright');
+  assert.equal(kit.type, 'service');
+  assert.match(kit.version, EXACT_SEMVER);
   assert.equal(kit.params?.version?.detectFrom, 'package.json:@playwright/test');
   assert.equal(kit.sidecar?.service, 'playwright');
   assert.equal(kit.sidecar?.image, 'mcr.microsoft.com/playwright:v${param:version}-noble');
@@ -46,7 +47,6 @@ test('kits/playwright/kit.json validates against kit.schema.json with exact pins
   assert.ok(kit.sidecar?.security_opt?.includes('no-new-privileges:true'));
   assert.equal(kit.devEnv?.PW_TEST_CONNECT_WS_ENDPOINT, 'ws://playwright:3000/');
   assert.deepEqual(kit.egress, []);
-  assert.deepEqual(kit.injectRoutes, []);
 
   assert.equal(kit.extensions?.length, 1);
   const mcp = kit.extensions[0];
@@ -57,18 +57,22 @@ test('kits/playwright/kit.json validates against kit.schema.json with exact pins
   assert.match(mcp.source.version, EXACT_SEMVER, '@playwright/mcp version must be an exact pinned semver');
 });
 
-test('kits/cloudflare/kit.json and local feature validate with exact pinned wrangler and proxy-only secret injection', () => {
+test('kits/cloudflare/kit.json validates as a typed cli Kit with requiresVariant and unified secrets[]', () => {
   const kit = loadKit(REPO, 'cloudflare');
   assert.equal(kit.name, 'cloudflare');
-  assert.equal(kit.devFeature, './feature');
-  assert.equal(kit.devEnv?.CLOUDFLARE_API_TOKEN, 'proxy-managed');
-  assert.equal(kit.devEnv?.CLOUDFLARE_API_BASE_URL, 'http://egress-proxy:8080/cloudflare');
-  assert.deepEqual(kit.egress, ['api.cloudflare.com']);
-  assert.deepEqual(kit.injectRoutes, [
+  assert.equal(kit.type, 'cli');
+  assert.match(kit.version, EXACT_SEMVER);
+  assert.ok(kit.overlay.startsWith(`ghcr.io/valerid/dev-setup/kits/cloudflare:${kit.version}@sha256:`));
+  assert.deepEqual(kit.requiresVariant, ['node']);
+  assert.deepEqual(kit.egress, []);
+  assert.deepEqual(kit.secrets, [
     {
-      id: 'cloudflare',
+      name: 'CLOUDFLARE_API_TOKEN',
+      routeId: 'cloudflare',
       upstream: 'https://api.cloudflare.com',
-      auth: { type: 'bearer', tokenEnv: 'CLOUDFLARE_API_TOKEN' },
+      auth: { type: 'bearer' },
+      baseUrlEnv: 'CLOUDFLARE_API_BASE_URL',
+      allowedPathRegex: '^/client/v4/.*',
     },
   ]);
 
@@ -79,29 +83,9 @@ test('kits/cloudflare/kit.json and local feature validate with exact pinned wran
   assert.deepEqual(mcp.agents, ['claude', 'codex']);
   assert.equal(mcp.source.npm, '@cloudflare/mcp-server-cloudflare');
   assert.match(mcp.source.version, EXACT_SEMVER, '@cloudflare/mcp-server-cloudflare version must be an exact pinned semver');
-
-  // Local Dev Container Feature contract
-  const featureDir = join(REPO, 'kits/cloudflare/feature');
-  const featureJsonPath = join(featureDir, 'devcontainer-feature.json');
-  const installShPath = join(featureDir, 'install.sh');
-  assert.ok(existsSync(featureJsonPath), 'kits/cloudflare/feature/devcontainer-feature.json must exist');
-  assert.ok(existsSync(installShPath), 'kits/cloudflare/feature/install.sh must exist');
-
-  const featureMeta = JSON.parse(readFileSync(featureJsonPath, 'utf8'));
-  assert.equal(featureMeta.id, 'cloudflare');
-  const pinnedWrangler = featureMeta.options?.wranglerVersion?.default;
-  assert.match(pinnedWrangler, EXACT_SEMVER, 'wrangler default version must be an exact pinned semver');
-
-  assert.ok((statSync(installShPath).mode & 0o111) !== 0, 'kits/cloudflare/feature/install.sh must be executable');
-  const shCheck = spawnSync('sh', ['-n', installShPath], { encoding: 'utf8' });
-  assert.equal(shCheck.status, 0, `kits/cloudflare/feature/install.sh syntax error: ${shCheck.stderr}`);
-
-  const installScript = readFileSync(installShPath, 'utf8');
-  assert.ok(installScript.includes(pinnedWrangler), 'install.sh default wrangler version must match devcontainer-feature.json');
-  assert.match(installScript, /pnpm_config_minimum_release_age=10080/, 'install.sh must enforce ADR-0001 pnpm policy');
 });
 
-test('assembleProject with real kits/playwright and kits/cloudflare auto-detects version, stages local feature, isolates secrets, wires mcp-gateway, and removes cleanly', () => {
+test('assembleProject with real kits/playwright and kits/cloudflare auto-detects version, tracks overlays, isolates secrets without widening allowDomains, wires mcp-gateway, and removes cleanly', () => {
   const proj = mkdtempSync(join(tmpdir(), 'dev-setup-ref-kits-'));
   try {
     writeFileSync(
@@ -134,7 +118,7 @@ test('assembleProject with real kits/playwright and kits/cloudflare auto-detects
     assert.deepEqual(assembled.params, { playwright: { version: '1.52.0' } });
     assert.deepEqual(assembled.sidecars, ['playwright']);
     assert.deepEqual(assembled.injectRoutes, ['github', 'cloudflare']);
-    assert.deepEqual(assembled.devFeatures, ['./features/cloudflare']);
+    assert.deepEqual(assembled.overlays.map((o) => o.name), ['claude', 'codex', 'cloudflare']);
     assert.deepEqual(assembled.gatewayServers.sort(), ['cloudflare', 'playwright']);
 
     // Verify docker-compose.yml
@@ -171,23 +155,21 @@ test('assembleProject with real kits/playwright and kits/cloudflare auto-detects
     assert.match(pwSection, /init:\s*true/);
     assert.match(pwSection, /no-new-privileges:true/);
 
-    // Local devFeature staged into .devcontainer/features/cloudflare/ and referenced in devcontainer.json
-    const stagedFeatureJson = join(dcDir, 'features/cloudflare/devcontainer-feature.json');
-    const stagedInstallSh = join(dcDir, 'features/cloudflare/install.sh');
-    assert.ok(existsSync(stagedFeatureJson), 'cloudflare feature JSON must be staged into .devcontainer/features/cloudflare/');
-    assert.ok(existsSync(stagedInstallSh), 'cloudflare feature install.sh must be staged into .devcontainer/features/cloudflare/');
-    assert.ok((statSync(stagedInstallSh).mode & 0o111) !== 0, 'staged install.sh must remain executable');
-
     const devcontainer = JSON.parse(readFileSync(join(dcDir, 'devcontainer.json'), 'utf8'));
-    assert.deepEqual(devcontainer.features, { './features/cloudflare': {} });
+    assert.equal(devcontainer.features, undefined);
     assert.equal(devcontainer.remoteEnv.CLOUDFLARE_API_TOKEN, undefined);
 
-    // egress-proxy.json
+    // egress-proxy.json: secrets[] adds injectRoute but does NOT auto-open allowDomains for upstream
     const proxyCfg = JSON.parse(readFileSync(join(dcDir, 'generated/egress-proxy.json'), 'utf8'));
-    assert.ok(proxyCfg.allowDomains.includes('api.cloudflare.com'));
+    assert.ok(!proxyCfg.allowDomains.includes('api.cloudflare.com'), 'secrets[].upstream must not be auto-added to allowDomains');
     assert.ok(
       proxyCfg.injectRoutes.some(
-        (r) => r.id === 'cloudflare' && r.upstream === 'https://api.cloudflare.com' && r.auth?.tokenEnv === 'CLOUDFLARE_API_TOKEN',
+        (r) =>
+          r.id === 'cloudflare' &&
+          r.upstream === 'https://api.cloudflare.com' &&
+          r.allowedPathRegex === '^/client/v4/.*' &&
+          r.auth?.type === 'bearer' &&
+          r.auth?.tokenEnv === 'CLOUDFLARE_API_TOKEN',
       ),
     );
 
@@ -269,7 +251,7 @@ test('dev-container assemble CLI wires real playwright + cloudflare Kits end-to-
     assert.equal(res.doc.ok, true);
     assert.deepEqual(res.doc.sidecars, ['playwright']);
     assert.deepEqual(res.doc.injectRoutes, ['github', 'cloudflare']);
-    assert.deepEqual(res.doc.devFeatures, ['./features/cloudflare']);
+    assert.deepEqual(res.doc.overlays.map((o) => o.name), ['claude', 'codex', 'cloudflare']);
     assert.equal(res.doc.hasGateway, true);
   } finally {
     rmSync(proj, { recursive: true, force: true });

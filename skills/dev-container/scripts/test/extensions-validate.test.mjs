@@ -160,6 +160,22 @@ test('the error names the entry by kind and source', () => {
   assert.match(r.err, /extensions\[0\] \(skill "acme\/skills\/skills\/lint"\)/);
 });
 
+test('accepts optional "private": true on git-backed entries and rejects it on non-git entries', () => {
+  const gitBacked = {
+    extensions: [
+      skill({ private: true }),
+      { kind: 'plugin', agents: ['claude'], private: true, source: { github: 'acme/skills', path: 'p', sha: 'a'.repeat(40) } },
+      { kind: 'hook', agents: ['claude'], event: 'PostToolUse', private: true, source: { github: 'acme/skills', path: 'h.sh', sha: 'a'.repeat(40) } },
+    ],
+  };
+  assert.deepEqual(lib.validateManifest(gitBacked), []);
+
+  const mcpPrivate = lib.validateManifest({
+    extensions: [{ kind: 'mcp', agents: ['claude'], name: 'x', private: true, source: { npm: '@acme/x', version: '1.0.0' } }],
+  });
+  assert.ok(mcpPrivate.some((p) => /additional properties.*"private"/i.test(p)), mcpPrivate.join('\n'));
+});
+
 test('every problem is reported, from every layer file', () => {
   const r = render(manifest(skill({}, 'skills/lint', 'main')), manifest(skill({}, 'skills/lint', 'v1.0')));
   assert.equal(r.ok, false);

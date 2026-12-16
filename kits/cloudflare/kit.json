@@ -1,27 +1,28 @@
 {
   "$schema": "../kit.schema.json",
   "name": "cloudflare",
-  "description": "Pinned Cloudflare wrangler CLI feature + proxy-injected CLOUDFLARE_API_TOKEN + Cloudflare MCP server",
+  "type": "cli",
+  "version": "4.14.0",
+  "description": "Pinned Cloudflare wrangler CLI overlay + proxy-injected CLOUDFLARE_API_TOKEN + Cloudflare MCP server",
+  "overlay": "ghcr.io/valerid/dev-setup/kits/cloudflare:4.14.0@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "requiresVariant": [
+    "node"
+  ],
   "notes": [
-    "Real CLOUDFLARE_API_TOKEN lives exclusively in egress-proxy and is injected only on https://api.cloudflare.com/* (ADR-0006, INV-3).",
-    "dev receives CLOUDFLARE_API_TOKEN=proxy-managed and CLOUDFLARE_API_BASE_URL=http://egress-proxy:8080/cloudflare."
+    "Real CLOUDFLARE_API_TOKEN lives exclusively in egress-proxy and is injected only on https://api.cloudflare.com/client/v4/* (ADR-0006, ADR-0009, INV-3).",
+    "dev and mcp-gateway receive CLOUDFLARE_API_TOKEN=proxy-managed and CLOUDFLARE_API_BASE_URL=http://egress-proxy:8080/cloudflare; api.cloudflare.com is not added to allowDomains."
   ],
-  "devFeature": "./feature",
-  "devEnv": {
-    "CLOUDFLARE_API_TOKEN": "proxy-managed",
-    "CLOUDFLARE_API_BASE_URL": "http://egress-proxy:8080/cloudflare"
-  },
-  "egress": [
-    "api.cloudflare.com"
-  ],
-  "injectRoutes": [
+  "egress": [],
+  "secrets": [
     {
-      "id": "cloudflare",
+      "name": "CLOUDFLARE_API_TOKEN",
+      "routeId": "cloudflare",
       "upstream": "https://api.cloudflare.com",
       "auth": {
-        "type": "bearer",
-        "tokenEnv": "CLOUDFLARE_API_TOKEN"
-      }
+        "type": "bearer"
+      },
+      "baseUrlEnv": "CLOUDFLARE_API_BASE_URL",
+      "allowedPathRegex": "^/client/v4/.*"
     }
   ],
   "extensions": [

@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadKit } from '../skills/dev-container/scripts/assembler.mjs';
 import { run as runSkill } from '../skills/dev-container/scripts/commands.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -45,49 +46,44 @@ test('base/ is slim: no claude/codex files, no yolo wrappers, no Agent egress do
   assert.ok(baseManifest.egress.includes('github.com'));
 });
 
-test('kits/claude and kits/codex declare pinned binary, wrapper, policy, loginVolume, and egress domains', () => {
+test('kits/claude and kits/codex validate as typed agent Kits with overlay, loginVolume, policyPath, and egress domains', () => {
   const dockerfile = readFileSync(join(REPO, 'variants/node/Dockerfile'), 'utf8');
   const expected = {
     claude: {
-      pkg: '@anthropic-ai/claude-code',
       arg: 'CLAUDE_CODE_VERSION',
       wrapper: 'bin/claude-yolo',
       policy: 'managed-settings.json',
       volumeName: 'claude-login',
+      volumeTarget: '.claude',
       egress: ['anthropic.com', 'claude.ai', 'claude.com'],
     },
     codex: {
-      pkg: '@openai/codex',
       arg: 'CODEX_VERSION',
       wrapper: 'bin/codex-yolo',
       policy: 'config.toml',
       volumeName: 'codex-login',
+      volumeTarget: '.codex',
       egress: ['openai.com', 'chatgpt.com'],
     },
   };
 
   for (const [name, spec] of Object.entries(expected)) {
     const kitDir = join(REPO, 'kits', name);
-    const kit = JSON.parse(readFileSync(join(kitDir, 'kit.json'), 'utf8'));
+    const kit = loadKit(REPO, name);
     assert.equal(kit.name, name);
-    assert.equal(kit.agent, name);
-    assert.equal(kit.package, spec.pkg);
+    assert.equal(kit.type, 'agent');
     assert.match(kit.version, /^\d+\.\d+\.\d+$/);
+    assert.ok(
+      kit.overlay.startsWith(`ghcr.io/valerid/dev-setup/kits/${name}:${kit.version}@sha256:`),
+      `kits/${name}/kit.json overlay must be digest-pinned for ${name}:${kit.version}`,
+    );
     assert.ok(
       dockerfile.includes(`ARG ${spec.arg}=${kit.version}`),
       `kits/${name}/kit.json version (${kit.version}) must match variants/node/Dockerfile ARG ${spec.arg}`,
     );
-    assert.equal(kit.installScript, './install.sh');
-    assert.equal(kit.wrapper, `./${spec.wrapper}`);
-    assert.equal(kit.policyTemplate, `./${spec.policy}`);
-    assert.equal(kit.loginVolume?.name, spec.volumeName);
+    assert.deepEqual(kit.loginVolume, { name: spec.volumeName, target: spec.volumeTarget });
+    assert.equal(kit.policyPath, `/etc/dev-setup/kits/${name}/${spec.policy}`);
     assert.deepEqual(kit.egress, spec.egress);
-
-    const installPath = join(kitDir, 'install.sh');
-    assert.ok(existsSync(installPath), `kits/${name}/install.sh must exist`);
-    assert.ok((statSync(installPath).mode & 0o111) !== 0, `kits/${name}/install.sh must be executable`);
-    const shCheck = spawnSync('sh', ['-n', installPath], { encoding: 'utf8' });
-    assert.equal(shCheck.status, 0, `kits/${name}/install.sh: ${shCheck.stderr}`);
 
     const wrapperPath = join(kitDir, spec.wrapper);
     assert.ok(existsSync(wrapperPath), `kits/${name}/${spec.wrapper} must exist`);
@@ -95,12 +91,6 @@ test('kits/claude and kits/codex declare pinned binary, wrapper, policy, loginVo
 
     assert.ok(existsSync(join(kitDir, spec.policy)), `kits/${name}/${spec.policy} must exist`);
   }
-
-  // variants/node/Dockerfile composes selected Agent Kits via AGENT_KITS build arg.
-  assert.match(dockerfile, /ARG AGENT_KITS="claude codex"/);
-  assert.match(dockerfile, /source=kits/);
-  assert.match(dockerfile, /kits\/claude\/install\.sh/);
-  assert.match(dockerfile, /kits\/codex\/install\.sh/);
 });
 
 test('render-extensions --agent-kits selects only the chosen Agent Kit egress domains and fails closed on unknown kits', async () => {

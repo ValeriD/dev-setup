@@ -67,6 +67,7 @@
               "preset": {},
               "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$", "description": "Skill directory name. Defaults to the last segment of source.path." },
               "source": { "$ref": "#/definitions/githubSource" },
+              "private": { "type": "boolean", "description": "Set true when fetching this git-backed extension requires BuildKit git_pat authentication." },
               "egress": { "$ref": "#/definitions/entryEgress" }
             }
           }
@@ -95,6 +96,7 @@
                   }
                 ]
               },
+              "private": { "type": "boolean", "description": "Set true when fetching this git-backed extension requires BuildKit git_pat authentication." },
               "egress": { "$ref": "#/definitions/entryEgress" }
             }
           }
@@ -151,6 +153,7 @@
               "event": { "type": "string", "minLength": 1 },
               "matcher": { "type": "string" },
               "source": { "$ref": "#/definitions/githubSource" },
+              "private": { "type": "boolean", "description": "Set true when fetching this git-backed extension requires BuildKit git_pat authentication." },
               "egress": { "$ref": "#/definitions/entryEgress" }
             }
           }

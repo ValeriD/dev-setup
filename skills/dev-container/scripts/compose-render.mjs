@@ -154,7 +154,7 @@ export function renderDevcontainerJson(plan) {
     remoteUser: plan.variantUser,
     shutdownAction: 'stopCompose',
     initializeCommand: 'test -d .git || git init -q; mkdir -p .git/hooks .vscode .devcontainer; touch .git/config',
-    ...(plan.devFeatures.length > 0
+    ...(plan.devFeatures?.length > 0
       ? { features: Object.fromEntries(plan.devFeatures.map((f) => [f, {}])) }
       : {}),
     remoteEnv: {

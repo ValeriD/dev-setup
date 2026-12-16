@@ -14,13 +14,14 @@ import {
 import {
   renderComposeYaml,
   renderDevcontainerJson,
-  resolveLocalDevFeature,
   syncLocalFeatures,
 } from './compose-render.mjs';
 import {
   DEFAULT_AGENT_KITS,
   DEFAULT_MCP_GATEWAY_IMAGE,
+  expandKitSecrets,
   getKitSchema,
+  listKits,
   loadKit,
   mergeAssembly,
   resolveKitParams,
@@ -31,7 +32,9 @@ import { DIGEST_REF } from './registry.mjs';
 export {
   DEFAULT_AGENT_KITS,
   DEFAULT_MCP_GATEWAY_IMAGE,
+  expandKitSecrets,
   getKitSchema,
+  listKits,
   loadKit,
   mergeAssembly,
   renderComposeYaml,
@@ -116,8 +119,6 @@ export function assembleProject({
     if (!allKitNames.includes(name)) allKitNames.push(name);
   }
 
-  const baseKitsDir = kitsDir ?? join(repo, 'kits');
-  const localFeatures = [];
   const resolvedParamsByKit = {};
   for (const name of allKitNames) {
     const rawKit = loadKit(repo, name, { kitsDir });
@@ -125,20 +126,13 @@ export function assembleProject({
       projectDir: project,
       explicitParams: params,
     });
-    if (resolvedKit.devFeature) {
-      const localFeature = resolveLocalDevFeature(name, resolvedKit.devFeature, baseKitsDir);
-      if (localFeature) {
-        localFeatures.push(localFeature);
-        resolvedKit.devFeature = localFeature.targetRef;
-      }
-    }
     loadedRequested.push(resolvedKit);
     if (Object.keys(resolvedParams).length > 0) {
       resolvedParamsByKit[name] = resolvedParams;
     }
   }
 
-  const activeAgents = loadedRequested.filter((k) => k.agent).map((k) => k.agent);
+  const activeAgents = loadedRequested.filter((k) => k.type === 'agent').map((k) => k.name);
 
   // Read Base, Variant, and Project manifests
   const baseManifestPath = join(repo, 'extensions/base.json');
@@ -199,8 +193,8 @@ export function assembleProject({
     ...(gitBase ? { gitBase } : {}),
   });
 
-  // Stage local devFeatures into .devcontainer/features/<kit>/ (or clean up stale ones)
-  const featureFiles = syncLocalFeatures(dcDir, localFeatures);
+  // Clean up any stale legacy .devcontainer/features/ directory
+  const featureFiles = syncLocalFeatures(dcDir, []);
 
   // Atomically write docker-compose.yml and devcontainer.json
   const composePath = join(dcDir, 'docker-compose.yml');
@@ -225,9 +219,10 @@ export function assembleProject({
     agentKits: plan.activeAgents,
     params: resolvedParamsByKit,
     sidecars: plan.sidecars.map((s) => s.service),
+    overlays: plan.overlays,
     injectRoutes: plan.injectRoutes.map((r) => r.id),
-    devFeatures: plan.devFeatures,
     hasGateway: plan.hasGateway,
+    hasPrivateExtensions: plan.hasPrivateExtensions,
     gatewayServers: hostExt.gatewayServers,
     mcp: hostExt.mcp,
     skills: hostExt.skills,
