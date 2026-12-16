@@ -23,8 +23,24 @@ The scaffold a Consuming Project is created from, which wires it to a published 
 _Avoid_: Starter, boilerplate
 
 **Egress Allowlist**:
-The destinations a container may reach; everything else is blocked. Assembled from the same three scopes as Extension Layers.
+The destinations a container may reach; everything else is blocked. Assembled from the Base, Variant, selected Kits, and Consuming Project layers.
 _Avoid_: Whitelist, firewall rules
+
+**Sandbox Network**:
+The internal Docker network with no direct internet route that connects the dev container, Egress Proxy, MCP Gateway, and any Kit sidecars.
+_Avoid_: Internal bridge, private VLAN
+
+**Egress Proxy**:
+The dedicated sidecar bridging the Sandbox Network to the internet, enforcing L7 domain allowlisting and injecting Named Secrets on approved host and path rules so real secret values never enter the dev container.
+_Avoid_: Firewall, reverse proxy, forward proxy
+
+**MCP Gateway**:
+The dedicated sidecar on the Sandbox Network that runs stdio MCP servers isolated from the dev container's environment, login volumes, and workspace, exposing them to Agents over internal HTTP/SSE.
+_Avoid_: MCP runner, MCP bridge, tool host
+
+**Kit**:
+A composable, reusable capability bundle (e.g. Playwright, Cloudflare, Postgres) that a Consuming Project can select; a Kit may contribute a CLI tool, an isolated sidecar, Egress Allowlist domains, Egress Proxy secret-injection rules, and Agent Extensions.
+_Avoid_: Add-on, bundle, module, plugin, profile
 
 **Named Secret**:
 A host environment variable that an Extension Manifest names and the container receives by name only. Its value never appears in the catalogue, a Consuming Project's files, or an image. It is either declared by the MCP server that uses it, or **container-wide**: declared for the whole container, because the project itself (not one Agent Extension) needs it.
