@@ -14,14 +14,31 @@ const manager = (dep) => config.customManagers.find((m) => m.depNameTemplate ===
 const run = (m, text) => m.matchStrings.flatMap((s) => [...text.matchAll(new RegExp(s, 'g'))].map((x) => x.groups));
 const patternMatches = (m, file) => m.managerFilePatterns.some((p) => new RegExp(p.slice(1, -1)).test(file));
 
-test('regex managers match the Dockerfile ARG pins', () => {
+test('regex managers match Dockerfile ARG pins across all variants and mcp-gateway', () => {
   const docker = read('variants/node/Dockerfile');
   for (const [dep, arg] of [['pnpm', 'PNPM_VERSION'], ['@anthropic-ai/claude-code', 'CLAUDE_CODE_VERSION'], ['@openai/codex', 'CODEX_VERSION']]) {
     const m = config.customManagers.find((x) => x.depNameTemplate === dep && patternMatches(x, 'variants/node/Dockerfile'));
+    assert.ok(m, dep);
+    assert.ok(patternMatches(m, 'variants/python/Dockerfile'), `${dep} should match multi-variant Dockerfiles`);
     const [hit] = run(m, docker);
     assert.ok(hit, dep);
     assert.match(hit.currentValue, /^\d+\.\d+\.\d+$/);
     assert.ok(docker.includes(`ARG ${arg}=${hit.currentValue}`));
+  }
+  const pnpmMgr = config.customManagers.find((x) => x.depNameTemplate === 'pnpm' && patternMatches(x, 'mcp-gateway/Dockerfile'));
+  assert.ok(pnpmMgr, 'pnpm manager should cover mcp-gateway/Dockerfile');
+  const [gwHit] = run(pnpmMgr, read('mcp-gateway/Dockerfile'));
+  assert.match(gwHit.currentValue, /^\d+\.\d+\.\d+$/);
+});
+
+test('docker:pinDigests covers sidecar Dockerfiles (egress-proxy and mcp-gateway)', () => {
+  assert.ok(config.extends.includes('docker:pinDigests'));
+  for (const df of ['egress-proxy/Dockerfile', 'mcp-gateway/Dockerfile']) {
+    const fromLines = read(df).split('\n').filter((l) => /^FROM\s+/i.test(l));
+    assert.ok(fromLines.length > 0, df);
+    for (const line of fromLines) {
+      assert.match(line, /@sha256:[0-9a-f]{64}/, `${df}: ${line}`);
+    }
   }
 });
 
@@ -82,7 +99,12 @@ test('manifest manager extracts Pinned Ref SHAs and ignores other keys', () => {
     { kind: 'mcp', agents: ['claude'], name: 'n', source: { npm: 'pkg', version: '1.0.0' } },
   ] }, null, 2);
   assert.deepEqual(run(m, text).map((g) => [g.depName, g.currentDigest]), [['o/skills', a], ['o/market', b]]);
-  for (const f of ['extensions/base.json', 'variants/node/extensions.json']) assert.ok(patternMatches(m, f), f);
+  for (const f of ['extensions/base.json', 'variants/node/extensions.json', 'presets/engineering-workflow.json']) {
+    assert.ok(patternMatches(m, f), f);
+  }
+  const presetHits = run(m, read('presets/engineering-workflow.json'));
+  assert.ok(presetHits.length > 0, 'presets/engineering-workflow.json should yield git-refs matches');
+  assert.match(presetHits[0].currentDigest, /^[0-9a-f]{40}$/);
 });
 
 test('Pinned Ref and Agent version updates have auto-merge disabled', () => {

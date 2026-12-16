@@ -8,7 +8,7 @@
     {
       "description": "Claude Code version pinned in Dockerfile ARG and kits/claude/kit.json",
       "customType": "regex",
-      "managerFilePatterns": ["/^variants/node/Dockerfile$/", "/^kits/claude/kit\\.json$/"],
+      "managerFilePatterns": ["/^variants/[^/]+/Dockerfile$/", "/^kits/claude/kit\\.json$/"],
       "matchStrings": [
         "ARG CLAUDE_CODE_VERSION=(?<currentValue>\\S+)",
         "\"version\"\\s*:\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
@@ -19,7 +19,7 @@
     {
       "description": "Codex version pinned in Dockerfile ARG and kits/codex/kit.json",
       "customType": "regex",
-      "managerFilePatterns": ["/^variants/node/Dockerfile$/", "/^kits/codex/kit\\.json$/"],
+      "managerFilePatterns": ["/^variants/[^/]+/Dockerfile$/", "/^kits/codex/kit\\.json$/"],
       "matchStrings": [
         "ARG CODEX_VERSION=(?<currentValue>\\S+)",
         "\"version\"\\s*:\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
@@ -30,7 +30,7 @@
     {
       "description": "pnpm version pinned as a Dockerfile ARG",
       "customType": "regex",
-      "managerFilePatterns": ["/^variants/node/Dockerfile$/"],
+      "managerFilePatterns": ["/^variants/[^/]+/Dockerfile$/", "/^mcp-gateway/Dockerfile$/"],
       "matchStrings": ["ARG PNPM_VERSION=(?<currentValue>\\S+)"],
       "datasourceTemplate": "npm",
       "depNameTemplate": "pnpm"
@@ -69,7 +69,7 @@
     {
       "description": "Extension Manifest Pinned Refs: a github source or plugin marketplace followed by its 40-char sha",
       "customType": "regex",
-      "managerFilePatterns": ["/^extensions/[^/]+\\.json$/", "/^variants/[^/]+/extensions\\.json$/"],
+      "managerFilePatterns": ["/^extensions/[^/]+\\.json$/", "/^variants/[^/]+/extensions\\.json$/", "/^presets/[^/]+\\.json$/"],
       "matchStrings": ["\"(?:github|marketplace)\"\\s*:\\s*\"(?<depName>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)\"[^{}]*?\"sha\"\\s*:\\s*\"(?<currentDigest>[0-9a-f]{40})\""],
       "datasourceTemplate": "git-refs",
       "packageNameTemplate": "https://github.com/{{{depName}}}",
