@@ -1,4 +1,4 @@
-Status: needs-triage
+Status: closed
 Type: grilling
 Blocked by: none
 
@@ -30,3 +30,11 @@ Redesign Kits so they **do not depend on the host being able to install anything
 3. **Extensions (skills/plugins/hooks):** Should `renderHostExtensions` also run inside an ephemeral builder container (zero Node/git required on host) or bake into a project-layer image/volume?
 4. **Version pinning & Renovate:** How does a project bump a single Kit's version (e.g. `wrangler` or `playwright`) without rebuilding unrelated Kits?
 5. **Standardization:** What minimal interface contract makes a Kit easy to author, version, sign (`cosign`), and share across repos later?
+
+## Comments
+
+### Resolution (2026-12-17)
+
+Grilling completed across Q1–Q13. Settled decisions recorded in:
+- [docs/adr/0009-oci-overlay-kits-and-build-time-extensions.md](../../../docs/adr/0009-oci-overlay-kits-and-build-time-extensions.md)
+- [.scratch/host-independent-kits/spec.md](../../host-independent-kits/spec.md)
