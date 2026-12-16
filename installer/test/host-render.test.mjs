@@ -11,8 +11,8 @@ import { parse as parseToml } from 'smol-toml';
 import { ManifestError, renderHostExtensions } from '../src/index.mjs';
 
 const REPO = fileURLToPath(new URL('../..', import.meta.url));
-const CLAUDE_POLICY = join(REPO, 'base/claude/managed-settings.json');
-const CODEX_BASE = join(REPO, 'base/codex/config.toml');
+const CLAUDE_POLICY = join(REPO, 'kits/claude/managed-settings.json');
+const CODEX_BASE = join(REPO, 'kits/codex/config.toml');
 
 const root = mkdtempSync(join(tmpdir(), 'installer-host-render-'));
 const gitBase = join(root, 'git');

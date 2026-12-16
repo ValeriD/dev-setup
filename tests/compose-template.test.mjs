@@ -74,20 +74,25 @@ test('templates/node renders Compose hardening, Base allowlist sync, and repo-sc
     assert.equal(statSync(join(dir, '.devcontainer/generated/codex/config.toml')).mode & 0o777, 0o644);
     assert.equal(statSync(join(dir, '.devcontainer/generated/marketplaces/host/.claude-plugin/marketplace.json')).mode & 0o777, 0o644);
     const starterClaude = JSON.parse(readFileSync(join(dir, '.devcontainer/generated/claude/managed-settings.json'), 'utf8'));
-    const baseClaude = JSON.parse(readFileSync(join(REPO, 'base/claude/managed-settings.json'), 'utf8'));
+    const baseClaude = JSON.parse(readFileSync(join(REPO, 'kits/claude/managed-settings.json'), 'utf8'));
     for (const [k, v] of Object.entries(baseClaude)) {
-      assert.deepEqual(starterClaude[k], v, `starter claude managed-settings.json drifted from base/ on key "${k}"`);
+      assert.deepEqual(starterClaude[k], v, `starter claude managed-settings.json drifted from kits/claude/ on key "${k}"`);
     }
     assert.equal(
       readFileSync(join(dir, '.devcontainer/generated/codex/config.toml'), 'utf8'),
-      readFileSync(join(REPO, 'base/codex/config.toml'), 'utf8'),
-      'starter codex/config.toml drifted from base/codex/config.toml',
+      readFileSync(join(REPO, 'kits/codex/config.toml'), 'utf8'),
+      'starter codex/config.toml drifted from kits/codex/config.toml',
     );
 
-    // Starter egress-proxy.json stays synced with Base allowDomains and scopes GitHub inject route.
+    // Starter egress-proxy.json stays synced with Base + Agent Kits (claude, codex) allowDomains and scopes GitHub inject route.
     const proxyCfg = JSON.parse(proxyCfgText);
     const baseManifest = JSON.parse(readFileSync(join(REPO, 'extensions/base.json'), 'utf8'));
-    assert.deepEqual(proxyCfg.allowDomains, baseManifest.egress);
+    const claudeKit = JSON.parse(readFileSync(join(REPO, 'kits/claude/kit.json'), 'utf8'));
+    const codexKit = JSON.parse(readFileSync(join(REPO, 'kits/codex/kit.json'), 'utf8'));
+    assert.deepEqual(
+      [...proxyCfg.allowDomains].sort(),
+      [...new Set([...baseManifest.egress, ...claudeKit.egress, ...codexKit.egress])].sort(),
+    );
     assert.equal(proxyCfg.injectRoutes.length, 1);
     const gh = proxyCfg.injectRoutes[0];
     assert.equal(gh.id, 'github');

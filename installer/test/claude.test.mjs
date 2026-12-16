@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const CLI = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
-const POLICY = fileURLToPath(new URL('../../base/claude/managed-settings.json', import.meta.url));
+const POLICY = fileURLToPath(new URL('../../kits/claude/managed-settings.json', import.meta.url));
 const root = mkdtempSync(join(tmpdir(), 'installer-claude-'));
 const gitBase = join(root, 'git');
 const sha = {}; // commit per fixture repo

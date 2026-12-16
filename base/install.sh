@@ -39,13 +39,10 @@ install_setup() {
   dev_home=$(awk -F: -v u="$dev_user" '$1 == u { print $6 }' /etc/passwd)
   [ -n "$dev_home" ] || { echo "base/install.sh: user '$dev_user' not found in /etc/passwd" >&2; exit 1; }
 
-  # Base material: root-owned policy files, scripts, wrappers, and read-only extension mount targets.
+  # Base material: root-owned scripts, host-credential scrubbing, git proxy routing,
+  # and read-only extension mount targets (Agent policies/wrappers live in kits/).
   mkdir -p /usr/local/bin /opt/dev-setup/manifests /opt/dev-setup/marketplaces /opt/dev-setup/hooks \
-    /etc/claude-code/.claude/skills /etc/codex/skills /etc/dev-setup /etc/profile.d /usr/local/share/dev-setup
-  cp "$base_dir"/bin/* /usr/local/bin/
-  cp "$base_dir/claude/managed-settings.json" /opt/dev-setup/claude-policy.json
-  cp "$base_dir/claude/managed-settings.json" /etc/claude-code/managed-settings.json
-  cp "$base_dir/codex/config.toml" /etc/codex/config.toml
+    /etc/dev-setup /etc/profile.d /usr/local/share/dev-setup
   cp "$base_dir/mcp/check-secrets.sh" /usr/local/share/dev-setup/check-secrets.sh
   cp "$base_dir/post-start.sh" /usr/local/share/dev-setup/post-start.sh
 
@@ -62,16 +59,10 @@ install_setup() {
   cp "$base_manifest" /opt/dev-setup/manifests/base.json
   cp "$variant_manifest" "/opt/dev-setup/manifests/${variant}.json"
 
-  # Login-volume mount points exist and belong to the dev user so new named volumes inherit ownership.
-  mkdir -p "$dev_home/.claude" "$dev_home/.codex"
-  chown "${dev_user}:${dev_user}" "$dev_home/.claude" "$dev_home/.codex"
-
   # Normalize permissions in a single pass and strip all setuid/setgid bits.
-  chmod 755 /usr/local/bin/claude-yolo /usr/local/bin/codex-yolo \
-    /usr/local/share/dev-setup/check-secrets.sh /usr/local/share/dev-setup/post-start.sh
+  chmod 755 /usr/local/share/dev-setup/check-secrets.sh /usr/local/share/dev-setup/post-start.sh
   chmod 644 /etc/profile.d/dev-setup-scrub.sh /etc/dev-setup/gitconfig
-  chmod -R u=rwX,go=rX /etc/claude-code /etc/codex /etc/dev-setup \
-    /usr/local/share/dev-setup /opt/dev-setup
+  chmod -R u=rwX,go=rX /etc/dev-setup /usr/local/share/dev-setup /opt/dev-setup
   find / -xdev -type f \( -perm -4000 -o -perm -2000 \) -exec chmod a-s {} +
   ! find / -xdev -type f \( -perm -4000 -o -perm -2000 \) | grep -q .
 }

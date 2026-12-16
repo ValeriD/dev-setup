@@ -52,7 +52,7 @@ const USAGE = `usage: dev-container.mjs <command> [args]
                                                 --current, the version and git-log changes since that image
   render-template VARIANT DIR --image REF@sha256:... [--option NAME=VALUE]... [--replace]
                                                 --replace deletes an existing .devcontainer/ first (migrate)
-  render-extensions DIR [--variant NAME] [--git-base URL] [--gateway-url URL]
+  render-extensions DIR [--variant NAME] [--agent-kits LIST] [--git-base URL] [--gateway-url URL]
                                                 validate manifests, fetch pinned extensions on the host, and render
                                                 .devcontainer/generated/ for read-only mounting into the sandbox
   validate DIR                                  check .devcontainer/devcontainer.json and extensions.json
@@ -87,7 +87,7 @@ const COMMANDS = {
   'image-digest': { positionals: 1, options: { ref: { type: 'string' } }, fn: imageDigest },
   'verify-image': { positionals: 1, options: { ref: { type: 'string' }, current: { type: 'string' } }, fn: verifyImage },
   'render-template': { positionals: 2, options: { image: { type: 'string' }, option: { type: 'string', multiple: true }, replace: { type: 'boolean' } }, fn: renderTemplate },
-  'render-extensions': { positionals: 1, options: { variant: { type: 'string' }, 'git-base': { type: 'string' }, 'gateway-url': { type: 'string' } }, fn: renderExtensions },
+  'render-extensions': { positionals: 1, options: { variant: { type: 'string' }, 'agent-kits': { type: 'string' }, 'git-base': { type: 'string' }, 'gateway-url': { type: 'string' } }, fn: renderExtensions },
   validate: { positionals: 1, options: {}, fn: validate },
   presets: { positionals: 0, options: { name: { type: 'string' } }, fn: presets },
   'plan-remove-preset': { positionals: 2, options: {}, fn: planRemovePreset },
@@ -440,7 +440,32 @@ function renderTemplate([variant, dir], { image, option = [], replace }, { repo 
 
 // ---------- Host extension rendering ----------
 
-function renderExtensions([dir], { variant: explicitVariant, 'git-base': gitBase, 'gateway-url': gatewayUrl }, { repo }) {
+const DEFAULT_AGENT_KITS = ['claude', 'codex'];
+const KIT_NAME_RE = /^[a-z0-9-]+$/;
+
+function loadAgentKitEgress(repo, agentKitsOpt) {
+  const names = agentKitsOpt === undefined
+    ? DEFAULT_AGENT_KITS
+    : agentKitsOpt.split(',').map((s) => s.trim()).filter(Boolean);
+  const egress = [];
+  for (const name of names) {
+    if (!KIT_NAME_RE.test(name)) {
+      throw new UsageError(`unknown agent kit: ${JSON.stringify(name)}`);
+    }
+    const kitFile = join(repo, 'kits', name, 'kit.json');
+    if (!existsSync(kitFile)) {
+      throw new UsageError(`unknown agent kit: ${JSON.stringify(name)} (${kitFile} not found)`);
+    }
+    const { value, error } = readJson(kitFile);
+    if (error || !value || typeof value !== 'object' || !Array.isArray(value.egress)) {
+      throw new UsageError(`invalid agent kit manifest: ${kitFile}${error ? ` (${error})` : ''}`);
+    }
+    egress.push(...value.egress);
+  }
+  return { agentKits: names, extraEgress: [...new Set(egress)] };
+}
+
+function renderExtensions([dir], { variant: explicitVariant, 'agent-kits': agentKitsOpt, 'git-base': gitBase, 'gateway-url': gatewayUrl }, { repo }) {
   const project = resolve(dir);
   if (!existsSync(project) || !statSync(project).isDirectory()) throw new Error(`${project} is not a directory`);
   const projectManifest = join(project, '.devcontainer/extensions.json');
@@ -453,6 +478,7 @@ function renderExtensions([dir], { variant: explicitVariant, 'git-base': gitBase
     throw new UsageError(`cannot determine Variant for ${project}; pass --variant <name> (known: ${listVariants(repo).map((v) => v.name).join(', ')})`);
   }
   requireVariant(repo, variant);
+  const { agentKits, extraEgress } = loadAgentKitEgress(repo, agentKitsOpt);
 
   const outDir = join(project, '.devcontainer/generated');
   const existingProxyFile = join(outDir, 'egress-proxy.json');
@@ -472,13 +498,14 @@ function renderExtensions([dir], { variant: explicitVariant, 'git-base': gitBase
     const result = renderHostExtensions({
       manifests,
       outDir,
-      claudePolicy: join(repo, 'base/claude/managed-settings.json'),
-      codexConfigBase: join(repo, 'base/codex/config.toml'),
+      claudePolicy: join(repo, 'kits/claude/managed-settings.json'),
+      codexConfigBase: join(repo, 'kits/codex/config.toml'),
       egressProxyBase,
+      extraEgress,
       ...(gatewayUrl ? { gatewayUrl } : {}),
       ...(gitBase ? { gitBase } : {}),
     });
-    return { doc: { ok: true, dir: project, variant, outDir, ...result } };
+    return { doc: { ok: true, dir: project, variant, agentKits, outDir, ...result } };
   } catch (err) {
     if (err instanceof ManifestError) {
       return { doc: { ok: false, dir: project, variant, problems: err.problems } };

@@ -233,11 +233,13 @@ export function renderHostExtensions({
   claudePolicy,
   codexConfigBase,
   egressProxyBase,
+  extraEgress = [],
   gatewayUrl = DEFAULT_MCP_GATEWAY_URL,
   gitBase = DEFAULT_GIT_BASE,
 }) {
   // 1. Validate and merge all layers before touching the filesystem.
   const merged = mergeLayers(loadLayers(manifests));
+  const egress = [...new Set([...merged.egress, ...extraEgress])];
   const policy = JSON.parse(readFileSync(claudePolicy, 'utf8'));
   const codexBase = readFileSync(codexConfigBase, 'utf8');
   const injectRoutes = Array.isArray(egressProxyBase?.injectRoutes) ? egressProxyBase.injectRoutes : [];
@@ -284,7 +286,7 @@ export function renderHostExtensions({
 
     const secrets = writeSecretsList(secretsOut, merged);
     writeJson(egressProxyOut, {
-      allowDomains: merged.egress,
+      allowDomains: egress,
       injectRoutes,
     });
 
@@ -306,7 +308,7 @@ export function renderHostExtensions({
       hooks: claude.hooks,
       mcp: mcp.servers,
       gatewayServers: mcp.gatewayServers,
-      egress: merged.egress,
+      egress,
       secrets,
     };
   } finally {

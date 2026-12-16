@@ -6,18 +6,24 @@
   "minimumReleaseAge": "7 days",
   "customManagers": [
     {
-      "description": "Claude Code version pinned as a Dockerfile ARG",
+      "description": "Claude Code version pinned in Dockerfile ARG and kits/claude/kit.json",
       "customType": "regex",
-      "managerFilePatterns": ["/^variants/node/Dockerfile$/"],
-      "matchStrings": ["ARG CLAUDE_CODE_VERSION=(?<currentValue>\\S+)"],
+      "managerFilePatterns": ["/^variants/node/Dockerfile$/", "/^kits/claude/kit\\.json$/"],
+      "matchStrings": [
+        "ARG CLAUDE_CODE_VERSION=(?<currentValue>\\S+)",
+        "\"version\"\\s*:\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
       "datasourceTemplate": "npm",
       "depNameTemplate": "@anthropic-ai/claude-code"
     },
     {
-      "description": "Codex version pinned as a Dockerfile ARG",
+      "description": "Codex version pinned in Dockerfile ARG and kits/codex/kit.json",
       "customType": "regex",
-      "managerFilePatterns": ["/^variants/node/Dockerfile$/"],
-      "matchStrings": ["ARG CODEX_VERSION=(?<currentValue>\\S+)"],
+      "managerFilePatterns": ["/^variants/node/Dockerfile$/", "/^kits/codex/kit\\.json$/"],
+      "matchStrings": [
+        "ARG CODEX_VERSION=(?<currentValue>\\S+)",
+        "\"version\"\\s*:\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
       "datasourceTemplate": "npm",
       "depNameTemplate": "@openai/codex"
     },

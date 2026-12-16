@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const CLI = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
-const POLICY = fileURLToPath(new URL('../../base/claude/managed-settings.json', import.meta.url));
+const POLICY = fileURLToPath(new URL('../../kits/claude/managed-settings.json', import.meta.url));
 /** Claude plugin/hook and MCP outputs and the secrets list redirected into a scratch directory (the defaults are system paths). */
 const outArgs = (d) => ['--claude-mcp', join(d, 'managed-mcp.json'), '--codex-config', join(d, 'codex.toml'), '--mcp-root', join(d, 'mcp'), '--claude-policy', POLICY, '--claude-settings', join(d, 'managed-settings.json'), '--claude-dropin', join(d, 'dropin.json'), '--marketplaces', join(d, 'mkts'), '--hooks', join(d, 'hooks'), '--secrets-out', join(d, 'secrets')];
 const SCHEMA = fileURLToPath(new URL('../extensions.schema.json', import.meta.url));

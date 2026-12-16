@@ -1,5 +1,6 @@
 *
 !base/
+!kits/
 !installer/
 !extensions/
 !variants/*/extensions.json

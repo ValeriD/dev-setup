@@ -7,6 +7,7 @@ FROM node:24-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054f
 ARG PNPM_VERSION=11.0.0
 ARG CLAUDE_CODE_VERSION=2.1.310
 ARG CODEX_VERSION=0.164.0
+ARG AGENT_KITS="claude codex"
 
 # Read by the dev-container skill's verify-image to show what an update changes
 # (the revision label is set at the end of this file).
@@ -18,15 +19,18 @@ LABEL io.github.valerid.dev-setup.claude-code.version=${CLAUDE_CODE_VERSION} \
 RUN --mount=type=bind,source=base/install.sh,target=/tmp/dev-setup-base-install.sh \
     sh /tmp/dev-setup-base-install.sh packages
 
-# Install scripts stay disabled globally. Codex needs none. Claude Code's
-# postinstall only copies the platform binary into place, so run it as one
-# explicit, reviewed step.
-RUN npm install -g --ignore-scripts \
-      pnpm@${PNPM_VERSION} \
-      @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
-      @openai/codex@${CODEX_VERSION} \
- && node "$(npm root -g)/@anthropic-ai/claude-code/install.cjs" \
- && claude --version && codex --version
+# Install scripts stay disabled globally.
+RUN npm install -g --ignore-scripts pnpm@${PNPM_VERSION}
+
+# Selected Agent Kits (default: "claude codex"; override with --build-arg AGENT_KITS=claude).
+RUN --mount=type=bind,source=kits,target=/tmp/dev-setup-ctx/kits \
+    for kit in ${AGENT_KITS}; do \
+      case "$kit" in \
+        claude) sh /tmp/dev-setup-ctx/kits/claude/install.sh --user node --kit-dir /tmp/dev-setup-ctx/kits/claude --version "${CLAUDE_CODE_VERSION}" ;; \
+        codex)  sh /tmp/dev-setup-ctx/kits/codex/install.sh  --user node --kit-dir /tmp/dev-setup-ctx/kits/codex  --version "${CODEX_VERSION}" ;; \
+        *) echo "unknown agent kit: $kit" >&2; exit 1 ;; \
+      esac; \
+    done
 
 # Base material, Base+Variant manifests, extension/login mount points,
 # permissions, and setuid/setgid stripping — all owned by base/install.sh.
