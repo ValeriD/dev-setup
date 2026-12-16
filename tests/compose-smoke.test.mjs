@@ -156,7 +156,7 @@ test('INV-2: egress-proxy blocks plaintext port 80, raw IPs, non-allowlisted hos
   assert.match(connectStatus('1.1.1.1:443'), /^HTTP\/1\.1 403\b/);
   assert.match(connectStatus('example.com:443'), /^HTTP\/1\.1 403\b/);
 
-  // SNI mismatch: CONNECT github.com:443, then send TLS ClientHello with SNI=evil.example.com.
+  // SNI mismatch: CONNECT github.com:443 must return 200, then TLS ClientHello with SNI=evil.example.com must be aborted.
   const sniMismatch = devExec('node -', {
     input: `
       const net = require('net');
@@ -164,22 +164,28 @@ test('INV-2: egress-proxy blocks plaintext port 80, raw IPs, non-allowlisted hos
       const s = net.connect(3128, 'egress-proxy', () => {
         s.write('CONNECT github.com:443 HTTP/1.1\\r\\nHost: github.com:443\\r\\n\\r\\n');
       });
+      s.on('error', () => process.exit(1));
       let buf = '';
       s.on('data', function onData(chunk) {
         buf += chunk.toString();
         if (!buf.includes('\\r\\n\\r\\n')) return;
         s.removeListener('data', onData);
+        const statusLine = buf.split('\\r\\n')[0];
+        if (!/^HTTP\\/1\\.1 200\\b/.test(statusLine)) {
+          console.error('unexpected CONNECT status:', statusLine);
+          process.exit(1);
+        }
         const t = tls.connect({ socket: s, servername: 'evil.example.com', rejectUnauthorized: false }, () => {
-          console.log('HANDSHAKE_SUCCEEDED');
-          process.exit(0);
+          console.error('HANDSHAKE_SUCCEEDED');
+          process.exit(3);
         });
-        t.on('error', () => process.exit(2));
-        t.on('close', () => process.exit(2));
-        setTimeout(() => process.exit(2), 3000);
+        t.on('error', () => process.exit(42));
+        t.on('close', () => process.exit(42));
+        setTimeout(() => process.exit(4), 3000);
       });
     `,
   });
-  assert.notEqual(sniMismatch.code, 0, 'SNI mismatch must be rejected by egress-proxy');
+  assert.equal(sniMismatch.code, 42, `SNI mismatch must abort after CONNECT 200 (got code ${sniMismatch.code}: ${sniMismatch.err})`);
 });
 
 test('INV-3: DEV_SETUP_GITHUB_PAT is proxy-managed in dev and real PAT exists only in egress-proxy', () => {
@@ -206,7 +212,12 @@ test('INV-4: git routes GitHub through egress-proxy:8080/github; foreign repo an
     '403',
   );
 
-  // Configured repo passes path regex and git actually rewrites https://github.com/ -> http://egress-proxy:8080/github/.
+  // Configured repo passes path regex and is forwarded over verified TLS to upstream https://github.com.
+  const upstreamResp = devOk('curl -isS "http://egress-proxy:8080/github/ValeriD/demo-repo.git/info/refs?service=git-upload-pack"');
+  assert.doesNotMatch(upstreamResp, /path not allowed for route/);
+  assert.match(upstreamResp, /server:\s*github\.com|x-github-request-id:/i, 'configured repo must reach upstream GitHub through egress-proxy');
+
+  // git itself rewrites https://github.com/ -> http://egress-proxy:8080/github/ without leaking the real PAT.
   const gitTrace = devExec('GIT_CURL_VERBOSE=1 GIT_TERMINAL_PROMPT=0 git ls-remote https://github.com/ValeriD/demo-repo.git 2>&1 || true');
   assert.match(gitTrace.out, /GET \/github\/ValeriD\/demo-repo\.git\/info\/refs\?service=git-upload-pack/);
   assert.doesNotMatch(gitTrace.out, /path not allowed for route/);

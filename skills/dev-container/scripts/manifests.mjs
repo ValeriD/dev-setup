@@ -64,18 +64,22 @@ export function readComposeServiceImage(file, service) {
   return undefined;
 }
 
+/** Return the compose file paths declared in devcontainer.json (`dockerComposeFile`). */
+export function composeFiles(dcValue) {
+  if (typeof dcValue?.dockerComposeFile === 'string') return [dcValue.dockerComposeFile];
+  return Array.isArray(dcValue?.dockerComposeFile) ? dcValue.dockerComposeFile.filter((f) => typeof f === 'string') : [];
+}
+
 /** Resolve the dev container's image from devcontainer.json (`image` or `dockerComposeFile` + `service`). */
 export function resolveDevcontainerImage(project, dcValue) {
   if (typeof dcValue?.image === 'string') return { image: dcValue.image, source: '.devcontainer/devcontainer.json' };
-  const composeFiles = typeof dcValue?.dockerComposeFile === 'string'
-    ? [dcValue.dockerComposeFile]
-    : Array.isArray(dcValue?.dockerComposeFile) ? dcValue.dockerComposeFile.filter((f) => typeof f === 'string') : [];
-  if (composeFiles.length && typeof dcValue?.service === 'string') {
-    for (const rel of composeFiles) {
+  const files = composeFiles(dcValue);
+  if (files.length && typeof dcValue?.service === 'string') {
+    for (const rel of files) {
       const img = readComposeServiceImage(join(project, '.devcontainer', rel), dcValue.service);
       if (img !== undefined) return { image: img, source: `.devcontainer/${rel}` };
     }
-    return { image: undefined, source: `.devcontainer/${composeFiles[0]}` };
+    return { image: undefined, source: `.devcontainer/${files[0]}` };
   }
   return { image: undefined, source: '.devcontainer/devcontainer.json' };
 }

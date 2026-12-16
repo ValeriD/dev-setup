@@ -45,6 +45,7 @@ services:
       NO_PROXY: localhost,127.0.0.1,egress-proxy
       # Placeholder only: real PAT is held and injected exclusively by egress-proxy.
       DEV_SETUP_GITHUB_PAT: proxy-managed
+      # Also in devcontainer.json remoteEnv so both direct docker compose and devcontainer exec pick up host git identity.
       GIT_AUTHOR_NAME: ${GIT_AUTHOR_NAME:-}
       GIT_AUTHOR_EMAIL: ${GIT_AUTHOR_EMAIL:-}
       GIT_COMMITTER_NAME: ${GIT_AUTHOR_NAME:-}

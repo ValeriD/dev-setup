@@ -22,7 +22,7 @@
     },
     "githubRepo": {
       "type": "string",
-      "description": "GitHub repository in <owner>/<repo> form that the proxy-injected PAT is scoped to.",
+      "description": "GitHub repository in <owner>/<repo> form (escape literal dots for regex) that the proxy-injected PAT is scoped to.",
       "default": "owner/repo"
     }
   },

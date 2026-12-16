@@ -10,7 +10,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { CONTAINER_WIDE, describeEntry, schema } from '../../../installer/src/index.mjs';
 import {
-  allowing, countTags, covers, egressDeclarations, egressGoing, listPresets, LOCAL_ENV_REF, localEnvName, manifestProblems, readJson, readJsonc,
+  allowing, composeFiles, countTags, covers, egressDeclarations, egressGoing, listPresets, LOCAL_ENV_REF, localEnvName, manifestProblems, readJson, readJsonc,
   readProjectManifest, readRemoteEnv, resolveDevcontainerImage, secretDeclarations, secretsGoing, secretsNeededBy, TOP_LEVEL_EGRESS,
 } from './manifests.mjs';
 import { PROJECT, projectLayers } from './image-layers.mjs';
@@ -464,13 +464,10 @@ function validate([dir], _, { repo }) {
         remoteEnv = value.remoteEnv;
         if (typeof image !== 'string' || !DIGEST_REF.test(image)) problems.push(`${resolved.source}: "image" must be digest-pinned (…@sha256:<64 hex>), got ${JSON.stringify(image)}`);
         // Also scan any referenced Compose file and generated egress-proxy.json for unrendered placeholders.
-        const extraFiles = [
-          ...(typeof value.dockerComposeFile === 'string' ? [value.dockerComposeFile] : Array.isArray(value.dockerComposeFile) ? value.dockerComposeFile : []),
-          'generated/egress-proxy.json',
-        ];
+        const extraFiles = [...composeFiles(value), 'generated/egress-proxy.json'];
         for (const rel of extraFiles) {
           const p = join(project, '.devcontainer', rel);
-          if (typeof rel === 'string' && existsSync(p)) {
+          if (existsSync(p)) {
             for (const m of readFileSync(p, 'utf8').matchAll(PLACEHOLDER)) problems.push(`.devcontainer/${rel}: unrendered placeholder ${m[0]}`);
           }
         }
