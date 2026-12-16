@@ -1,0 +1,271 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/ValeriD/dev-setup/main/kits/kit.schema.json",
+  "title": "Dev Setup Kit Manifest",
+  "description": "Declares one composable Kit: optional parameters, CLI feature, isolated sidecar on sandbox-net, dev environment variables, egress domains, secret-injection routes, login volume, and pinned Agent Extensions.",
+  "type": "object",
+  "required": ["name", "description"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "description": "Kit identifier matching its directory name under kits/<name>/."
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Short human-readable summary of what the Kit provides."
+    },
+    "notes": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Free-form documentation notes."
+    },
+    "agent": {
+      "enum": ["claude", "codex"],
+      "description": "Set on Agent Kits (kits/claude, kits/codex) to identify the Agent CLI they provide."
+    },
+    "package": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Pinned npm package name for Agent Kits."
+    },
+    "version": {
+      "$ref": "#/definitions/exactVersion",
+      "description": "Pinned exact version for Agent Kits."
+    },
+    "installScript": {
+      "$ref": "#/definitions/relPath",
+      "description": "Relative path to POSIX install script for image-build Kits."
+    },
+    "wrapper": {
+      "$ref": "#/definitions/relPath",
+      "description": "Relative path to wrapper script for Agent Kits."
+    },
+    "policyTemplate": {
+      "$ref": "#/definitions/relPath",
+      "description": "Relative path to Agent policy template."
+    },
+    "loginVolume": {
+      "type": "object",
+      "required": ["name", "containerPath"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]*$"
+        },
+        "containerPath": {
+          "type": "string",
+          "pattern": "^/"
+        }
+      },
+      "description": "Named Docker volume persisted across container recreates (e.g. Agent OAuth login volume)."
+    },
+    "params": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[a-zA-Z][a-zA-Z0-9_-]*$": {
+          "type": "object",
+          "required": ["type"],
+          "additionalProperties": false,
+          "properties": {
+            "type": { "enum": ["string"] },
+            "description": { "type": "string" },
+            "detectFrom": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_.-]+:.+$",
+              "description": "Auto-detection source, e.g. 'package.json:@playwright/test'."
+            },
+            "default": { "type": "string" },
+            "pattern": { "type": "string" }
+          }
+        }
+      },
+      "description": "Optional parameters resolved on the host and substituted for ${param:<key>}."
+    },
+    "devFeature": {
+      "$ref": "#/definitions/relPath",
+      "description": "Optional devcontainer feature or CLI layer path installed into dev."
+    },
+    "sidecar": {
+      "$ref": "#/definitions/sidecar",
+      "description": "Optional isolated Compose sidecar service on sandbox-net."
+    },
+    "devEnv": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[A-Z_][A-Z0-9_]*$": { "type": "string" }
+      },
+      "description": "Non-secret environment variables injected into the dev container (placeholders like 'proxy-managed' or internal URLs)."
+    },
+    "egress": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Extra domains added to the Egress Proxy allowlist when this Kit is enabled."
+    },
+    "injectRoutes": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/injectRoute" },
+      "description": "Secret-injection reverse-proxy routes added to egress-proxy.json (ADR-0006)."
+    },
+    "extensions": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/extensionEntry" },
+      "description": "Agent Extensions bundled with this Kit. Validated against installer/extensions.schema.json (including Pinned Refs) after parameter substitution."
+    }
+  },
+  "definitions": {
+    "exactVersion": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$"
+    },
+    "relPath": {
+      "type": "string",
+      "pattern": "^(?!/)(?!.*(^|/)\\.\\.(/|$))[^\\0]+$"
+    },
+    "envName": {
+      "type": "string",
+      "pattern": "^[A-Z_][A-Z0-9_]*$"
+    },
+    "sidecar": {
+      "type": "object",
+      "required": ["service", "image"],
+      "additionalProperties": false,
+      "properties": {
+        "service": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]*$"
+        },
+        "image": {
+          "type": "string",
+          "minLength": 1
+        },
+        "command": {
+          "oneOf": [
+            { "type": "string", "minLength": 1 },
+            { "type": "array", "minItems": 1, "items": { "type": "string" } }
+          ]
+        },
+        "entrypoint": {
+          "oneOf": [
+            { "type": "string", "minLength": 1 },
+            { "type": "array", "minItems": 1, "items": { "type": "string" } }
+          ]
+        },
+        "networks": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "const": "sandbox-net" },
+          "description": "INV-1: Kit sidecars sit exclusively on internal sandbox-net."
+        },
+        "cap_drop": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "security_opt": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "init": { "type": "boolean" },
+        "read_only": { "type": "boolean" },
+        "user": { "type": "string", "minLength": 1 },
+        "environment": {
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[A-Z_][A-Z0-9_]*$": { "type": "string" }
+          }
+        },
+        "volumes": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "tmpfs": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "shm_size": { "type": "string", "minLength": 1 },
+        "mem_limit": { "type": "string", "minLength": 1 },
+        "pids_limit": { "type": "integer", "minimum": 1 },
+        "healthcheck": {
+          "type": "object",
+          "required": ["test"],
+          "additionalProperties": false,
+          "properties": {
+            "test": {
+              "oneOf": [
+                { "type": "string", "minLength": 1 },
+                { "type": "array", "minItems": 1, "items": { "type": "string" } }
+              ]
+            },
+            "interval": { "type": "string", "minLength": 1 },
+            "timeout": { "type": "string", "minLength": 1 },
+            "retries": { "type": "integer", "minimum": 1 },
+            "start_period": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "injectRoute": {
+      "type": "object",
+      "required": ["id", "upstream", "auth"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]*$"
+        },
+        "upstream": {
+          "type": "string",
+          "pattern": "^https://[^\\s]+$"
+        },
+        "allowedPathRegex": {
+          "type": "string",
+          "minLength": 1
+        },
+        "auth": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["type", "tokenEnv"],
+              "additionalProperties": false,
+              "properties": {
+                "type": { "const": "bearer" },
+                "tokenEnv": { "$ref": "#/definitions/envName" }
+              }
+            },
+            {
+              "type": "object",
+              "required": ["type", "username", "passwordEnv"],
+              "additionalProperties": false,
+              "properties": {
+                "type": { "const": "basic" },
+                "username": { "type": "string", "minLength": 1 },
+                "passwordEnv": { "$ref": "#/definitions/envName" }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "extensionEntry": {
+      "type": "object",
+      "required": ["kind", "agents"],
+      "properties": {
+        "kind": { "enum": ["skill", "plugin", "mcp", "mcp-remote", "hook"] },
+        "agents": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "enum": ["claude", "codex"] }
+        }
+      }
+    }
+  }
+}

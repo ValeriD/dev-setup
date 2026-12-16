@@ -75,6 +75,11 @@ export function checkKindAgent(kind, agents) {
 const ajv = new Ajv({ allErrors: true, strict: true });
 const validateShape = ajv.compile(schema);
 
+/** Compile a Draft-07 JSON Schema with the installer's strict Ajv instance. */
+export function compileSchema(targetSchema) {
+  return ajv.compile(targetSchema);
+}
+
 /**
  * Validate one parsed manifest. Returns a list of problem strings (empty when valid).
  * Rules with a clear cause (Pinned Ref, kind x Agent) are reported first for an

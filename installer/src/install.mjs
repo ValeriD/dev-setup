@@ -229,6 +229,7 @@ const MANAGED_HOST_ENTRIES = ['claude', 'codex', 'marketplaces', 'hooks', 'egres
  */
 export function renderHostExtensions({
   manifests,
+  extraLayers = [],
   outDir,
   claudePolicy,
   codexConfigBase,
@@ -239,7 +240,11 @@ export function renderHostExtensions({
   gitBase = DEFAULT_GIT_BASE,
 }) {
   // 1. Validate and merge all layers before touching the filesystem.
-  const merged = mergeLayers(loadLayers(manifests));
+  const validatedExtra = extraLayers.map(({ label, manifest }) => ({
+    label,
+    manifest: assertValidManifest(manifest, label),
+  }));
+  const merged = mergeLayers([...loadLayers(manifests), ...validatedExtra]);
   const egress = [...new Set([...merged.egress, ...extraEgress])];
   const policy = JSON.parse(readFileSync(claudePolicy, 'utf8'));
   const codexBase = readFileSync(codexConfigBase, 'utf8');

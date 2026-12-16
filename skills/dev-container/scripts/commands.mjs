@@ -16,6 +16,7 @@ import {
 import { pinnedImage, PROJECT, projectLayers } from './image-layers.mjs';
 import { inspect } from './inspect.mjs';
 import { status } from './status.mjs';
+import { assembleProject } from './assembler.mjs';
 import { UsageError } from './errors.mjs';
 
 /** Same pin as the acceptance suite (tests/lib.mjs) and CI (CLI_VERSION). */
@@ -52,6 +53,10 @@ const USAGE = `usage: dev-container.mjs <command> [args]
                                                 --current, the version and git-log changes since that image
   render-template VARIANT DIR --image REF@sha256:... [--option NAME=VALUE]... [--replace]
                                                 --replace deletes an existing .devcontainer/ first (migrate)
+  assemble VARIANT DIR --image REF@sha256:... [--kits LIST] [--agent-kits LIST] [--param KEY=VALUE]...
+           [--egress-proxy-image REF] [--mcp-gateway-image REF] [--github-repo OWNER/REPO] [--pat-env-var NAME]
+           [--git-base URL] [--gateway-url URL]
+                                                compose Variant + Kits + project extensions.json into .devcontainer/
   render-extensions DIR [--variant NAME] [--agent-kits LIST] [--git-base URL] [--gateway-url URL]
                                                 validate manifests, fetch pinned extensions on the host, and render
                                                 .devcontainer/generated/ for read-only mounting into the sandbox
@@ -87,6 +92,22 @@ const COMMANDS = {
   'image-digest': { positionals: 1, options: { ref: { type: 'string' } }, fn: imageDigest },
   'verify-image': { positionals: 1, options: { ref: { type: 'string' }, current: { type: 'string' } }, fn: verifyImage },
   'render-template': { positionals: 2, options: { image: { type: 'string' }, option: { type: 'string', multiple: true }, replace: { type: 'boolean' } }, fn: renderTemplate },
+  assemble: {
+    positionals: 2,
+    options: {
+      image: { type: 'string' },
+      kits: { type: 'string' },
+      'agent-kits': { type: 'string' },
+      param: { type: 'string', multiple: true },
+      'egress-proxy-image': { type: 'string' },
+      'mcp-gateway-image': { type: 'string' },
+      'github-repo': { type: 'string' },
+      'pat-env-var': { type: 'string' },
+      'git-base': { type: 'string' },
+      'gateway-url': { type: 'string' },
+    },
+    fn: assemble,
+  },
   'render-extensions': { positionals: 1, options: { variant: { type: 'string' }, 'agent-kits': { type: 'string' }, 'git-base': { type: 'string' }, 'gateway-url': { type: 'string' } }, fn: renderExtensions },
   validate: { positionals: 1, options: {}, fn: validate },
   presets: { positionals: 0, options: { name: { type: 'string' } }, fn: presets },
@@ -436,6 +457,43 @@ function renderTemplate([variant, dir], { image, option = [], replace }, { repo 
   const generatedDir = join(project, '.devcontainer/generated');
   if (existsSync(generatedDir)) normalizeWorldReadable(generatedDir);
   return { doc: { ok: true, dir: project, variant, options: values, files: out.map((f) => join('.devcontainer', f.rel)), replaced } };
+}
+
+// ---------- Host Compose assembly (ADR-0008) ----------
+
+function assemble([variant, dir], opts, { repo }) {
+  requireVariant(repo, variant);
+  if (!opts.image) throw new UsageError('assemble: --image is required');
+  const parseList = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
+  const params = {};
+  for (const p of opts.param ?? []) {
+    const eq = p.indexOf('=');
+    if (eq <= 0) throw new UsageError(`assemble: invalid --param ${JSON.stringify(p)} (expected KEY=VALUE)`);
+    params[p.slice(0, eq)] = p.slice(eq + 1);
+  }
+  try {
+    const doc = assembleProject({
+      repo,
+      variant,
+      projectDir: dir,
+      image: opts.image,
+      kits: opts.kits !== undefined ? parseList(opts.kits) : [],
+      agentKits: opts['agent-kits'] !== undefined ? parseList(opts['agent-kits']) : undefined,
+      params,
+      egressProxyImage: opts['egress-proxy-image'],
+      mcpGatewayImage: opts['mcp-gateway-image'],
+      githubRepo: opts['github-repo'],
+      patEnvVar: opts['pat-env-var'],
+      gitBase: opts['git-base'],
+      gatewayUrl: opts['gateway-url'],
+    });
+    return { doc };
+  } catch (err) {
+    if (err instanceof ManifestError) {
+      return { doc: { ok: false, dir: resolve(dir), variant, problems: err.problems }, code: 1 };
+    }
+    throw err;
+  }
 }
 
 // ---------- Host extension rendering ----------
