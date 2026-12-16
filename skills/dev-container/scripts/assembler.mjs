@@ -1,7 +1,7 @@
 // Deep module for Kit manifest validation, parameter substitution, multi-Kit
 // merge with fail-closed collision detection, and deterministic host-side
 // Compose sandbox assembly (ADR-0006, ADR-0007, ADR-0008).
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import {
   compileSchema,
@@ -9,6 +9,7 @@ import {
   hasStdioMcp,
   ManifestError,
   mergeLayers,
+  normalizeWorldReadable,
   renderHostExtensions,
   schema as extensionsSchema,
   validateManifest,
@@ -550,6 +551,21 @@ export function mergeAssembly({
   const noProxyHosts = ['localhost', '127.0.0.1', 'egress-proxy', ...(hasGateway ? ['mcp-gateway'] : []), ...sidecarNames];
   const gatewayNoProxyHosts = ['localhost', '127.0.0.1', 'egress-proxy', ...sidecarNames];
 
+  // Forward non-secret Kit devEnv keys (placeholders like "proxy-managed" or internal sidecar/proxy
+  // URLs, already INV-3 validated above) that stdio MCP servers explicitly declare in `env`.
+  const gatewayEnvEntries = [];
+  for (const ext of mergedExtensions.extensions) {
+    if (ext.kind !== 'mcp' || !Array.isArray(ext.env)) continue;
+    for (const envName of ext.env) {
+      if (envName in kitDevEnv) {
+        gatewayEnvEntries.push([envName, kitDevEnv[envName]]);
+      }
+    }
+  }
+  const gatewayEnv = Object.fromEntries(
+    gatewayEnvEntries.sort(([a], [b]) => a.localeCompare(b)),
+  );
+
   const devEnv = {
     HTTPS_PROXY: 'http://egress-proxy:3128',
     HTTP_PROXY: 'http://egress-proxy:3128',
@@ -582,6 +598,7 @@ export function mergeAssembly({
     allowDomains,
     hasGateway,
     gatewayNoProxy: gatewayNoProxyHosts.join(','),
+    gatewayEnv,
     kitExtensionLayers,
     mergedExtensions,
   };
@@ -668,6 +685,7 @@ export function renderComposeYaml(plan) {
         HTTPS_PROXY: 'http://egress-proxy:3128',
         HTTP_PROXY: 'http://egress-proxy:3128',
         NO_PROXY: plan.gatewayNoProxy,
+        ...(plan.gatewayEnv ?? {}),
       },
     };
   }
@@ -763,18 +781,6 @@ function resolveLocalDevFeature(kitName, devFeature, baseKitsDir) {
   return { kitName, srcDir: candidate, targetRef: `./features/${kitName}` };
 }
 
-function normalizeFeaturePerms(dir) {
-  chmodSync(dir, 0o755);
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const full = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      normalizeFeaturePerms(full);
-    } else if (entry.isFile()) {
-      chmodSync(full, entry.name.endsWith('.sh') ? 0o755 : 0o644);
-    }
-  }
-}
-
 function syncLocalFeatures(dcDir, localFeatures) {
   const featuresDir = join(dcDir, 'features');
   if (localFeatures.length === 0) {
@@ -787,7 +793,7 @@ function syncLocalFeatures(dcDir, localFeatures) {
     for (const feat of localFeatures) {
       const dest = join(stageDir, feat.kitName);
       cpSync(feat.srcDir, dest, { recursive: true });
-      normalizeFeaturePerms(dest);
+      normalizeWorldReadable(dest);
     }
     if (existsSync(featuresDir)) rmSync(featuresDir, { recursive: true, force: true });
     renameSync(stageDir, featuresDir);

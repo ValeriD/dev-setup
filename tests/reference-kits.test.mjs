@@ -146,11 +146,16 @@ test('assembleProject with real kits/playwright and kits/cloudflare auto-detects
     assert.ok(proxyIdx >= 0 && gwIdx > proxyIdx && pwIdx > gwIdx && devIdx > pwIdx);
 
     const proxySection = compose.slice(proxyIdx, gwIdx);
+    const gwSection = compose.slice(gwIdx, pwIdx);
     const pwSection = compose.slice(pwIdx, devIdx);
     const devSection = compose.slice(devIdx);
 
-    // INV-3: CLOUDFLARE_API_TOKEN expanded from host env ONLY in egress-proxy; proxy-managed in dev
+    // INV-3: CLOUDFLARE_API_TOKEN expanded from host env ONLY in egress-proxy; proxy-managed in dev and mcp-gateway
     assert.match(proxySection, /CLOUDFLARE_API_TOKEN:\s*\$\{CLOUDFLARE_API_TOKEN:-\}/);
+    assert.match(gwSection, /CLOUDFLARE_API_TOKEN:\s*proxy-managed/);
+    assert.doesNotMatch(gwSection, /CLOUDFLARE_API_TOKEN:\s*\$\{/);
+    assert.match(gwSection, /CLOUDFLARE_API_BASE_URL:\s*http:\/\/egress-proxy:8080\/cloudflare/);
+    assert.match(gwSection, /PW_TEST_CONNECT_WS_ENDPOINT:\s*ws:\/\/playwright:3000\//);
     assert.match(devSection, /CLOUDFLARE_API_TOKEN:\s*proxy-managed/);
     assert.doesNotMatch(devSection, /CLOUDFLARE_API_TOKEN:\s*\$\{/);
     assert.match(devSection, /CLOUDFLARE_API_BASE_URL:\s*http:\/\/egress-proxy:8080\/cloudflare/);
@@ -186,12 +191,16 @@ test('assembleProject with real kits/playwright and kits/cloudflare auto-detects
       ),
     );
 
-    // mcp-gateway.json passes strict mcp-gateway config validator
+    // mcp-gateway.json passes strict mcp-gateway config validator and forwards non-secret proxy/WS env vars
     const gwRaw = JSON.parse(readFileSync(join(dcDir, 'generated/mcp-gateway.json'), 'utf8'));
     const gwValidated = validateGatewayConfig(gwRaw);
     assert.equal(gwValidated.servers.length, 2);
-    assert.ok(gwValidated.servers.some((s) => s.name === 'playwright' && s.source.npm === '@playwright/mcp'));
-    assert.ok(gwValidated.servers.some((s) => s.name === 'cloudflare' && s.source.npm === '@cloudflare/mcp-server-cloudflare'));
+    const pwGw = gwValidated.servers.find((s) => s.name === 'playwright');
+    const cfGw = gwValidated.servers.find((s) => s.name === 'cloudflare');
+    assert.equal(pwGw?.source.npm, '@playwright/mcp');
+    assert.deepEqual(pwGw?.env, ['PW_TEST_CONNECT_WS_ENDPOINT']);
+    assert.equal(cfGw?.source.npm, '@cloudflare/mcp-server-cloudflare');
+    assert.deepEqual(cfGw?.env, ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_API_BASE_URL']);
 
     // Claude & Codex configs route both MCP servers via http://mcp-gateway:8090/mcp/<name>
     const claudeMcp = JSON.parse(readFileSync(join(dcDir, 'generated/claude/managed-mcp.json'), 'utf8'));

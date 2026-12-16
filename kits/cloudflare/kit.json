@@ -35,7 +35,11 @@
       "source": {
         "npm": "@cloudflare/mcp-server-cloudflare",
         "version": "0.2.0"
-      }
+      },
+      "env": [
+        "CLOUDFLARE_API_TOKEN",
+        "CLOUDFLARE_API_BASE_URL"
+      ]
     }
   ]
 }

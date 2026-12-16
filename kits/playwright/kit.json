@@ -55,7 +55,10 @@
       "source": {
         "npm": "@playwright/mcp",
         "version": "0.0.28"
-      }
+      },
+      "env": [
+        "PW_TEST_CONNECT_WS_ENDPOINT"
+      ]
     }
   ]
 }

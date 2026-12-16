@@ -175,6 +175,15 @@ srv.listen(3000, '0.0.0.0', () => console.log('mock-pw-ws ready'));
     .replace(DUMMY_GW_DIGEST, DEV_IMAGE);
   writeFileSync(composeFile, composeText);
 
+  const playwrightOverride = process.env.DEV_SETUP_PLAYWRIGHT_IMAGE
+    ? `  playwright:
+    image: ${process.env.DEV_SETUP_PLAYWRIGHT_IMAGE}`
+    : `  playwright:
+    image: ${DEV_IMAGE}
+    command: ["node", "/certs/mock-pw-ws.mjs"]
+    volumes:
+      - ../.smoke-certs:/certs:ro`;
+
   overrideFile = join(projectDir, '.devcontainer/docker-compose.smoke.yml');
   writeFileSync(
     overrideFile,
@@ -196,11 +205,7 @@ srv.listen(3000, '0.0.0.0', () => console.log('mock-pw-ws ready'));
       - ../.smoke-certs/ca.crt:/etc/ssl/certs/ca-certificates.crt:ro
   mcp-gateway:
     command: ["sleep", "infinity"]
-  playwright:
-    image: ${process.env.DEV_SETUP_PLAYWRIGHT_IMAGE || DEV_IMAGE}
-    command: ["node", "/certs/mock-pw-ws.mjs"]
-    volumes:
-      - ../.smoke-certs:/certs:ro
+${playwrightOverride}
 `,
   );
 

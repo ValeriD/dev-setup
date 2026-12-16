@@ -5,13 +5,6 @@ set -eu
 
 WRANGLER_VERSION="${WRANGLERVERSION:-4.14.0}"
 
-case "$WRANGLER_VERSION" in
-  *[!0-9.]*|""|.*|*.)
-    echo "kits/cloudflare/feature: WRANGLER_VERSION must be an exact pinned semver (got '$WRANGLER_VERSION')" >&2
-    exit 1
-    ;;
-esac
-
 if ! printf '%s\n' "$WRANGLER_VERSION" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
   echo "kits/cloudflare/feature: WRANGLER_VERSION must be an exact X.Y.Z semver (got '$WRANGLER_VERSION')" >&2
   exit 1
