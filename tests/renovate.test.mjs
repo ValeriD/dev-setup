@@ -40,11 +40,12 @@ test('regex managers match Dockerfile ARG pins across variants, Agent Kit overla
     const m = config.customManagers.find((x) => x.depNameTemplate === dep && patternMatches(x, kitDockerfile));
     assert.ok(m, dep);
     assert.ok(patternMatches(m, kitJson), `${dep} should match ${kitJson}`);
-    const [dfHit] = run(m, read(kitDockerfile));
-    const [jsonHit] = run(m, read(kitJson));
-    assert.ok(dfHit && jsonHit, dep);
-    assert.match(dfHit.currentValue, /^\d+\.\d+\.\d+$/);
-    assert.equal(dfHit.currentValue, jsonHit.currentValue, `${kitDockerfile} and ${kitJson} versions must match`);
+    const dfHits = run(m, read(kitDockerfile));
+    const jsonHits = run(m, read(kitJson));
+    assert.equal(dfHits.length, 1, `${kitDockerfile} must have exactly 1 version match for ${dep}`);
+    assert.equal(jsonHits.length, 1, `${kitJson} must have exactly 1 top-level version match for ${dep} (never nested extension versions)`);
+    assert.match(dfHits[0].currentValue, /^\d+\.\d+\.\d+$/);
+    assert.equal(dfHits[0].currentValue, jsonHits[0].currentValue, `${kitDockerfile} and ${kitJson} versions must match`);
   }
 
   const overlayMgr = config.customManagers.find((x) => x.datasourceTemplate === 'docker' && patternMatches(x, 'kits/claude/kit.json'));

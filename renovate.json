@@ -11,7 +11,7 @@
       "managerFilePatterns": ["/^kits/claude/Dockerfile$/", "/^kits/claude/kit\\.json$/"],
       "matchStrings": [
         "ARG VERSION=(?<currentValue>\\S+)",
-        "\"version\"\\s*:\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+        "\"type\"\\s*:\\s*\"agent\",\\s*\\n\\s*\"version\"\\s*:\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
       ],
       "datasourceTemplate": "npm",
       "depNameTemplate": "@anthropic-ai/claude-code"
@@ -22,7 +22,7 @@
       "managerFilePatterns": ["/^kits/codex/Dockerfile$/", "/^kits/codex/kit\\.json$/"],
       "matchStrings": [
         "ARG VERSION=(?<currentValue>\\S+)",
-        "\"version\"\\s*:\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+        "\"type\"\\s*:\\s*\"agent\",\\s*\\n\\s*\"version\"\\s*:\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
       ],
       "datasourceTemplate": "npm",
       "depNameTemplate": "@openai/codex"
@@ -33,7 +33,7 @@
       "managerFilePatterns": ["/^kits/cloudflare/Dockerfile$/", "/^kits/cloudflare/kit\\.json$/"],
       "matchStrings": [
         "ARG VERSION=(?<currentValue>\\S+)",
-        "\"version\"\\s*:\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+        "\"type\"\\s*:\\s*\"cli\",\\s*\\n\\s*\"version\"\\s*:\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
       ],
       "datasourceTemplate": "npm",
       "depNameTemplate": "wrangler"

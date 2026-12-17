@@ -77,7 +77,6 @@ export function assembleProject({
   agentKits,
   params = {},
   gatewayUrl = DEFAULT_MCP_GATEWAY_URL,
-  allowPlaceholderOverlay = false,
 }) {
   const project = resolve(projectDir);
   if (!existsSync(project) || !statSync(project).isDirectory()) {
@@ -188,10 +187,8 @@ export function assembleProject({
   if (plan.hasGateway) {
     requireDigestRef(plan.mcpGatewayImage, '--mcp-gateway-image', ' when stdio MCP servers are declared');
   }
-  if (!allowPlaceholderOverlay) {
-    for (const overlay of plan.overlays) {
-      requireDigestRef(overlay.image, `kit "${overlay.name}" overlay`);
-    }
+  for (const overlay of plan.overlays) {
+    requireDigestRef(overlay.image, `kit "${overlay.name}" overlay`);
   }
 
   // Prepare .devcontainer/ and atomically write declarative ADR-0009 files

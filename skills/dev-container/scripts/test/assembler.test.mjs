@@ -22,6 +22,7 @@ import {
   validateKit,
 } from '../assembler.mjs';
 import { run } from '../commands.mjs';
+import { makePinnedKitsDir } from '../../../../tests/kit-fixtures.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '../../../..');
 const DIGEST = 'sha256:' + 'a'.repeat(64);
@@ -79,6 +80,7 @@ before(() => {
   // Seed custom kits directory with copies of real claude/codex kits plus synthetic reference kits.
   for (const builtin of ['claude', 'codex']) {
     const src = JSON.parse(readFileSync(join(REPO, 'kits', builtin, 'kit.json'), 'utf8'));
+    src.overlay = `ghcr.io/valerid/dev-setup/kits/${builtin}:${src.version}@sha256:${'f'.repeat(64)}`;
     writeKit(builtin, src);
   }
 
@@ -187,13 +189,12 @@ test('validateKit enforces discriminated agent/cli/service rules, overlay pinnin
     assert.ok(errs.some((p) => expected.test(p)), `${label}: expected ${expected}, got ${errs.join('\n')}`);
   }
 
-  // Unpinned overlay rejected by default, allowed with allowLocalOverlay; mismatched kit name rejected, lagging version tag allowed for Renovate PRs
+  // Unpinned overlay rejected by default, allowed with allowLocalOverlay; mismatched overlay name/version rejected
   const localCli = { name: 'local-cli', type: 'cli', version: '1.0.0', description: 'local', overlay: 'local/my-cli:dev' };
   assert.ok(validateKit(localCli).some((p) => /digest-pinned/i.test(p)));
   assert.deepEqual(validateKit(localCli, '', { allowLocalOverlay: true }), []);
-  assert.deepEqual(validateKit({ name: 'c', type: 'cli', version: '2.0.0', description: 'c', overlay: overlayFor('c', '1.0.0') }), []);
-  const mismatchedOverlay = validateKit({ name: 'c', type: 'cli', version: '2.0.0', description: 'c', overlay: overlayFor('other', '2.0.0') });
-  assert.ok(mismatchedOverlay.some((p) => /must match kit name/i.test(p)), mismatchedOverlay.join('\n'));
+  const mismatchedOverlay = validateKit({ name: 'c', type: 'cli', version: '2.0.0', description: 'c', overlay: overlayFor('c', '1.0.0') });
+  assert.ok(mismatchedOverlay.some((p) => /must match kit name and version/i.test(p)), mismatchedOverlay.join('\n'));
 
   // policyPath must stay under /etc/dev-setup/kits/<name>/
   const badPolicy = validateKit({
@@ -608,7 +609,6 @@ test('assembleProject omits mcp-gateway when zero stdio MCPs exist, adds Kits cl
     extensionBuilderImage: `ghcr.io/valerid/dev-setup/extension-builder@sha256:${'d'.repeat(64)}`,
     githubRepo: 'ValeriD/demo-app',
     patEnvVar: 'DEV_SETUP_GITHUB_PAT',
-    allowPlaceholderOverlay: true,
   };
 
   // Phase A: Baseline (default claude + codex, zero optional Kits, zero stdio MCPs)
@@ -711,44 +711,48 @@ test('assembleProject omits mcp-gateway when zero stdio MCPs exist, adds Kits cl
 
 test('dev-container assemble CLI subcommand works end-to-end and fails closed on invalid input', async () => {
   const proj = mkdtempSync(join(root, 'cli-proj-'));
-  const res = await run([
-    'assemble', 'node', proj,
-    '--image', DEV_IMAGE,
-    '--egress-proxy-image', PROXY_IMAGE,
-    '--extension-builder-image', `ghcr.io/valerid/dev-setup/extension-builder@sha256:${'d'.repeat(64)}`,
-    '--allow-placeholder-overlay',
-    '--agent-kits', 'claude',
-    '--github-repo', 'ValeriD/cli-demo',
-  ], { repo: REPO });
+  const pinnedKits = makePinnedKitsDir(REPO);
+  try {
+    const res = await run([
+      'assemble', 'node', proj,
+      '--image', DEV_IMAGE,
+      '--egress-proxy-image', PROXY_IMAGE,
+      '--extension-builder-image', `ghcr.io/valerid/dev-setup/extension-builder@sha256:${'d'.repeat(64)}`,
+      '--agent-kits', 'claude',
+      '--github-repo', 'ValeriD/cli-demo',
+    ], { repo: REPO, kitsDir: pinnedKits });
 
-  assert.equal(res.code, 0, JSON.stringify(res.doc));
-  assert.equal(res.doc.ok, true);
-  assert.deepEqual(res.doc.agentKits, ['claude']);
-  assert.equal(res.doc.hasGateway, false);
+    assert.equal(res.code, 0, JSON.stringify(res.doc));
+    assert.equal(res.doc.ok, true);
+    assert.deepEqual(res.doc.agentKits, ['claude']);
+    assert.equal(res.doc.hasGateway, false);
 
-  const compose = readFileSync(join(proj, '.devcontainer/docker-compose.yml'), 'utf8');
-  assert.match(compose, /claude-login:/);
-  assert.doesNotMatch(compose, /codex-login:/, 'claude-only assembly must omit codex-login volume');
+    const compose = readFileSync(join(proj, '.devcontainer/docker-compose.yml'), 'utf8');
+    assert.match(compose, /claude-login:/);
+    assert.doesNotMatch(compose, /codex-login:/, 'claude-only assembly must omit codex-login volume');
 
-  const proxy = JSON.parse(readFileSync(join(proj, '.devcontainer/egress-proxy.json'), 'utf8'));
-  assert.ok(proxy.allowDomains.includes('anthropic.com'));
-  assert.ok(!proxy.allowDomains.includes('openai.com'));
+    const proxy = JSON.parse(readFileSync(join(proj, '.devcontainer/egress-proxy.json'), 'utf8'));
+    assert.ok(proxy.allowDomains.includes('anthropic.com'));
+    assert.ok(!proxy.allowDomains.includes('openai.com'));
 
-  const dockerfile = readFileSync(join(proj, '.devcontainer/Dockerfile'), 'utf8');
-  assert.match(dockerfile, /kits\/claude:/);
-  assert.doesNotMatch(dockerfile, /kits\/codex:/, 'claude-only Dockerfile must omit codex overlay');
+    const dockerfile = readFileSync(join(proj, '.devcontainer/Dockerfile'), 'utf8');
+    assert.match(dockerfile, /kits\/claude:/);
+    assert.doesNotMatch(dockerfile, /kits\/codex:/, 'claude-only Dockerfile must omit codex overlay');
 
-  // Unknown kit fails closed with non-zero exit code
-  const bad = await run([
-    'assemble', 'node', proj,
-    '--image', DEV_IMAGE,
-    '--egress-proxy-image', PROXY_IMAGE,
-    '--extension-builder-image', `ghcr.io/valerid/dev-setup/extension-builder@sha256:${'d'.repeat(64)}`,
-    '--kits', 'nonexistent-kit',
-  ], { repo: REPO });
-  assert.equal(bad.code, 1);
-  assert.equal(bad.doc.ok, false);
-  assert.ok(bad.doc.problems?.some((p) => /unknown kit "nonexistent-kit"/i.test(p)), JSON.stringify(bad.doc));
+    // Unknown kit fails closed with non-zero exit code
+    const bad = await run([
+      'assemble', 'node', proj,
+      '--image', DEV_IMAGE,
+      '--egress-proxy-image', PROXY_IMAGE,
+      '--extension-builder-image', `ghcr.io/valerid/dev-setup/extension-builder@sha256:${'d'.repeat(64)}`,
+      '--kits', 'nonexistent-kit',
+    ], { repo: REPO, kitsDir: pinnedKits });
+    assert.equal(bad.code, 1);
+    assert.equal(bad.doc.ok, false);
+    assert.ok(bad.doc.problems?.some((p) => /unknown kit "nonexistent-kit"/i.test(p)), JSON.stringify(bad.doc));
+  } finally {
+    rmSync(pinnedKits, { recursive: true, force: true });
+  }
 });
 
 // ---------- 6. ADR-0009 Dockerfile rendering, conditional git_pat, legacy cleanup, zero host git ----------
@@ -823,7 +827,7 @@ test('renderDevDockerfile and compose-render emit conditional git_pat secrets an
     }),
   );
 
-  // Zero-digest Kit overlay fails closed by default (unless allowPlaceholderOverlay is explicitly enabled)
+  // Zero-digest Kit overlay always fails closed
   assert.throws(
     () =>
       assembleProject({
@@ -839,21 +843,26 @@ test('renderDevDockerfile and compose-render emit conditional git_pat secrets an
     /kit "claude" overlay.*digest-pinned/i,
   );
 
-  const assembled = assembleProject({
-    repo: REPO,
-    variant: 'node',
-    projectDir: proj,
-    image: DEV_IMAGE,
-    egressProxyImage: PROXY_IMAGE,
-    extensionBuilderImage: extBuilderImg,
-    agentKits: ['claude'],
-    patEnvVar: 'MY_GH_PAT',
-    allowPlaceholderOverlay: true,
-  });
-  assert.equal(assembled.ok, true);
-  assert.equal(assembled.hasPrivateExtensions, true);
-  assert.ok(!existsSync(join(proj, '.devcontainer/generated')), 'legacy generated/ must be removed');
-  assert.ok(!existsSync(join(proj, '.devcontainer/features')), 'legacy features/ must be removed');
-  assert.match(readFileSync(join(proj, '.devcontainer/Dockerfile'), 'utf8'), /--mount=type=secret,id=git_pat,required=false/);
-  assert.match(readFileSync(join(proj, '.devcontainer/docker-compose.yml'), 'utf8'), /environment: MY_GH_PAT/);
+  const pinnedKits = makePinnedKitsDir(REPO);
+  try {
+    const assembled = assembleProject({
+      repo: REPO,
+      kitsDir: pinnedKits,
+      variant: 'node',
+      projectDir: proj,
+      image: DEV_IMAGE,
+      egressProxyImage: PROXY_IMAGE,
+      extensionBuilderImage: extBuilderImg,
+      agentKits: ['claude'],
+      patEnvVar: 'MY_GH_PAT',
+    });
+    assert.equal(assembled.ok, true);
+    assert.equal(assembled.hasPrivateExtensions, true);
+    assert.ok(!existsSync(join(proj, '.devcontainer/generated')), 'legacy generated/ must be removed');
+    assert.ok(!existsSync(join(proj, '.devcontainer/features')), 'legacy features/ must be removed');
+    assert.match(readFileSync(join(proj, '.devcontainer/Dockerfile'), 'utf8'), /--mount=type=secret,id=git_pat,required=false/);
+    assert.match(readFileSync(join(proj, '.devcontainer/docker-compose.yml'), 'utf8'), /environment: MY_GH_PAT/);
+  } finally {
+    rmSync(pinnedKits, { recursive: true, force: true });
+  }
 });

@@ -91,7 +91,6 @@ const COMMANDS = {
       'github-repo': { type: 'string' },
       'pat-env-var': { type: 'string' },
       'gateway-url': { type: 'string' },
-      'allow-placeholder-overlay': { type: 'boolean' },
     },
     fn: assemble,
   },
@@ -190,12 +189,11 @@ function renderTemplate([variant, dir], { image, option = [], replace }, { repo 
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, f.text);
   }
-  const generatedDir = join(project, '.devcontainer/generated');
-  if (existsSync(generatedDir)) normalizeWorldReadable(generatedDir);
+  normalizeWorldReadable(devcontainerDir);
   return { doc: { ok: true, dir: project, variant, options: values, files: out.map((f) => join('.devcontainer', f.rel)), replaced } };
 }
 
-function assemble([variant, dir], opts, { repo }) {
+function assemble([variant, dir], opts, { repo, kitsDir }) {
   requireVariant(repo, variant);
   if (!opts.image) throw new UsageError('assemble: --image is required');
   const params = {};
@@ -207,6 +205,7 @@ function assemble([variant, dir], opts, { repo }) {
   try {
     const doc = assembleProject({
       repo,
+      ...(kitsDir ? { kitsDir } : {}),
       variant,
       projectDir: dir,
       image: opts.image,
@@ -219,7 +218,6 @@ function assemble([variant, dir], opts, { repo }) {
       githubRepo: opts['github-repo'],
       patEnvVar: opts['pat-env-var'],
       gatewayUrl: opts['gateway-url'],
-      allowPlaceholderOverlay: Boolean(opts['allow-placeholder-overlay']),
     });
     return { doc };
   } catch (err) {

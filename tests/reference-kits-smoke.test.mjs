@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assembleProject } from '../skills/dev-container/scripts/assembler.mjs';
+import { makePinnedKitsDir } from './kit-fixtures.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 const FAKE_CF_TOKEN = 'cf_REAL_SECRET_TEST_TOKEN_9876543210';
@@ -148,51 +149,56 @@ srv.listen(3000, '0.0.0.0', () => console.log('mock-pw-ws ready'));
 
   // Assemble the real .devcontainer/ using kits/playwright and kits/cloudflare.
   const DUMMY_BUILDER_DIGEST = `ghcr.io/valerid/dev-setup/extension-builder@sha256:${'d'.repeat(64)}`;
-  const assembled = assembleProject({
-    repo: REPO,
-    variant: 'node',
-    projectDir,
-    image: DUMMY_DEV_DIGEST,
-    egressProxyImage: DUMMY_PROXY_DIGEST,
-    mcpGatewayImage: DUMMY_GW_DIGEST,
-    extensionBuilderImage: DUMMY_BUILDER_DIGEST,
-    githubRepo: 'ValeriD/refkits-smoke',
-    kits: ['playwright', 'cloudflare'],
-    allowPlaceholderOverlay: true,
-  });
-  assert.equal(assembled.ok, true);
+  const pinnedKits = makePinnedKitsDir(REPO);
+  try {
+    const assembled = assembleProject({
+      repo: REPO,
+      kitsDir: pinnedKits,
+      variant: 'node',
+      projectDir,
+      image: DUMMY_DEV_DIGEST,
+      egressProxyImage: DUMMY_PROXY_DIGEST,
+      mcpGatewayImage: DUMMY_GW_DIGEST,
+      extensionBuilderImage: DUMMY_BUILDER_DIGEST,
+      githubRepo: 'ValeriD/refkits-smoke',
+      kits: ['playwright', 'cloudflare'],
+    });
+    assert.equal(assembled.ok, true);
 
-  // Redirect the assembled cloudflare injectRoute upstream to our local TLS mock-cf.test:8443.
-  const proxyCfgPath = join(projectDir, '.devcontainer/egress-proxy.json');
-  const proxyCfg = JSON.parse(readFileSync(proxyCfgPath, 'utf8'));
-  const cfRoute = proxyCfg.injectRoutes.find((r) => r.id === 'cloudflare');
-  assert.ok(cfRoute, 'assembled egress-proxy.json must contain cloudflare injectRoute');
-  cfRoute.upstream = 'https://mock-cf.test:8443';
-  writeFileSync(proxyCfgPath, `${JSON.stringify(proxyCfg, null, 2)}\n`);
+    // Redirect the assembled cloudflare injectRoute upstream to our local TLS mock-cf.test:8443.
+    const proxyCfgPath = join(projectDir, '.devcontainer/egress-proxy.json');
+    const proxyCfg = JSON.parse(readFileSync(proxyCfgPath, 'utf8'));
+    const cfRoute = proxyCfg.injectRoutes.find((r) => r.id === 'cloudflare');
+    assert.ok(cfRoute, 'assembled egress-proxy.json must contain cloudflare injectRoute');
+    cfRoute.upstream = 'https://mock-cf.test:8443';
+    writeFileSync(proxyCfgPath, `${JSON.stringify(proxyCfg, null, 2)}\n`);
 
-  // Build local Kit overlays and extension-builder and point Dockerfile at local smoke tags.
-  const extBuilderImg = process.env.DEV_SETUP_EXT_BUILDER_IMAGE || 'dev-setup-extension-builder:smoke';
-  const claudeKitImg = process.env.DEV_SETUP_CLAUDE_KIT_IMAGE || 'dev-setup-kit-claude:smoke';
-  const codexKitImg = process.env.DEV_SETUP_CODEX_KIT_IMAGE || 'dev-setup-kit-codex:smoke';
-  const cfKitImg = process.env.DEV_SETUP_CF_KIT_IMAGE || 'dev-setup-kit-cloudflare:smoke';
-  if (!process.env.DEV_SETUP_EXT_BUILDER_IMAGE) must('docker', ['build', '-t', extBuilderImg, '-f', join(REPO, 'extension-builder/Dockerfile'), REPO]);
-  if (!process.env.DEV_SETUP_CLAUDE_KIT_IMAGE) must('docker', ['build', '-t', claudeKitImg, join(REPO, 'kits/claude')]);
-  if (!process.env.DEV_SETUP_CODEX_KIT_IMAGE) must('docker', ['build', '-t', codexKitImg, join(REPO, 'kits/codex')]);
-  if (!process.env.DEV_SETUP_CF_KIT_IMAGE) must('docker', ['build', '-t', cfKitImg, join(REPO, 'kits/cloudflare')]);
+    // Build local Kit overlays and extension-builder and point Dockerfile at local smoke tags.
+    const extBuilderImg = process.env.DEV_SETUP_EXT_BUILDER_IMAGE || 'dev-setup-extension-builder:smoke';
+    const claudeKitImg = process.env.DEV_SETUP_CLAUDE_KIT_IMAGE || 'dev-setup-kit-claude:smoke';
+    const codexKitImg = process.env.DEV_SETUP_CODEX_KIT_IMAGE || 'dev-setup-kit-codex:smoke';
+    const cfKitImg = process.env.DEV_SETUP_CF_KIT_IMAGE || 'dev-setup-kit-cloudflare:smoke';
+    if (!process.env.DEV_SETUP_EXT_BUILDER_IMAGE) must('docker', ['build', '-t', extBuilderImg, '-f', join(REPO, 'extension-builder/Dockerfile'), REPO]);
+    if (!process.env.DEV_SETUP_CLAUDE_KIT_IMAGE) must('docker', ['build', '-t', claudeKitImg, join(REPO, 'kits/claude')]);
+    if (!process.env.DEV_SETUP_CODEX_KIT_IMAGE) must('docker', ['build', '-t', codexKitImg, join(REPO, 'kits/codex')]);
+    if (!process.env.DEV_SETUP_CF_KIT_IMAGE) must('docker', ['build', '-t', cfKitImg, join(REPO, 'kits/cloudflare')]);
 
-  const claudeOverlay = JSON.parse(readFileSync(join(REPO, 'kits/claude/kit.json'), 'utf8')).overlay;
-  const codexOverlay = JSON.parse(readFileSync(join(REPO, 'kits/codex/kit.json'), 'utf8')).overlay;
-  const cfOverlay = JSON.parse(readFileSync(join(REPO, 'kits/cloudflare/kit.json'), 'utf8')).overlay;
-  const dfPath = join(projectDir, '.devcontainer/Dockerfile');
-  writeFileSync(
-    dfPath,
-    readFileSync(dfPath, 'utf8')
-      .replaceAll(DUMMY_DEV_DIGEST, DEV_IMAGE)
-      .replaceAll(DUMMY_BUILDER_DIGEST, extBuilderImg)
-      .replaceAll(claudeOverlay, claudeKitImg)
-      .replaceAll(codexOverlay, codexKitImg)
-      .replaceAll(cfOverlay, cfKitImg),
-  );
+    const claudeOverlay = JSON.parse(readFileSync(join(pinnedKits, 'claude/kit.json'), 'utf8')).overlay;
+    const codexOverlay = JSON.parse(readFileSync(join(pinnedKits, 'codex/kit.json'), 'utf8')).overlay;
+    const cfOverlay = JSON.parse(readFileSync(join(pinnedKits, 'cloudflare/kit.json'), 'utf8')).overlay;
+    const dfPath = join(projectDir, '.devcontainer/Dockerfile');
+    writeFileSync(
+      dfPath,
+      readFileSync(dfPath, 'utf8')
+        .replaceAll(DUMMY_DEV_DIGEST, DEV_IMAGE)
+        .replaceAll(DUMMY_BUILDER_DIGEST, extBuilderImg)
+        .replaceAll(claudeOverlay, claudeKitImg)
+        .replaceAll(codexOverlay, codexKitImg)
+        .replaceAll(cfOverlay, cfKitImg),
+    );
+  } finally {
+    rmSync(pinnedKits, { recursive: true, force: true });
+  }
 
   // Point assembled compose images at local smoke tags and remove mcp-gateway (tested in mcp-gateway-smoke.test.mjs).
   composeFile = join(projectDir, '.devcontainer/docker-compose.yml');

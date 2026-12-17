@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { run as runSkill } from '../skills/dev-container/scripts/commands.mjs';
+import { makePinnedKitsDir } from './kit-fixtures.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DUMMY_DIGEST = 'sha256:' + 'a'.repeat(64);
@@ -83,29 +84,33 @@ before(async () => {
   mkdirSync(join(projectDir, '.git/hooks'), { recursive: true });
   mkdirSync(join(projectDir, '.vscode'), { recursive: true });
 
-  const assembled = await runSkill(
-    [
-      'assemble', 'node', projectDir,
-      '--image', `ghcr.io/valerid/dev-setup/node@${DUMMY_DIGEST}`,
-      '--egress-proxy-image', DUMMY_PROXY_DIGEST,
-      '--extension-builder-image', DUMMY_BUILDER_DIGEST,
-      '--allow-placeholder-overlay',
-      '--agent-kits', 'claude',
-      '--github-repo', 'ValeriD/demo-repo',
-    ],
-    { repo: REPO },
-  );
-  assert.equal(assembled.code, 0, JSON.stringify(assembled.doc));
+  const pinnedKits = makePinnedKitsDir(REPO);
+  try {
+    const assembled = await runSkill(
+      [
+        'assemble', 'node', projectDir,
+        '--image', `ghcr.io/valerid/dev-setup/node@${DUMMY_DIGEST}`,
+        '--egress-proxy-image', DUMMY_PROXY_DIGEST,
+        '--extension-builder-image', DUMMY_BUILDER_DIGEST,
+        '--agent-kits', 'claude',
+        '--github-repo', 'ValeriD/demo-repo',
+      ],
+      { repo: REPO, kitsDir: pinnedKits },
+    );
+    assert.equal(assembled.code, 0, JSON.stringify(assembled.doc));
 
-  const claudeKit = JSON.parse(readFileSync(join(REPO, 'kits/claude/kit.json'), 'utf8'));
-  const dockerfilePath = join(projectDir, '.devcontainer/Dockerfile');
-  writeFileSync(
-    dockerfilePath,
-    readFileSync(dockerfilePath, 'utf8')
-      .replaceAll(`ghcr.io/valerid/dev-setup/node@${DUMMY_DIGEST}`, DEV_IMAGE)
-      .replaceAll(DUMMY_BUILDER_DIGEST, EXT_BUILDER_IMAGE)
-      .replaceAll(claudeKit.overlay, CLAUDE_KIT_IMAGE),
-  );
+    const claudeKit = JSON.parse(readFileSync(join(pinnedKits, 'claude/kit.json'), 'utf8'));
+    const dockerfilePath = join(projectDir, '.devcontainer/Dockerfile');
+    writeFileSync(
+      dockerfilePath,
+      readFileSync(dockerfilePath, 'utf8')
+        .replaceAll(`ghcr.io/valerid/dev-setup/node@${DUMMY_DIGEST}`, DEV_IMAGE)
+        .replaceAll(DUMMY_BUILDER_DIGEST, EXT_BUILDER_IMAGE)
+        .replaceAll(claudeKit.overlay, CLAUDE_KIT_IMAGE),
+    );
+  } finally {
+    rmSync(pinnedKits, { recursive: true, force: true });
+  }
 
   composeFile = join(projectDir, '.devcontainer/docker-compose.yml');
   writeFileSync(

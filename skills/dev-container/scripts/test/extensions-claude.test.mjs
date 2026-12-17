@@ -7,11 +7,10 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ManifestError, renderHostExtensions } from '../extensions/index.mjs';
+import { ManifestError, mergeLayers, renderBuildExtensions } from '../extensions/index.mjs';
 
 const REPO = fileURLToPath(new URL('../../../..', import.meta.url));
-const POLICY = join(REPO, 'kits/claude/managed-settings.json');
-const CODEX_BASE = join(REPO, 'kits/codex/config.toml');
+const KITS_ETC = join(REPO, 'kits');
 const root = mkdtempSync(join(tmpdir(), 'extensions-claude-'));
 const gitBase = join(root, 'git');
 const sha = {};
@@ -61,18 +60,17 @@ const hook = (extra = {}) => ({ kind: 'hook', agents: ['claude'], event: 'Sessio
 function render(...extensions) {
   const d = join(root, `run${n++}`);
   mkdirSync(d);
-  const mf = join(d, 'layer.json');
-  writeFileSync(mf, JSON.stringify({ extensions }));
   const outDir = join(d, 'out');
   try {
-    const res = renderHostExtensions({
-      manifests: [mf],
+    const res = renderBuildExtensions({
+      input: { agents: ['claude', 'codex'], extensions },
+      inputLabel: 'layer.json',
+      kitsEtcDir: KITS_ETC,
       outDir,
-      claudePolicy: POLICY,
-      codexConfigBase: CODEX_BASE,
       gitBase,
     });
-    return { ok: true, res, outDir };
+    const merged = mergeLayers([{ label: 'layer.json', manifest: { extensions } }]);
+    return { ok: true, res, egress: merged.egress, outDir };
   } catch (err) {
     if (err instanceof ManifestError) return { ok: false, err: err.message, outDir };
     throw err;
@@ -83,57 +81,57 @@ const json = (f) => JSON.parse(readFileSync(f, 'utf8'));
 test('managed-settings.json keeps the policy and gains a sha-pinned directory marketplace, enabled plugins and manifest hooks', () => {
   const r = render(direct(), hook());
   assert.equal(r.ok, true, r.err);
-  const s = json(join(r.outDir, 'claude/managed-settings.json'));
-  const hostMkt = join(r.outDir, 'marketplaces/host');
+  const s = json(join(r.outDir, 'etc/claude-code/managed-settings.json'));
+  const buildMkt = join(r.outDir, 'opt/dev-setup/marketplaces/build');
   assert.equal(s.allowManagedHooksOnly, true);
   assert.equal(s.disableSkillShellExecution, true);
   assert.equal(s.disableSideloadFlags, true);
   assert.equal(s.disableCommandPluginSources, true);
-  assert.deepEqual(s.strictKnownMarketplaces, [{ source: 'directory', path: '/opt/dev-setup/marketplaces/host' }]);
-  assert.deepEqual(s.extraKnownMarketplaces, { 'dev-setup-host': { source: { source: 'directory', path: '/opt/dev-setup/marketplaces/host' } } });
-  assert.deepEqual(s.enabledPlugins, { 'hi@dev-setup-host': true });
+  assert.deepEqual(s.strictKnownMarketplaces, [{ source: 'directory', path: '/opt/dev-setup/marketplaces/build' }]);
+  assert.deepEqual(s.extraKnownMarketplaces, { 'dev-setup-build': { source: { source: 'directory', path: '/opt/dev-setup/marketplaces/build' } } });
+  assert.deepEqual(s.enabledPlugins, { 'hi@dev-setup-build': true });
   const command = s.hooks.SessionStart[0].hooks[0].command;
   assert.equal(s.hooks.SessionStart[0].matcher, 'startup');
-  assert.match(command, /^\/opt\/dev-setup\/hooks\/host\/\d+-fmt\.sh$/);
-  const hostHook = join(r.outDir, 'hooks/host', command.split('/').pop());
-  assert.equal(readFileSync(hostHook, 'utf8'), '#!/bin/sh\ntrue\n');
-  assert.ok(statSync(hostHook).mode & 0o100, 'hook script is executable');
-  assert.deepEqual(json(join(hostMkt, '.claude-plugin/marketplace.json')).plugins, [{ name: 'hi', source: './plugins/hi' }]);
-  assert.ok(existsSync(join(hostMkt, 'plugins/hi/skills/hi/SKILL.md')));
-  assert.equal(json(join(hostMkt, 'pins.json')).hi.sha, sha.plugins);
+  assert.match(command, /^\/opt\/dev-setup\/hooks\/build\/\d+-fmt\.sh$/);
+  const buildHook = join(r.outDir, 'opt/dev-setup/hooks/build', command.split('/').pop());
+  assert.equal(readFileSync(buildHook, 'utf8'), '#!/bin/sh\ntrue\n');
+  assert.ok(statSync(buildHook).mode & 0o100, 'hook script is executable');
+  assert.deepEqual(json(join(buildMkt, '.claude-plugin/marketplace.json')).plugins, [{ name: 'hi', source: './plugins/hi' }]);
+  assert.ok(existsSync(join(buildMkt, 'plugins/hi/skills/hi/SKILL.md')));
+  assert.equal(json(join(buildMkt, 'pins.json')).hi.sha, sha.plugins);
 });
 
-test('a skill, plugin or hook entry carries its own egress, and every entry egress reaches egress-proxy.json', () => {
+test('a skill, plugin or hook entry carries its own egress, and mergeLayers collects every entry egress', () => {
   const skill = { kind: 'skill', agents: ['claude'], source: { github: 'acme/plugins', path: 'plugins/hi/skills/hi', sha: sha.plugins }, egress: ['skill.example.com'] };
   const r = render(skill, direct({ egress: ['plugin.example.com'] }), hook({ egress: ['hook.example.com', 'skill.example.com'] }));
   assert.equal(r.ok, true, r.err);
-  assert.deepEqual(json(join(r.outDir, 'egress-proxy.json')).allowDomains, ['skill.example.com', 'plugin.example.com', 'hook.example.com']);
+  assert.deepEqual(r.egress, ['skill.example.com', 'plugin.example.com', 'hook.example.com']);
   assert.match(render(direct({ egress: ['https://x.example.com'] })).err, /egress\/0 must match pattern/);
 });
 
 test('rendering with no plugins still names an (empty) marketplace in the strict list', () => {
   const r = render();
   assert.equal(r.ok, true, r.err);
-  const s = json(join(r.outDir, 'claude/managed-settings.json'));
+  const s = json(join(r.outDir, 'etc/claude-code/managed-settings.json'));
   assert.equal(s.strictKnownMarketplaces.length, 1);
   assert.equal(s.enabledPlugins, undefined);
-  assert.deepEqual(json(join(r.outDir, 'marketplaces/host/.claude-plugin/marketplace.json')).plugins, []);
+  assert.deepEqual(json(join(r.outDir, 'opt/dev-setup/marketplaces/build/.claude-plugin/marketplace.json')).plugins, []);
 });
 
 test('a marketplace-referenced plugin is re-pinned: relative sources by the marketplace SHA, external ones by their own SHA', () => {
   const r = render(viaMarketplace('rel'), viaMarketplace('ext'));
   assert.equal(r.ok, true, r.err);
-  const pins = json(join(r.outDir, 'marketplaces/host/pins.json'));
+  const pins = json(join(r.outDir, 'opt/dev-setup/marketplaces/build/pins.json'));
   assert.equal(pins.rel.sha, sha.mkt);
   assert.equal(pins.ext.sha, sha.plugins);
-  assert.ok(existsSync(join(r.outDir, 'marketplaces/host/plugins/rel/.claude-plugin/plugin.json')));
+  assert.ok(existsSync(join(r.outDir, 'opt/dev-setup/marketplaces/build/plugins/rel/.claude-plugin/plugin.json')));
 });
 
 test('a marketplace-referenced plugin whose external source lacks a SHA is rejected, naming the entry', () => {
   const r = render(viaMarketplace('floating'));
   assert.equal(r.ok, false);
   assert.match(r.err, /extensions\[0\] \(plugin "acme\/mkt:floating"\).*lacks a full 40-character commit SHA/);
-  assert.equal(existsSync(join(r.outDir, 'claude/managed-settings.json')), false);
+  assert.equal(existsSync(join(r.outDir, 'etc/claude-code/managed-settings.json')), false);
 });
 
 test('plugin and hook problems name the entry: unknown plugin, bad path, floating hook ref, Codex plugin', () => {

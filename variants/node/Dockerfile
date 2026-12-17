@@ -31,7 +31,17 @@ RUN --mount=type=bind,source=base,target=/tmp/dev-setup-ctx/base \
 
 USER node
 WORKDIR /workspace
-ENV GIT_CONFIG_GLOBAL=/etc/dev-setup/gitconfig
+ENV GIT_CONFIG_GLOBAL=/etc/dev-setup/gitconfig \
+    pnpm_config_minimum_release_age=10080 \
+    pnpm_config_minimum_release_age_strict=true \
+    pnpm_config_trust_policy=no-downgrade \
+    pnpm_config_strict_dep_builds=true \
+    pnpm_config_block_exotic_subdeps=true \
+    pnpm_config_frozen_lockfile=true \
+    NPM_CONFIG_IGNORE_SCRIPTS=true \
+    NPM_CONFIG_MIN_RELEASE_AGE=7 \
+    NPM_CONFIG_SAVE_EXACT=true \
+    NPM_CONFIG_UPDATE_NOTIFIER=false
 
 # The commit this image was built from (devcontainer.json passes it from the
 # host env DEV_SETUP_REVISION; CI and tests/lib.mjs set it). Last, so a new

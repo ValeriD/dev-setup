@@ -1,0 +1,58 @@
+name: Sign, SBOM, attest, and verify OCI image
+description: Keyless cosign sign, SPDX SBOM generation, SLSA provenance + SBOM attestation, and OIDC identity verification.
+inputs:
+  image:
+    description: Full OCI image repository (without tag or digest)
+    required: true
+  digest:
+    description: Verified sha256:... manifest digest
+    required: true
+  github-token:
+    description: GitHub token for gh attestation verify
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Sign (cosign keyless)
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        DIGEST: ${{ inputs.digest }}
+      run: cosign sign --yes "${IMAGE}@${DIGEST}"
+
+    - name: Generate SBOM
+      uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+      with:
+        image: ${{ inputs.image }}@${{ inputs.digest }}
+        format: spdx-json
+        output-file: sbom.spdx.json
+        upload-artifact: false
+
+    - name: Attest provenance
+      uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      with:
+        subject-name: ${{ inputs.image }}
+        subject-digest: ${{ inputs.digest }}
+        push-to-registry: true
+
+    - name: Attest SBOM
+      uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+      with:
+        subject-name: ${{ inputs.image }}
+        subject-digest: ${{ inputs.digest }}
+        sbom-path: sbom.spdx.json
+        push-to-registry: true
+
+    - name: Verify signature and attestations
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        DIGEST: ${{ inputs.digest }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        REPO: ${{ github.repository }}
+      run: |
+        cosign verify "${IMAGE}@${DIGEST}" \
+          --certificate-identity-regexp "^https://github\.com/${REPO}/\.github/workflows/ci\.yml@refs/heads/main$" \
+          --certificate-oidc-issuer https://token.actions.githubusercontent.com
+        gh attestation verify "oci://${IMAGE}@${DIGEST}" --repo "$REPO"

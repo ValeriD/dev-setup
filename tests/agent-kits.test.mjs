@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadKit } from '../skills/dev-container/scripts/assembler.mjs';
 import { run as runSkill } from '../skills/dev-container/scripts/commands.mjs';
+import { makePinnedKitsDir } from './kit-fixtures.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DIGEST = 'sha256:' + 'a'.repeat(64);
@@ -106,12 +107,13 @@ test('kits/claude and kits/codex are FROM scratch overlays, legacy installers ar
 
 test('assemble --agent-kits selects only the chosen Agent Kit overlays and egress domains and fails closed on unknown kits', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'dev-setup-agent-kits-'));
+  const pinnedKits = makePinnedKitsDir(REPO);
   const proxyImg = `ghcr.io/valerid/dev-setup/egress-proxy@sha256:${'b'.repeat(64)}`;
   const extBuilderImg = `ghcr.io/valerid/dev-setup/extension-builder@sha256:${'d'.repeat(64)}`;
-  const baseArgs = ['assemble', 'node', dir, '--image', IMAGE, '--egress-proxy-image', proxyImg, '--extension-builder-image', extBuilderImg, '--allow-placeholder-overlay'];
+  const baseArgs = ['assemble', 'node', dir, '--image', IMAGE, '--egress-proxy-image', proxyImg, '--extension-builder-image', extBuilderImg];
   try {
     // Claude-only selection: anthropic/claude domains allowed, openai/chatgpt absent, codex overlay omitted.
-    const claudeOnly = await runSkill([...baseArgs, '--agent-kits', 'claude'], { repo: REPO });
+    const claudeOnly = await runSkill([...baseArgs, '--agent-kits', 'claude'], { repo: REPO, kitsDir: pinnedKits });
     assert.equal(claudeOnly.code, 0, JSON.stringify(claudeOnly.doc));
     const claudeDf = readFileSync(join(dir, '.devcontainer/Dockerfile'), 'utf8');
     assert.match(claudeDf, /kits\/claude:/);
@@ -125,7 +127,7 @@ test('assemble --agent-kits selects only the chosen Agent Kit overlays and egres
     }
 
     // Codex-only selection: openai/chatgpt allowed, anthropic/claude absent, claude overlay omitted.
-    const codexOnly = await runSkill([...baseArgs, '--agent-kits', 'codex'], { repo: REPO });
+    const codexOnly = await runSkill([...baseArgs, '--agent-kits', 'codex'], { repo: REPO, kitsDir: pinnedKits });
     assert.equal(codexOnly.code, 0, JSON.stringify(codexOnly.doc));
     const codexDf = readFileSync(join(dir, '.devcontainer/Dockerfile'), 'utf8');
     assert.match(codexDf, /kits\/codex:/);
@@ -139,7 +141,7 @@ test('assemble --agent-kits selects only the chosen Agent Kit overlays and egres
     }
 
     // Default (no --agent-kits): includes both claude and codex.
-    const both = await runSkill(baseArgs, { repo: REPO });
+    const both = await runSkill(baseArgs, { repo: REPO, kitsDir: pinnedKits });
     assert.equal(both.code, 0, JSON.stringify(both.doc));
     const bothProxy = JSON.parse(readFileSync(join(dir, '.devcontainer/egress-proxy.json'), 'utf8'));
     for (const d of ['anthropic.com', 'claude.ai', 'claude.com', 'openai.com', 'chatgpt.com']) {
@@ -147,12 +149,13 @@ test('assemble --agent-kits selects only the chosen Agent Kit overlays and egres
     }
 
     // Unknown kit fails closed.
-    const bad = await runSkill([...baseArgs, '--agent-kits', 'claude,bogus'], { repo: REPO });
+    const bad = await runSkill([...baseArgs, '--agent-kits', 'claude,bogus'], { repo: REPO, kitsDir: pinnedKits });
     assert.equal(bad.code, 1);
     assert.equal(bad.doc.ok, false);
     assert.ok(bad.doc.problems?.some((p) => /unknown kit "bogus"/i.test(p)), JSON.stringify(bad.doc));
   } finally {
     rmSync(dir, { recursive: true, force: true });
+    rmSync(pinnedKits, { recursive: true, force: true });
   }
 });
 

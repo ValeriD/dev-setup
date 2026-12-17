@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { run as runSkill } from '../skills/dev-container/scripts/commands.mjs';
+import { makePinnedKitsDir } from './kit-fixtures.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DUMMY_DIGEST = 'sha256:' + 'a'.repeat(64);
@@ -115,41 +116,45 @@ before(async () => {
   );
 
   // Assemble declarative .devcontainer/ (ADR-0009: zero host git execution).
-  const assembled = await runSkill(
-    [
-      'assemble', 'node', projectDir,
-      '--image', `ghcr.io/valerid/dev-setup/node@${DUMMY_DIGEST}`,
-      '--egress-proxy-image', DUMMY_PROXY_DIGEST,
-      '--mcp-gateway-image', DUMMY_GW_DIGEST,
-      '--extension-builder-image', DUMMY_BUILDER_DIGEST,
-      '--allow-placeholder-overlay',
-      '--github-repo', 'ValeriD/demo-repo',
-    ],
-    { repo: REPO },
-  );
-  assert.equal(assembled.code, 0, JSON.stringify(assembled.doc));
+  const pinnedKits = makePinnedKitsDir(REPO);
+  try {
+    const assembled = await runSkill(
+      [
+        'assemble', 'node', projectDir,
+        '--image', `ghcr.io/valerid/dev-setup/node@${DUMMY_DIGEST}`,
+        '--egress-proxy-image', DUMMY_PROXY_DIGEST,
+        '--mcp-gateway-image', DUMMY_GW_DIGEST,
+        '--extension-builder-image', DUMMY_BUILDER_DIGEST,
+        '--github-repo', 'ValeriD/demo-repo',
+      ],
+      { repo: REPO, kitsDir: pinnedKits },
+    );
+    assert.equal(assembled.code, 0, JSON.stringify(assembled.doc));
 
-  // Copy local bare git fixture into build context and wire --git-base for offline build-time smoke.
-  const ctxGitBase = join(projectDir, '.devcontainer/smoke-git');
-  mkdirSync(join(ctxGitBase, 'acme'), { recursive: true });
-  must('cp', ['-R', join(gitBase, 'acme/ext.git'), join(ctxGitBase, 'acme/ext.git')]);
+    // Copy local bare git fixture into build context and wire --git-base for offline build-time smoke.
+    const ctxGitBase = join(projectDir, '.devcontainer/smoke-git');
+    mkdirSync(join(ctxGitBase, 'acme'), { recursive: true });
+    must('cp', ['-R', join(gitBase, 'acme/ext.git'), join(ctxGitBase, 'acme/ext.git')]);
 
-  const claudeOverlay = JSON.parse(readFileSync(join(REPO, 'kits/claude/kit.json'), 'utf8')).overlay;
-  const codexOverlay = JSON.parse(readFileSync(join(REPO, 'kits/codex/kit.json'), 'utf8')).overlay;
-  const dfPath = join(projectDir, '.devcontainer/Dockerfile');
-  writeFileSync(
-    dfPath,
-    readFileSync(dfPath, 'utf8')
-      .replaceAll(`ghcr.io/valerid/dev-setup/node@${DUMMY_DIGEST}`, DEV_IMAGE)
-      .replaceAll(DUMMY_BUILDER_DIGEST, extBuilderImg)
-      .replaceAll(claudeOverlay, claudeKitImg)
-      .replaceAll(codexOverlay, codexKitImg)
-      .replace(
-        'COPY extensions.resolved.json /in/extensions.resolved.json',
-        'COPY smoke-git /in/smoke-git\nCOPY extensions.resolved.json /in/extensions.resolved.json',
-      )
-      .replace('--out /out \\', '--out /out \\\n      --git-base /in/smoke-git \\'),
-  );
+    const claudeOverlay = JSON.parse(readFileSync(join(pinnedKits, 'claude/kit.json'), 'utf8')).overlay;
+    const codexOverlay = JSON.parse(readFileSync(join(pinnedKits, 'codex/kit.json'), 'utf8')).overlay;
+    const dfPath = join(projectDir, '.devcontainer/Dockerfile');
+    writeFileSync(
+      dfPath,
+      readFileSync(dfPath, 'utf8')
+        .replaceAll(`ghcr.io/valerid/dev-setup/node@${DUMMY_DIGEST}`, DEV_IMAGE)
+        .replaceAll(DUMMY_BUILDER_DIGEST, extBuilderImg)
+        .replaceAll(claudeOverlay, claudeKitImg)
+        .replaceAll(codexOverlay, codexKitImg)
+        .replace(
+          'COPY extensions.resolved.json /in/extensions.resolved.json',
+          'COPY smoke-git /in/smoke-git\nCOPY extensions.resolved.json /in/extensions.resolved.json',
+        )
+        .replace('--out /out \\', '--out /out \\\n      --git-base /in/smoke-git \\'),
+    );
+  } finally {
+    rmSync(pinnedKits, { recursive: true, force: true });
+  }
 
   composeFile = join(projectDir, '.devcontainer/docker-compose.yml');
   writeFileSync(
@@ -189,15 +194,15 @@ test('build-rendered skills, Claude plugins, hooks, MCP configs, and zero git_pa
   // Claude managed-settings.json, marketplace plugin, and executable hook script work and are read-only.
   const settings = JSON.parse(devOk('cat /etc/claude-code/managed-settings.json'));
   assert.equal(settings.allowManagedHooksOnly, true);
-  assert.equal(settings.enabledPlugins['helper@dev-setup-host'], true);
+  assert.equal(settings.enabledPlugins['helper@dev-setup-build'], true);
   const mktPath = settings.strictKnownMarketplaces[0].path;
-  assert.equal(mktPath, '/opt/dev-setup/marketplaces/host');
+  assert.equal(mktPath, '/opt/dev-setup/marketplaces/build');
   assert.equal(JSON.parse(devOk(`cat ${mktPath}/.claude-plugin/marketplace.json`)).plugins[0].name, 'helper');
   assert.equal(JSON.parse(devOk(`cat ${mktPath}/plugins/helper/.claude-plugin/plugin.json`)).name, 'helper');
   assert.notEqual(devExec(`touch ${mktPath}/evil`).code, 0);
 
   const hookCmd = settings.hooks.SessionStart[0].hooks[0].command;
-  assert.match(hookCmd, /^\/opt\/dev-setup\/hooks\/host\/\d+-on-start\.sh$/);
+  assert.match(hookCmd, /^\/opt\/dev-setup\/hooks\/build\/\d+-on-start\.sh$/);
   assert.equal(devOk(hookCmd).trim(), 'BUILD_RENDERED_HOOK_OK');
   assert.notEqual(devExec(`echo bad >> ${hookCmd}`).code, 0);
 

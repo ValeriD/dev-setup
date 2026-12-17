@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { assembleProject, loadKit } from '../skills/dev-container/scripts/assembler.mjs';
 import { run as runSkill } from '../skills/dev-container/scripts/commands.mjs';
 import { validateConfig as validateGatewayConfig } from '../mcp-gateway/config.mjs';
+import { makePinnedKitsDir } from './kit-fixtures.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 const EXACT_SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
@@ -95,6 +96,7 @@ test('kits/cloudflare/kit.json validates as a typed cli Kit with requiresVariant
 
 test('assembleProject with real kits/playwright and kits/cloudflare auto-detects version, tracks overlays, isolates secrets without widening allowDomains, wires mcp-gateway, and removes cleanly', () => {
   const proj = mkdtempSync(join(tmpdir(), 'dev-setup-ref-kits-'));
+  const pinnedKits = makePinnedKitsDir(REPO);
   try {
     writeFileSync(
       join(proj, 'package.json'),
@@ -103,6 +105,7 @@ test('assembleProject with real kits/playwright and kits/cloudflare auto-detects
 
     const common = {
       repo: REPO,
+      kitsDir: pinnedKits,
       variant: 'node',
       projectDir: proj,
       image: DEV_IMAGE,
@@ -110,7 +113,6 @@ test('assembleProject with real kits/playwright and kits/cloudflare auto-detects
       mcpGatewayImage: GATEWAY_IMAGE,
       extensionBuilderImage: EXT_BUILDER_IMAGE,
       githubRepo: 'ValeriD/demo-app',
-      allowPlaceholderOverlay: true,
     };
 
     // Baseline (no optional kits)
@@ -214,14 +216,17 @@ test('assembleProject with real kits/playwright and kits/cloudflare auto-detects
     assert.deepEqual(snapshotTree(dcDir), baselineSnapshot);
   } finally {
     rmSync(proj, { recursive: true, force: true });
+    rmSync(pinnedKits, { recursive: true, force: true });
   }
 });
 
 test('kits/playwright fails closed when @playwright/test is floating or missing without --param', () => {
   const proj = mkdtempSync(join(tmpdir(), 'dev-setup-pw-fail-'));
+  const pinnedKits = makePinnedKitsDir(REPO);
   try {
     const common = {
       repo: REPO,
+      kitsDir: pinnedKits,
       variant: 'node',
       projectDir: proj,
       image: DEV_IMAGE,
@@ -229,7 +234,6 @@ test('kits/playwright fails closed when @playwright/test is floating or missing 
       mcpGatewayImage: GATEWAY_IMAGE,
       extensionBuilderImage: EXT_BUILDER_IMAGE,
       kits: ['playwright'],
-      allowPlaceholderOverlay: true,
     };
 
     // Missing package.json and no --param -> fails closed
@@ -245,11 +249,13 @@ test('kits/playwright fails closed when @playwright/test is floating or missing 
     assert.deepEqual(res.params, { playwright: { version: '1.52.0' } });
   } finally {
     rmSync(proj, { recursive: true, force: true });
+    rmSync(pinnedKits, { recursive: true, force: true });
   }
 });
 
 test('dev-container assemble CLI wires real playwright + cloudflare Kits end-to-end', async () => {
   const proj = mkdtempSync(join(tmpdir(), 'dev-setup-ref-cli-'));
+  const pinnedKits = makePinnedKitsDir(REPO);
   try {
     writeFileSync(join(proj, 'package.json'), JSON.stringify({ devDependencies: { '@playwright/test': '1.52.0' } }));
     const res = await runSkill(
@@ -259,11 +265,10 @@ test('dev-container assemble CLI wires real playwright + cloudflare Kits end-to-
         '--egress-proxy-image', PROXY_IMAGE,
         '--mcp-gateway-image', GATEWAY_IMAGE,
         '--extension-builder-image', EXT_BUILDER_IMAGE,
-        '--allow-placeholder-overlay',
         '--kits', 'playwright,cloudflare',
         '--github-repo', 'ValeriD/demo-app',
       ],
-      { repo: REPO },
+      { repo: REPO, kitsDir: pinnedKits },
     );
     assert.equal(res.code, 0, JSON.stringify(res.doc));
     assert.equal(res.doc.ok, true);
@@ -273,5 +278,6 @@ test('dev-container assemble CLI wires real playwright + cloudflare Kits end-to-
     assert.equal(res.doc.hasGateway, true);
   } finally {
     rmSync(proj, { recursive: true, force: true });
+    rmSync(pinnedKits, { recursive: true, force: true });
   }
 });

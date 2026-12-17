@@ -58,21 +58,32 @@ function render(...manifests) {
   });
   const outDir = join(d, 'out');
   const dirs = {
-    claude: join(outDir, 'claude/.claude/skills'),
-    codex: join(outDir, 'codex/skills'),
-    egress: join(outDir, 'egress-proxy.json'),
-    secrets: join(outDir, 'secrets'),
+    claude: join(outDir, 'etc/claude-code/.claude/skills'),
+    codex: join(outDir, 'etc/codex/skills'),
     marker: join(d, 'marker'),
   };
   try {
-    const res = lib.renderHostExtensions({
-      manifests: files,
+    const problems = [];
+    const layers = [];
+    for (const f of files) {
+      try {
+        layers.push({ label: f, manifest: lib.loadManifest(f) });
+      } catch (err) {
+        if (!(err instanceof lib.ManifestError)) throw err;
+        problems.push(...err.problems);
+      }
+    }
+    if (problems.length) throw new lib.ManifestError(problems);
+    const merged = lib.mergeLayers(layers);
+    const res = lib.renderBuildExtensions({
+      input: { agents: ['claude', 'codex'], extensions: merged.extensions.map(({ layer: _l, ...e }) => e) },
+      inputLabel: files[0] ?? 'layer.json',
+      kitsEtcDir: join(REPO, 'kits'),
       outDir,
-      claudePolicy: POLICY,
-      codexConfigBase: CODEX_BASE,
       gitBase,
     });
-    return { ok: true, res, dirs, outDir };
+    const secretsText = lib.renderSecretsList(lib.secretDeclarers(merged.extensions, merged.secrets));
+    return { ok: true, res, merged, secretsText, dirs, outDir };
   } catch (err) {
     if (err instanceof lib.ManifestError) return { ok: false, err: err.message, dirs, outDir };
     throw err;
@@ -224,8 +235,7 @@ test('layers are unioned and egress domains are assembled from them in order, de
   const variant = { extensions: [skill()], egress: ['github.com', 'example.org'] };
   const r = render(base, variant);
   assert.equal(r.ok, true, r.err);
-  const proxyCfg = JSON.parse(readFileSync(r.dirs.egress, 'utf8'));
-  assert.deepEqual(proxyCfg.allowDomains, ['registry.npmjs.org', 'github.com', 'example.org']);
+  assert.deepEqual(r.merged.egress, ['registry.npmjs.org', 'github.com', 'example.org']);
   assert.ok(existsSync(join(r.dirs.claude, 'lint')));
 });
 
@@ -235,8 +245,8 @@ test('egress domains must be plain hostnames only', () => {
   assert.match(r.err, /manifest\/egress\/0 must match pattern/);
 });
 
-test('the library entry point exports the host-side core functions and schema', () => {
-  for (const f of ['validateManifest', 'checkPinnedRef', 'checkKindAgent', 'fetchBySha', 'renderHostExtensions', 'mergeLayers']) {
+test('the library entry point exports the core functions and schema', () => {
+  for (const f of ['validateManifest', 'checkPinnedRef', 'checkKindAgent', 'fetchBySha', 'renderBuildExtensions', 'mergeLayers']) {
     assert.equal(typeof lib[f], 'function', f);
   }
   assert.deepEqual(lib.CAPABILITIES.plugin, ['claude']);
@@ -256,18 +266,18 @@ const remote = (name, token) => ({ kind: 'mcp-remote', agents: ['claude', 'codex
 test('top-level secrets are listed without any MCP server, and no MCP config is written', () => {
   const b = render({ extensions: [], secrets: ['BASE_WIDE'] }, { extensions: [skill()], secrets: ['VARIANT_WIDE', 'BASE_WIDE'] });
   assert.equal(b.ok, true, b.err);
-  assert.equal(readFileSync(b.dirs.secrets, 'utf8'), 'BASE_WIDE\tcontainer-wide\nVARIANT_WIDE\tcontainer-wide\n');
-  assert.ok(!existsSync(join(b.outDir, 'claude/managed-mcp.json')), 'no MCP, no exclusive MCP config');
+  assert.equal(b.secretsText, 'BASE_WIDE\tcontainer-wide\nVARIANT_WIDE\tcontainer-wide\n');
+  assert.ok(!existsSync(join(b.outDir, 'etc/claude-code/managed-mcp.json')), 'no MCP, no exclusive MCP config');
 
   const none = render({ extensions: [] });
   assert.equal(none.ok, true, none.err);
-  assert.equal(readFileSync(none.dirs.secrets, 'utf8'), '');
+  assert.equal(none.secretsText, '');
 });
 
 test('a name an MCP server and the top level both declare is listed once with both declarers', () => {
   const r = render({ extensions: [remote('docs', 'DOCS_TOKEN')] }, { extensions: [], secrets: ['DOCS_TOKEN', 'OTHER'] });
   assert.equal(r.ok, true, r.err);
-  assert.equal(readFileSync(r.dirs.secrets, 'utf8'), 'DOCS_TOKEN\tMCP server "docs", container-wide\nOTHER\tcontainer-wide\n');
+  assert.equal(r.secretsText, 'DOCS_TOKEN\tMCP server "docs", container-wide\nOTHER\tcontainer-wide\n');
 });
 
 test('a top-level secret must be an env var name, once', () => {
