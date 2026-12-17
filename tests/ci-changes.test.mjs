@@ -140,7 +140,7 @@ test('shared inputs (base/, .dockerignore, extensions/) trigger all variants; si
     assert.equal(kitChange.has_test_kits, 'true');
     assert.equal(kitChange.has_publish_kits, 'true');
     assert.deepEqual(kitChange.publish_variants, [], 'changing one Kit must not trigger Variant rebuilds');
-    assert.deepEqual(kitChange.test_variants, ['node', 'python'], 'kit changes must still run tests');
+    assert.deepEqual(kitChange.test_variants, [], 'changing one Kit must not trigger full Variant acceptance matrix (pins + build-kits cover it)');
     assert.deepEqual(kitChange.template_variants, ['node', 'python'], 'claude/codex kit changes republish templates');
 
     const schemaKitChange = runChanges({
@@ -149,7 +149,7 @@ test('shared inputs (base/, .dockerignore, extensions/) trigger all variants; si
       VARIANTS_DIR: variantsDir,
       CHANGED_FILES: 'kits/playwright/kit.json',
     });
-    assert.deepEqual(schemaKitChange.test_variants, ['node', 'python'], 'service kit / schema changes must run tests');
+    assert.deepEqual(schemaKitChange.test_variants, [], 'service kit change relies on always-on pins Tier 1 job, not full Variant matrix');
     assert.deepEqual(schemaKitChange.publish_kits, []);
 
     const extBuilderChange = runChanges({

@@ -110,6 +110,7 @@ test('assembleProject with real kits/playwright and kits/cloudflare auto-detects
       mcpGatewayImage: GATEWAY_IMAGE,
       extensionBuilderImage: EXT_BUILDER_IMAGE,
       githubRepo: 'ValeriD/demo-app',
+      allowPlaceholderOverlay: true,
     };
 
     // Baseline (no optional kits)
@@ -228,6 +229,7 @@ test('kits/playwright fails closed when @playwright/test is floating or missing 
       mcpGatewayImage: GATEWAY_IMAGE,
       extensionBuilderImage: EXT_BUILDER_IMAGE,
       kits: ['playwright'],
+      allowPlaceholderOverlay: true,
     };
 
     // Missing package.json and no --param -> fails closed
@@ -257,6 +259,7 @@ test('dev-container assemble CLI wires real playwright + cloudflare Kits end-to-
         '--egress-proxy-image', PROXY_IMAGE,
         '--mcp-gateway-image', GATEWAY_IMAGE,
         '--extension-builder-image', EXT_BUILDER_IMAGE,
+        '--allow-placeholder-overlay',
         '--kits', 'playwright,cloudflare',
         '--github-repo', 'ValeriD/demo-app',
       ],

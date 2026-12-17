@@ -9,15 +9,16 @@
 #   - Zero symlinks pointing outside the allowed prefixes.
 #
 # Usage: scripts/check-kit-overlay.sh <image> <kit-name>
+#        scripts/check-kit-overlay.sh --tar-list <kit-name>   (reads `tar -tv` from stdin; Tier 1 tests)
 set -eu
 
 usage() {
-  echo "usage: $0 <image> <kit-name>" >&2
+  echo "usage: $0 <image> <kit-name> | --tar-list <kit-name>" >&2
   exit 2
 }
 
 [ "$#" -eq 2 ] || usage
-image=$1
+mode=$1
 kit=$2
 
 if ! printf '%s\n' "$kit" | grep -Eq '^[a-z0-9][a-z0-9-]*$'; then
@@ -25,18 +26,25 @@ if ! printf '%s\n' "$kit" | grep -Eq '^[a-z0-9][a-z0-9-]*$'; then
   exit 2
 fi
 
-cid=$(docker create "$image" /bin/true)
-cleanup() {
-  docker rm -f "$cid" >/dev/null 2>&1 || true
+stream_tar_list() {
+  if [ "$mode" = "--tar-list" ]; then
+    cat
+  else
+    cid=$(docker create "$mode" /bin/true)
+    cleanup() {
+      docker rm -f "$cid" >/dev/null 2>&1 || true
+    }
+    trap cleanup EXIT INT TERM
+    docker export "$cid" | tar -tv
+  fi
 }
-trap cleanup EXIT INT TERM
 
 # Export container filesystem and inspect every tar entry.
 # Note: `docker export` always synthesizes empty container mount stubs
 # (.dockerenv, dev/*, proc/, sys/, etc/{hostname,hosts,mtab,resolv.conf})
 # on a newly created scratch container; ignore only those exact zero-byte/stub
 # entries while rejecting any real file outside the three reserved prefixes.
-docker export "$cid" | tar -tv | awk -v kit="$kit" '
+stream_tar_list | awk -v kit="$kit" '
   function is_allowed_path(p) {
     if (p ~ /^usr\/local\/bin\//) return 1
     if (index(p, "opt/dev-setup/kits/" kit "/") == 1) return 1

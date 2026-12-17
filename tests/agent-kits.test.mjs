@@ -108,7 +108,7 @@ test('assemble --agent-kits selects only the chosen Agent Kit overlays and egres
   const dir = mkdtempSync(join(tmpdir(), 'dev-setup-agent-kits-'));
   const proxyImg = `ghcr.io/valerid/dev-setup/egress-proxy@sha256:${'b'.repeat(64)}`;
   const extBuilderImg = `ghcr.io/valerid/dev-setup/extension-builder@sha256:${'d'.repeat(64)}`;
-  const baseArgs = ['assemble', 'node', dir, '--image', IMAGE, '--egress-proxy-image', proxyImg, '--extension-builder-image', extBuilderImg];
+  const baseArgs = ['assemble', 'node', dir, '--image', IMAGE, '--egress-proxy-image', proxyImg, '--extension-builder-image', extBuilderImg, '--allow-placeholder-overlay'];
   try {
     // Claude-only selection: anthropic/claude domains allowed, openai/chatgpt absent, codex overlay omitted.
     const claudeOnly = await runSkill([...baseArgs, '--agent-kits', 'claude'], { repo: REPO });
@@ -154,4 +154,45 @@ test('assemble --agent-kits selects only the chosen Agent Kit overlays and egres
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('scripts/check-kit-overlay.sh enforces allowed prefixes, zero setuid, valid symlinks, and rejects broken/escaping symlinks', () => {
+  const script = join(REPO, 'scripts/check-kit-overlay.sh');
+  const check = (kit, tarList) =>
+    spawnSync('sh', [script, '--tar-list', kit], { input: tarList, encoding: 'utf8' });
+
+  // Valid overlay with file, config, and valid internal symlink passes.
+  const ok = check('claude', [
+    'drwxr-xr-x root/root 0 2026-01-01 00:00 usr/local/bin/',
+    '-rwxr-xr-x root/root 100 2026-01-01 00:00 usr/local/bin/claude',
+    '-rw-r--r-- root/root 42 2026-01-01 00:00 etc/dev-setup/kits/claude/managed-settings.json',
+    'lrwxrwxrwx root/root 0 2026-01-01 00:00 opt/dev-setup/kits/claude/bin -> /usr/local/bin/claude',
+    '',
+  ].join('\n'));
+  assert.equal(ok.status, 0, ok.stderr);
+
+  // Disallowed path outside the three prefixes fails.
+  const badPath = check('claude', '-rw-r--r-- root/root 10 2026-01-01 00:00 etc/passwd\n');
+  assert.notEqual(badPath.status, 0);
+  assert.match(badPath.stderr, /outside allowed prefixes/);
+
+  // Setuid bit fails.
+  const setuid = check('claude', '-rwsr-xr-x root/root 10 2026-01-01 00:00 usr/local/bin/claude\n');
+  assert.notEqual(setuid.status, 0);
+  assert.match(setuid.stderr, /setuid\/setgid/);
+
+  // Escaping symlink fails.
+  const escapeLink = check('claude', 'lrwxrwxrwx root/root 0 2026-01-01 00:00 usr/local/bin/evil -> /etc/shadow\n');
+  assert.notEqual(escapeLink.status, 0);
+  assert.match(escapeLink.stderr, /escapes allowed prefixes/);
+
+  // Broken symlink inside allowed prefix fails.
+  const brokenLink = check('claude', 'lrwxrwxrwx root/root 0 2026-01-01 00:00 usr/local/bin/dangling -> /opt/dev-setup/kits/claude/missing\n');
+  assert.notEqual(brokenLink.status, 0);
+  assert.match(brokenLink.stderr, /broken symlink/);
+
+  // Empty overlay fails.
+  const empty = check('claude', 'drwxr-xr-x root/root 0 2026-01-01 00:00 usr/local/bin/\n');
+  assert.notEqual(empty.status, 0);
+  assert.match(empty.stderr, /contains no files/);
 });

@@ -15,6 +15,9 @@ const FAKE_PAT = 'ghp_REAL_SECRET_TEST_TOKEN_1234567890';
 const DUMMY_DIGEST = 'sha256:' + 'a'.repeat(64);
 const DEV_IMAGE = process.env.DEV_SETUP_TEST_IMAGE || 'dev-setup-node:smoke';
 const PROXY_IMAGE = process.env.DEV_SETUP_EGRESS_PROXY_IMAGE || 'dev-setup-egress-proxy:smoke';
+const EXT_BUILDER_IMAGE = process.env.DEV_SETUP_EXT_BUILDER_IMAGE || 'dev-setup-extension-builder:smoke';
+const CLAUDE_KIT_IMAGE = process.env.DEV_SETUP_CLAUDE_KIT_IMAGE || 'dev-setup-kit-claude:smoke';
+const CODEX_KIT_IMAGE = process.env.DEV_SETUP_CODEX_KIT_IMAGE || 'dev-setup-kit-codex:smoke';
 const PROJECT_NAME = `devsetup-smoke-${process.pid}`;
 
 function sh(cmd, args, opts = {}) {
@@ -64,30 +67,45 @@ before(async () => {
   if (!process.env.DEV_SETUP_TEST_IMAGE) {
     must('docker', ['build', '-t', DEV_IMAGE, '-f', join(REPO, 'variants/node/Dockerfile'), REPO]);
   }
+  if (!process.env.DEV_SETUP_EXT_BUILDER_IMAGE) {
+    must('docker', ['build', '-t', EXT_BUILDER_IMAGE, '-f', join(REPO, 'extension-builder/Dockerfile'), REPO]);
+  }
+  if (!process.env.DEV_SETUP_CLAUDE_KIT_IMAGE) {
+    must('docker', ['build', '-t', CLAUDE_KIT_IMAGE, join(REPO, 'kits/claude')]);
+  }
+  if (!process.env.DEV_SETUP_CODEX_KIT_IMAGE) {
+    must('docker', ['build', '-t', CODEX_KIT_IMAGE, join(REPO, 'kits/codex')]);
+  }
 
   projectDir = mkdtempSync(join(tmpdir(), 'dev-setup-smoke-'));
   must('git', ['init', '-q'], { cwd: projectDir });
   mkdirSync(join(projectDir, '.git/hooks'), { recursive: true });
   mkdirSync(join(projectDir, '.vscode'), { recursive: true });
 
-  // Render the real templates/node/ files, then point image tags at our local test builds.
+  // Render the real templates/node/ files (ADR-0009), then point Dockerfile FROM refs at local test builds.
   const rendered = await runSkill(
     [
       'render-template', 'node', projectDir,
       '--image', `ghcr.io/valerid/dev-setup/node@${DUMMY_DIGEST}`,
       '--option', `egressProxyImage=${PROXY_IMAGE}`,
+      '--option', `extensionBuilderImage=${EXT_BUILDER_IMAGE}`,
+      '--option', `claudeKitImage=${CLAUDE_KIT_IMAGE}`,
+      '--option', `codexKitImage=${CODEX_KIT_IMAGE}`,
       '--option', 'githubRepo=ValeriD/demo-repo',
     ],
     { repo: REPO },
   );
   assert.equal(rendered.code, 0, JSON.stringify(rendered.doc));
 
-  composeFile = join(projectDir, '.devcontainer/docker-compose.yml');
-  const composeText = readFileSync(composeFile, 'utf8')
-    .replace(`ghcr.io/valerid/dev-setup/node@${DUMMY_DIGEST}`, DEV_IMAGE);
-  writeFileSync(composeFile, composeText);
+  const dockerfilePath = join(projectDir, '.devcontainer/Dockerfile');
+  writeFileSync(
+    dockerfilePath,
+    readFileSync(dockerfilePath, 'utf8').replaceAll(`ghcr.io/valerid/dev-setup/node@${DUMMY_DIGEST}`, DEV_IMAGE),
+  );
 
-  const up = compose(['up', '-d', '--wait']);
+  composeFile = join(projectDir, '.devcontainer/docker-compose.yml');
+
+  const up = compose(['up', '-d', '--build', '--wait']);
   if (up.code !== 0) {
     const logs = compose(['logs', 'egress-proxy']);
     assert.equal(up.code, 0, `compose up failed\nstdout: ${up.out}\nstderr: ${up.err}\negress-proxy logs:\n${logs.out}${logs.err}`);

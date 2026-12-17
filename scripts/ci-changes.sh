@@ -197,7 +197,6 @@ else
             all_tpl=true
           fi
         fi
-        all_tst=true
         ;;
       extension-builder/*|skills/dev-container/scripts/extensions/*|skills/dev-container/scripts/package.json|skills/dev-container/scripts/pnpm-lock.yaml|skills/dev-container/scripts/pnpm-workspace.yaml)
         if [ "$has_ext_builder" = true ]; then

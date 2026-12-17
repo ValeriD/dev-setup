@@ -91,6 +91,7 @@ const COMMANDS = {
       'github-repo': { type: 'string' },
       'pat-env-var': { type: 'string' },
       'gateway-url': { type: 'string' },
+      'allow-placeholder-overlay': { type: 'boolean' },
     },
     fn: assemble,
   },
@@ -218,6 +219,7 @@ function assemble([variant, dir], opts, { repo }) {
       githubRepo: opts['github-repo'],
       patEnvVar: opts['pat-env-var'],
       gatewayUrl: opts['gateway-url'],
+      allowPlaceholderOverlay: Boolean(opts['allow-placeholder-overlay']),
     });
     return { doc };
   } catch (err) {

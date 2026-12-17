@@ -187,12 +187,13 @@ test('validateKit enforces discriminated agent/cli/service rules, overlay pinnin
     assert.ok(errs.some((p) => expected.test(p)), `${label}: expected ${expected}, got ${errs.join('\n')}`);
   }
 
-  // Unpinned overlay rejected by default, allowed with allowLocalOverlay; mismatched overlay name/version rejected
+  // Unpinned overlay rejected by default, allowed with allowLocalOverlay; mismatched kit name rejected, lagging version tag allowed for Renovate PRs
   const localCli = { name: 'local-cli', type: 'cli', version: '1.0.0', description: 'local', overlay: 'local/my-cli:dev' };
   assert.ok(validateKit(localCli).some((p) => /digest-pinned/i.test(p)));
   assert.deepEqual(validateKit(localCli, '', { allowLocalOverlay: true }), []);
-  const mismatchedOverlay = validateKit({ name: 'c', type: 'cli', version: '2.0.0', description: 'c', overlay: overlayFor('c', '1.0.0') });
-  assert.ok(mismatchedOverlay.some((p) => /must match kit name and version/i.test(p)), mismatchedOverlay.join('\n'));
+  assert.deepEqual(validateKit({ name: 'c', type: 'cli', version: '2.0.0', description: 'c', overlay: overlayFor('c', '1.0.0') }), []);
+  const mismatchedOverlay = validateKit({ name: 'c', type: 'cli', version: '2.0.0', description: 'c', overlay: overlayFor('other', '2.0.0') });
+  assert.ok(mismatchedOverlay.some((p) => /must match kit name/i.test(p)), mismatchedOverlay.join('\n'));
 
   // policyPath must stay under /etc/dev-setup/kits/<name>/
   const badPolicy = validateKit({
@@ -607,6 +608,7 @@ test('assembleProject omits mcp-gateway when zero stdio MCPs exist, adds Kits cl
     extensionBuilderImage: `ghcr.io/valerid/dev-setup/extension-builder@sha256:${'d'.repeat(64)}`,
     githubRepo: 'ValeriD/demo-app',
     patEnvVar: 'DEV_SETUP_GITHUB_PAT',
+    allowPlaceholderOverlay: true,
   };
 
   // Phase A: Baseline (default claude + codex, zero optional Kits, zero stdio MCPs)
@@ -714,6 +716,7 @@ test('dev-container assemble CLI subcommand works end-to-end and fails closed on
     '--image', DEV_IMAGE,
     '--egress-proxy-image', PROXY_IMAGE,
     '--extension-builder-image', `ghcr.io/valerid/dev-setup/extension-builder@sha256:${'d'.repeat(64)}`,
+    '--allow-placeholder-overlay',
     '--agent-kits', 'claude',
     '--github-repo', 'ValeriD/cli-demo',
   ], { repo: REPO });
@@ -820,6 +823,22 @@ test('renderDevDockerfile and compose-render emit conditional git_pat secrets an
     }),
   );
 
+  // Zero-digest Kit overlay fails closed by default (unless allowPlaceholderOverlay is explicitly enabled)
+  assert.throws(
+    () =>
+      assembleProject({
+        repo: REPO,
+        variant: 'node',
+        projectDir: proj,
+        image: DEV_IMAGE,
+        egressProxyImage: PROXY_IMAGE,
+        extensionBuilderImage: extBuilderImg,
+        agentKits: ['claude'],
+        patEnvVar: 'MY_GH_PAT',
+      }),
+    /kit "claude" overlay.*digest-pinned/i,
+  );
+
   const assembled = assembleProject({
     repo: REPO,
     variant: 'node',
@@ -829,6 +848,7 @@ test('renderDevDockerfile and compose-render emit conditional git_pat secrets an
     extensionBuilderImage: extBuilderImg,
     agentKits: ['claude'],
     patEnvVar: 'MY_GH_PAT',
+    allowPlaceholderOverlay: true,
   });
   assert.equal(assembled.ok, true);
   assert.equal(assembled.hasPrivateExtensions, true);

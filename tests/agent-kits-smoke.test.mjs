@@ -17,6 +17,7 @@ const DEV_IMAGE = process.env.DEV_SETUP_TEST_IMAGE || 'dev-setup-node:pure-smoke
 const PROXY_IMAGE = process.env.DEV_SETUP_EGRESS_PROXY_IMAGE || 'dev-setup-egress-proxy:smoke';
 const EXT_BUILDER_IMAGE = process.env.DEV_SETUP_EXT_BUILDER_IMAGE || 'dev-setup-extension-builder:smoke';
 const CLAUDE_KIT_IMAGE = process.env.DEV_SETUP_CLAUDE_KIT_IMAGE || 'dev-setup-kit-claude:smoke';
+const CODEX_KIT_IMAGE = process.env.DEV_SETUP_CODEX_KIT_IMAGE || 'dev-setup-kit-codex:smoke';
 const DUMMY_PROXY_DIGEST = `ghcr.io/valerid/dev-setup/egress-proxy@sha256:${'b'.repeat(64)}`;
 const DUMMY_BUILDER_DIGEST = `ghcr.io/valerid/dev-setup/extension-builder@sha256:${'d'.repeat(64)}`;
 const PROJECT_NAME = `devsetup-agentkits-${process.pid}`;
@@ -72,6 +73,10 @@ before(async () => {
     must('docker', ['build', '-t', CLAUDE_KIT_IMAGE, join(REPO, 'kits/claude')]);
     must('sh', [join(REPO, 'scripts/check-kit-overlay.sh'), CLAUDE_KIT_IMAGE, 'claude']);
   }
+  if (!process.env.DEV_SETUP_CODEX_KIT_IMAGE) {
+    must('docker', ['build', '-t', CODEX_KIT_IMAGE, join(REPO, 'kits/codex')]);
+    must('sh', [join(REPO, 'scripts/check-kit-overlay.sh'), CODEX_KIT_IMAGE, 'codex']);
+  }
 
   projectDir = mkdtempSync(join(tmpdir(), 'dev-setup-claude-only-'));
   must('git', ['init', '-q'], { cwd: projectDir });
@@ -84,6 +89,7 @@ before(async () => {
       '--image', `ghcr.io/valerid/dev-setup/node@${DUMMY_DIGEST}`,
       '--egress-proxy-image', DUMMY_PROXY_DIGEST,
       '--extension-builder-image', DUMMY_BUILDER_DIGEST,
+      '--allow-placeholder-overlay',
       '--agent-kits', 'claude',
       '--github-repo', 'ValeriD/demo-repo',
     ],
@@ -184,18 +190,18 @@ test('slim base hardening holds: non-root node user, zero setuid/setgid binaries
   );
 });
 
-test('claude overlay runs on Node-free debian:bookworm-slim and bare variants/node ships zero Agents', () => {
+test('claude and codex overlays run on Node-free debian:bookworm-slim and bare variants/node ships zero Agents', () => {
   assert.notEqual(sh('docker', ['run', '--rm', DEV_IMAGE, 'sh', '-c', 'command -v claude || command -v codex']).code, 0);
   const probeDir = mkdtempSync(join(tmpdir(), 'dev-setup-nonode-'));
-  const probeTag = `dev-setup-claude-nonode:${process.pid}`;
+  const probeTag = `dev-setup-agents-nonode:${process.pid}`;
   try {
     writeFileSync(
       join(probeDir, 'Dockerfile'),
-      `FROM debian:bookworm-slim\nCOPY --from=${CLAUDE_KIT_IMAGE} / /\n`,
+      `FROM debian:bookworm-slim\nCOPY --from=${CLAUDE_KIT_IMAGE} / /\nCOPY --from=${CODEX_KIT_IMAGE} / /\n`,
     );
     must('docker', ['build', '-t', probeTag, probeDir]);
-    const out = must('docker', ['run', '--rm', probeTag, 'claude', '--version']);
-    assert.match(out, /\d+\.\d+\.\d+/);
+    assert.match(must('docker', ['run', '--rm', probeTag, 'claude', '--version']), /\d+\.\d+\.\d+/);
+    assert.match(must('docker', ['run', '--rm', probeTag, 'codex', '--version']), /\d+\.\d+\.\d+/);
   } finally {
     sh('docker', ['rmi', '-f', probeTag]);
     rmSync(probeDir, { recursive: true, force: true });

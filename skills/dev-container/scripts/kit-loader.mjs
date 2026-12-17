@@ -164,11 +164,11 @@ export function validateKit(kit, label = '', { allowLocalOverlay = false } = {})
   // Overlay digest pinning (relaxed only when allowLocalOverlay is explicitly enabled)
   if (typeof kit.overlay === 'string' && !allowLocalOverlay) {
     if (!OVERLAY_REF_RE.test(kit.overlay)) {
-      problems.push(`overlay ${JSON.stringify(kit.overlay)} must be a digest-pinned ghcr.io/valerid/dev-setup/kits/<name>:<version>@sha256:<64 hex> reference`);
-    } else if (typeof kit.name === 'string' && typeof kit.version === 'string') {
-      const expectedPrefix = `ghcr.io/valerid/dev-setup/kits/${kit.name}:${kit.version}@sha256:`;
+      problems.push(`overlay ${JSON.stringify(kit.overlay)} must be a digest-pinned ghcr.io/valerid/dev-setup/kits/<name>:<tag>@sha256:<64 hex> reference`);
+    } else if (typeof kit.name === 'string') {
+      const expectedPrefix = `ghcr.io/valerid/dev-setup/kits/${kit.name}:`;
       if (!kit.overlay.startsWith(expectedPrefix)) {
-        problems.push(`overlay ${JSON.stringify(kit.overlay)} must match kit name and version (${expectedPrefix}<64 hex>)`);
+        problems.push(`overlay ${JSON.stringify(kit.overlay)} must match kit name (${expectedPrefix}<tag>@sha256:<64 hex>)`);
       }
     }
   }

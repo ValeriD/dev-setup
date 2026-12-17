@@ -158,6 +158,7 @@ srv.listen(3000, '0.0.0.0', () => console.log('mock-pw-ws ready'));
     extensionBuilderImage: DUMMY_BUILDER_DIGEST,
     githubRepo: 'ValeriD/refkits-smoke',
     kits: ['playwright', 'cloudflare'],
+    allowPlaceholderOverlay: true,
   });
   assert.equal(assembled.ok, true);
 
@@ -255,7 +256,10 @@ after(() => {
   }
 });
 
-test('kits/cloudflare: dev sees CLOUDFLARE_API_TOKEN=proxy-managed while egress-proxy injects the real Bearer token on /cloudflare/*', () => {
+test('kits/cloudflare: dev sees CLOUDFLARE_API_TOKEN=proxy-managed, wrangler works, and egress-proxy injects the real Bearer token on /cloudflare/*', () => {
+  const cfKit = JSON.parse(readFileSync(join(REPO, 'kits/cloudflare/kit.json'), 'utf8'));
+  const wranglerVer = devOk('wrangler --version');
+  assert.ok(wranglerVer.includes(cfKit.version), `expected wrangler ${cfKit.version}, got: ${wranglerVer}`);
   const devEnv = devOk('env');
   assert.match(devEnv, /^CLOUDFLARE_API_TOKEN=proxy-managed$/m);
   assert.match(devEnv, /^CLOUDFLARE_API_BASE_URL=http:\/\/egress-proxy:8080\/cloudflare$/m);

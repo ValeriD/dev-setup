@@ -1,7 +1,7 @@
-// Tier 2 scoped Compose smoke test for Ticket 04 (host-rendered extensions +
-// zero /opt/dev-setup/installer in the dev container image).
-// Boots ONE shared 2-container Compose stack (`egress-proxy` + `dev`) using
-// host-rendered `.devcontainer/generated/` mounted read-only into `dev`.
+// Tier 2/3 scoped Compose smoke test (ADR-0009 build-time extension rendering +
+// zero /opt/dev-setup/installer in dev + zero git_pat secret leakage).
+// Boots ONE shared 2-container Compose stack (`egress-proxy` + `dev`) built
+// via `.devcontainer/Dockerfile` (`extension-builder` + scratch Kit overlays).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -15,6 +15,7 @@ const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DUMMY_DIGEST = 'sha256:' + 'a'.repeat(64);
 const DEV_IMAGE = process.env.DEV_SETUP_TEST_IMAGE || 'dev-setup-node:host-ext-smoke';
 const PROXY_IMAGE = process.env.DEV_SETUP_EGRESS_PROXY_IMAGE || 'dev-setup-egress-proxy:smoke';
+const SMOKE_PAT = 'ghp_SMOKE_TEST_PAT';
 const PROJECT_NAME = `devsetup-hostext-${process.pid}`;
 
 function sh(cmd, args, opts = {}) {
@@ -38,7 +39,7 @@ function compose(args) {
     cwd: projectDir,
     env: {
       ...process.env,
-      DEV_SETUP_GITHUB_PAT: 'ghp_SMOKE_TEST_PAT',
+      DEV_SETUP_GITHUB_PAT: SMOKE_PAT,
       GIT_AUTHOR_NAME: 'Smoke Tester',
       GIT_AUTHOR_EMAIL: 'smoke@example.com',
     },
@@ -67,10 +68,10 @@ before(async () => {
   const gitBase = join(rootDir, 'git');
   const work = join(rootDir, 'work/ext');
   for (const [rel, body] of Object.entries({
-    'skills/greet/SKILL.md': '---\nname: greet\ndescription: host rendered skill\n---\nHello from host-rendered skill!\n',
+    'skills/greet/SKILL.md': '---\nname: greet\ndescription: build rendered skill\n---\nHello from build-rendered skill!\n',
     'plugins/helper/.claude-plugin/plugin.json': JSON.stringify({ name: 'helper', version: '1.0.0' }),
     'plugins/helper/skills/helper/SKILL.md': '---\nname: helper\ndescription: helper plugin skill\n---\n',
-    'hooks/on-start.sh': '#!/bin/sh\necho HOST_RENDERED_HOOK_OK\n',
+    'hooks/on-start.sh': '#!/bin/sh\necho BUILD_RENDERED_HOOK_OK\n',
   })) {
     mkdirSync(join(work, rel, '..'), { recursive: true });
     writeFileSync(join(work, rel), body);
@@ -121,6 +122,7 @@ before(async () => {
       '--egress-proxy-image', DUMMY_PROXY_DIGEST,
       '--mcp-gateway-image', DUMMY_GW_DIGEST,
       '--extension-builder-image', DUMMY_BUILDER_DIGEST,
+      '--allow-placeholder-overlay',
       '--github-repo', 'ValeriD/demo-repo',
     ],
     { repo: REPO },
@@ -177,10 +179,10 @@ test('dev image has zero /opt/dev-setup/installer and keeps Base/Variant manifes
   assert.equal(devExec('test -r /opt/dev-setup/manifests/node.json').code, 0);
 });
 
-test('host-rendered skills, Claude plugins, hooks, MCP configs, and secrets work read-only inside dev', () => {
-  // Skills are readable in both Agent paths and mounted read-only.
-  assert.match(devOk('cat /etc/claude-code/.claude/skills/greet/SKILL.md'), /Hello from host-rendered skill!/);
-  assert.match(devOk('cat /etc/codex/skills/greet/SKILL.md'), /Hello from host-rendered skill!/);
+test('build-rendered skills, Claude plugins, hooks, MCP configs, and zero git_pat leakage work read-only inside dev', () => {
+  // Skills are readable in both Agent paths and baked root-owned read-only.
+  assert.match(devOk('cat /etc/claude-code/.claude/skills/greet/SKILL.md'), /Hello from build-rendered skill!/);
+  assert.match(devOk('cat /etc/codex/skills/greet/SKILL.md'), /Hello from build-rendered skill!/);
   assert.notEqual(devExec('touch /etc/claude-code/.claude/skills/evil').code, 0);
   assert.notEqual(devExec('touch /etc/codex/skills/evil').code, 0);
 
@@ -196,7 +198,7 @@ test('host-rendered skills, Claude plugins, hooks, MCP configs, and secrets work
 
   const hookCmd = settings.hooks.SessionStart[0].hooks[0].command;
   assert.match(hookCmd, /^\/opt\/dev-setup\/hooks\/host\/\d+-on-start\.sh$/);
-  assert.equal(devOk(hookCmd).trim(), 'HOST_RENDERED_HOOK_OK');
+  assert.equal(devOk(hookCmd).trim(), 'BUILD_RENDERED_HOOK_OK');
   assert.notEqual(devExec(`echo bad >> ${hookCmd}`).code, 0);
 
   // MCP configs are present and read-only for both Agents.
@@ -204,11 +206,15 @@ test('host-rendered skills, Claude plugins, hooks, MCP configs, and secrets work
   assert.deepEqual(claudeMcp.mcpServers['demo-stdio'], { type: 'http', url: 'http://mcp-gateway:8090/mcp/demo-stdio' });
   assert.equal(claudeMcp.mcpServers['demo-remote'].url, 'https://mcp.remote.example/sse');
 
-  // Zero git_pat secret bytes leak into docker history or the final dev container filesystem.
+  // Zero git_pat secret bytes leak into docker history or anywhere in the final dev container filesystem.
   const builtImg = must('docker', ['inspect', '--format', '{{.Config.Image}}', devId]).trim();
   const hist = must('docker', ['history', '--no-trunc', builtImg]);
-  assert.ok(!hist.includes('ghp_HOST_EXT_SMOKE_PAT'), 'git_pat must never appear in docker history');
-  assert.equal(devExec('grep -rn "ghp_HOST_EXT_SMOKE_PAT" /etc/claude-code /etc/codex /opt/dev-setup 2>/dev/null || true').out.trim(), '');
+  assert.ok(!hist.includes(SMOKE_PAT), 'git_pat must never appear in docker history');
+  assert.equal(
+    devExec(`grep -rn "${SMOKE_PAT}" /etc /opt /home /root /tmp 2>/dev/null || true`).out.trim(),
+    '',
+    'git_pat must never appear in the final dev container filesystem',
+  );
   assert.notEqual(devExec('echo {} > /etc/claude-code/managed-mcp.json').code, 0);
 
   const codexCfg = devOk('cat /etc/codex/config.toml');
