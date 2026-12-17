@@ -145,6 +145,40 @@ test('npm updates respect the 7 day release-age policy', () => {
   assert.ok(config.packageRules.some((r) => r.matchDatasources?.includes('npm') && r.minimumReleaseAge === '7 days'));
 });
 
+test('ADR-0001 pnpm 7-day supply-chain policy stays in parity across all Dockerfiles, variant metadata, and Renovate', () => {
+  const expectedDays = 7;
+  const expectedMinutes = String(expectedDays * 24 * 60); // 10080
+  assert.equal(config.minimumReleaseAge, `${expectedDays} days`);
+
+  const requiredFlags = {
+    pnpm_config_minimum_release_age: expectedMinutes,
+    pnpm_config_minimum_release_age_strict: 'true',
+    pnpm_config_trust_policy: 'no-downgrade',
+    pnpm_config_strict_dep_builds: 'true',
+    pnpm_config_block_exotic_subdeps: 'true',
+  };
+
+  for (const file of [
+    'variants/node/Dockerfile',
+    'mcp-gateway/Dockerfile',
+    'kits/cloudflare/Dockerfile',
+    'extension-builder/Dockerfile',
+  ]) {
+    const text = read(file);
+    for (const [k, v] of Object.entries(requiredFlags)) {
+      assert.ok(text.includes(`${k}=${v}`), `${file} is missing ADR-0001 policy ${k}=${v}`);
+    }
+  }
+
+  const variantDc = read('variants/node/devcontainer.json');
+  for (const [k, v] of Object.entries(requiredFlags)) {
+    assert.ok(
+      new RegExp(`"${k}"\\s*:\\s*"${v}"`).test(variantDc),
+      `variants/node/devcontainer.json is missing ADR-0001 policy "${k}": "${v}"`,
+    );
+  }
+});
+
 test('the release workflow rebuilds weekly', () => {
   assert.match(read('.github/workflows/ci.yml'), /^ {2}schedule:\n {4}- cron: '\d+ \d+ \* \* \d'/m);
 });
