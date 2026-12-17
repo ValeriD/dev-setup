@@ -3,7 +3,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse as parseJsonc, printParseErrorCode } from 'jsonc-parser';
-import { describeEntry, ManifestError, mergeLayers, schema, secretDeclarers, validateManifest } from './extensions/index.mjs';
+import { describeEntry, ManifestError, mergeLayers, schema, secretDeclarers, validateManifest } from './addons/index.mjs';
 
 /** Strict JSON (Extension Manifests and Presets are plain JSON): { value } or { error }. */
 export function readJson(file) {
@@ -207,7 +207,7 @@ export function manifestProblems(manifest) {
 
 /** A project's valid Extension Manifest: { file, manifest } or { error, problems? }. */
 export function readProjectManifest(project) {
-  const file = join(project, '.devcontainer/extensions.json');
+  const file = join(project, '.devcontainer/addons.json');
   if (!existsSync(file)) return { error: `${file} (Extension Manifest) is missing` };
   const { value: manifest, error } = readJson(file);
   if (error) return { error: `${file}: ${error}` };
@@ -246,12 +246,12 @@ export function listPresets(repo) {
         if (preset && typeof preset === 'object' && 'egress' in preset) problems.push('a Preset has no top-level "egress": put each domain on the entry that needs it (its own "egress")');
         // Container-wide secrets are the project's own: a Preset's secrets are on its MCP entries.
         if (preset && typeof preset === 'object' && 'secrets' in preset) problems.push('a Preset has no top-level "secrets": a secret an MCP server needs goes on that entry ("env" or "bearerTokenEnv"); a container-wide one is the project\'s own');
-        (Array.isArray(preset?.extensions) ? preset.extensions : []).forEach((e, i) => {
+        (Array.isArray(preset?.addons) ? preset.addons : []).forEach((e, i) => {
           if (e && typeof e === 'object' && 'preset' in e) problems.push(`${describeEntry(e, i)}: a Preset's own entries carry no "preset" tag; the tag is added when they are copied into a project`);
         });
       }
       const doc = { name, file, description: typeof preset?.description === 'string' ? preset.description : null, problems };
-      if (!problems.length) doc.extensions = preset.extensions;
+      if (!problems.length) doc.addons = preset.addons;
       return doc;
     });
 }
@@ -274,7 +274,7 @@ export function egressNeededBy(entries) {
  * `bearerTokenEnv`) and its top-level `secrets` ("container-wide"). A name may have both.
  * @returns {Map<string, string[]>} name -> declarers, in first-seen order
  */
-export const secretsNeededBy = (manifest) => secretDeclarers(manifest.extensions, manifest.secrets ?? [], describeEntry);
+export const secretsNeededBy = (manifest) => secretDeclarers(manifest.addons, manifest.secrets ?? [], describeEntry);
 
 /** True when `host` is `domain` or one of its subdomains (an allowlist domain covers its subdomains). */
 export const covers = (domain, host) => host === domain || host.endsWith(`.${domain}`);
@@ -287,7 +287,7 @@ export const covers = (domain, host) => host === domain || host.endsWith(`.${dom
  */
 export function egressDeclarations(layers) {
   return layers.flatMap(({ layer, manifest }) => [
-    ...(manifest.extensions ?? []).flatMap((e, i) => (e.egress ?? []).map((domain) => ({ domain, layer, neededBy: describeEntry(e, i) }))),
+    ...(manifest.addons ?? []).flatMap((e, i) => (e.egress ?? []).map((domain) => ({ domain, layer, neededBy: describeEntry(e, i) }))),
     ...(manifest.egress ?? []).map((domain) => ({ domain, layer, neededBy: TOP_LEVEL_EGRESS })),
   ]);
 }
@@ -314,7 +314,7 @@ export function egressCoverage(declarations) {
  * @returns {{name: string, layer: string, neededBy: string[]}[]}
  */
 export const secretDeclarations = (layers) =>
-  layers.flatMap(({ layer, manifest }) => [...secretsNeededBy({ extensions: [], ...manifest })].map(([name, neededBy]) => ({ name, layer, neededBy })));
+  layers.flatMap(({ layer, manifest }) => [...secretsNeededBy({ addons: [], ...manifest })].map(([name, neededBy]) => ({ name, layer, neededBy })));
 
 /**
  * The Named Secrets that go with removing the entries at `indexes`: each removed MCP entry's
@@ -327,8 +327,8 @@ export const secretDeclarations = (layers) =>
 export function secretsGoing(manifest, indexes, imageLayers = []) {
   const fromLayers = secretDeclarations(imageLayers);
   const removed = new Set(indexes);
-  const staying = secretsNeededBy({ ...manifest, extensions: manifest.extensions.map((e, i) => (removed.has(i) ? { kind: 'removed' } : e)) });
-  const going = secretsNeededBy({ extensions: manifest.extensions.map((e, i) => (removed.has(i) ? e : { kind: 'staying' })) });
+  const staying = secretsNeededBy({ ...manifest, addons: manifest.addons.map((e, i) => (removed.has(i) ? { kind: 'removed' } : e)) });
+  const going = secretsNeededBy({ addons: manifest.addons.map((e, i) => (removed.has(i) ? e : { kind: 'staying' })) });
   return [...going.keys()].map((name) => ({
     name,
     stillDeclaredBy: [...(staying.get(name) ?? []), ...fromLayers.filter((d) => d.name === name).flatMap((d) => d.neededBy.map((by) => `${d.layer}: ${by}`))],
@@ -360,9 +360,9 @@ export function extensionIdentity(e) {
 export function egressGoing(manifest, indexes, imageLayers = []) {
   const fromLayers = egressDeclarations(imageLayers);
   const removed = new Set(indexes);
-  const staying = egressNeededBy(manifest.extensions.flatMap((entry, index) => (removed.has(index) ? [] : [{ entry, index }])));
+  const staying = egressNeededBy(manifest.addons.flatMap((entry, index) => (removed.has(index) ? [] : [{ entry, index }])));
   const topLevel = manifest.egress ?? [];
-  const own = [...new Set([...removed].flatMap((i) => manifest.extensions[i].egress ?? []))];
+  const own = [...new Set([...removed].flatMap((i) => manifest.addons[i].egress ?? []))];
   return own.map((domain) => ({
     domain,
     stillAllowedBy: [

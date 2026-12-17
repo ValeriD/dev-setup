@@ -1,6 +1,6 @@
 # Build context is the repository root:
-#   docker build -f extension-builder/Dockerfile .
-# Digest-pinned throwaway build-time extension renderer (ADR-0009).
+#   docker build -f addon-builder/Dockerfile .
+# Digest-pinned throwaway build-time Agent Add-on renderer (ADR-0009).
 
 FROM node:24-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205 AS deps
 
@@ -28,10 +28,10 @@ RUN apt-get update \
  && (find / -xdev -type f \( -perm -4000 -o -perm -2000 \) -exec chmod ug-s {} + 2>/dev/null || true)
 
 COPY --from=deps /deps/node_modules /opt/skills/dev-container/scripts/node_modules
-COPY --chmod=0444 skills/dev-container/scripts/extensions/ /opt/skills/dev-container/scripts/extensions/
-COPY --chmod=0555 extension-builder/cli.mjs /opt/extension-builder/cli.mjs
+COPY --chmod=0444 skills/dev-container/scripts/addons/ /opt/skills/dev-container/scripts/addons/
+COPY --chmod=0555 addon-builder/cli.mjs /opt/addon-builder/cli.mjs
 
-ENTRYPOINT ["node", "/opt/extension-builder/cli.mjs"]
+ENTRYPOINT ["node", "/opt/addon-builder/cli.mjs"]
 
 ARG REVISION=
 LABEL org.opencontainers.image.revision=${REVISION}

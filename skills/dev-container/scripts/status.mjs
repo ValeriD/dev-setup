@@ -12,7 +12,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { DEFAULT_GIT_BASE, describeEntry, fetchBySha, repoUrl } from './extensions/index.mjs';
+import { DEFAULT_GIT_BASE, describeEntry, fetchBySha, repoUrl } from './addons/index.mjs';
 import { copyFileFromContainer, docker } from './docker.mjs';
 import { lastObject, npmView } from './inspect.mjs';
 import { PROJECT, projectLayers } from './image-layers.mjs';
@@ -55,7 +55,7 @@ export function status([dir], { 'skip-image-check': skipImage, domain }, ctx) {
       problems: validated.problems,
       image: imageStatus(validated, skipImage, ctx),
       presets: presetStatus(ctx.repo, manifest),
-      extensions: extensionAges(manifest.extensions),
+      addons: addonAges(manifest.addons),
       layers: layersDoc(image),
       egress: egressStatus(image, layers, domain),
       env: hostEnv(project, validated.secrets ?? [], image, remoteEnv),
@@ -69,7 +69,7 @@ export function status([dir], { 'skip-image-check': skipImage, domain }, ctx) {
 /** Which layers were read from the pinned image, or why they are unknown. */
 function layersDoc(image) {
   if (!image.known) return { known: false, image: image.image, reason: image.reason };
-  return { known: true, image: image.image, read: image.layers.map(({ layer, variant }) => ({ layer, ...(variant ? { variant } : {}) })) };
+  return { known: true, image: image.image, read: image.layers.map(({ layer, toolchain }) => ({ layer, ...(toolchain ? { toolchain } : {}) })) };
 }
 
 /**
@@ -97,11 +97,11 @@ function egressStatus(image, layers, domain) {
 // ---------- Image ----------
 
 function imageStatus(validated, skip, ctx) {
-  const doc = { current: validated.image ?? null, variant: validated.variant ?? null };
+  const doc = { current: validated.image ?? null, toolchain: validated.toolchain ?? null };
   if (skip) return { ...doc, latest: null, newerVerified: null, note: 'registry not checked (--skip-image-check)' };
-  if (!doc.variant) return { ...doc, latest: null, newerVerified: null, note: 'the image is not one of this repository\'s Variants; nothing to compare with' };
+  if (!doc.toolchain) return { ...doc, latest: null, newerVerified: null, note: 'the image is not one of this repository\'s Toolchains; nothing to compare with' };
   const runVerifyImage = ctx.verifyImage ?? verifyImage;
-  const r = runVerifyImage([doc.variant], { current: doc.current }, ctx).doc;
+  const r = runVerifyImage([doc.toolchain], { current: doc.current }, ctx).doc;
   if (!r.ok) return { ...doc, latest: { ok: false, failed: r.failed, error: r.error, ...(r.image ? { image: r.image } : {}) }, newerVerified: null };
   const newer = r.changes?.newer ?? null;
   return {
@@ -126,9 +126,9 @@ const untagged = ({ preset, ...rest }) => rest;
  */
 function presetStatus(repo, manifest) {
   const presets = new Map(listPresets(repo).map((p) => [p.name, p]));
-  const names = [...new Set(manifest.extensions.flatMap((e) => (e.preset ? [e.preset] : [])))];
+  const names = [...new Set(manifest.addons.flatMap((e) => (e.preset ? [e.preset] : [])))];
   return names.map((name) => {
-    const tagged = manifest.extensions.flatMap((e, index) => (e.preset === name ? [{ index, entry: untagged(e) }] : []));
+    const tagged = manifest.addons.flatMap((e, index) => (e.preset === name ? [{ index, entry: untagged(e) }] : []));
     const p = presets.get(name);
     const base = { name, entries: tagged.length, indexes: tagged.map((t) => t.index) };
     if (!p) return { ...base, state: 'missing', note: `presets/${name}.json no longer exists; the project keeps its copies` };
@@ -140,7 +140,7 @@ function presetStatus(repo, manifest) {
       return i < 0 ? null : left.splice(i, 1)[0];
     };
     // Exact copies first, then the same extension at another Pinned Ref or with other fields.
-    const pending = p.extensions.filter((want) => !take((t) => canon(t.entry) === canon(want)));
+    const pending = p.addons.filter((want) => !take((t) => canon(t.entry) === canon(want)));
     const added = [];
     const changed = [];
     for (const want of pending) {
@@ -157,7 +157,7 @@ function presetStatus(repo, manifest) {
         diff: { added, changed, removed },
         // Replace the entries at `indexes` with these, in this order. A Preset carries egress
         // only on its entries, so this carries every egress change too.
-        resync: { entries: p.extensions.map((e) => ({ ...e, preset: name })) },
+        resync: { entries: p.addons.map((e) => ({ ...e, preset: name })) },
       } : {}),
     };
   });
@@ -195,10 +195,10 @@ function publishDate(pkg, version, cache) {
   return date ? { date } : { error: `${pkg} has no publish time for ${version}` };
 }
 
-function extensionAges(extensions) {
+function addonAges(addons) {
   const commits = new Map();
   const times = new Map();
-  return extensions.map((e, index) => {
+  return addons.map((e, index) => {
     const s = e.source ?? {};
     const doc = { index, entry: describeEntry(e, index), kind: e.kind, agents: e.agents, ...(e.preset ? { preset: e.preset } : {}) };
     let pinned = null;
@@ -277,7 +277,7 @@ function containerStatus(project, configured, remoteEnv) {
   const [id, state] = rows[0];
   const doc = { found: true, id, state, ...(rows.length > 1 ? { note: `${rows.length} containers carry this folder's label; showing the first` } : {}) };
 
-  const manifestFile = join(project, '.devcontainer/extensions.json');
+  const manifestFile = join(project, '.devcontainer/addons.json');
   const manifestHash = existsSync(manifestFile) ? sha256(readFileSync(manifestFile)) : 'none';
   const reasons = [];
   const unknown = [];
@@ -306,7 +306,7 @@ function containerStatus(project, configured, remoteEnv) {
   // Running: read as node. Stopped: copy the file out (a start would re-apply the manifest).
   const appliedHash = state === 'running' ? execRead(id) : copyFileFromContainer(id, APPLIED_HASH_PATH);
   if (appliedHash === null) unknown.push(`${APPLIED_HASH_PATH} cannot be read from the ${state} container (an image from before the applied hash existed, or a container that never finished starting); recreate to compare`);
-  else if (appliedHash !== manifestHash) reasons.push('.devcontainer/extensions.json changed after the container started');
+  else if (appliedHash !== manifestHash) reasons.push('.devcontainer/addons.json changed after the container started');
   const pendingRecreate = reasons.length ? true : unknown.length ? null : false;
   return { ...doc, manifestHash, appliedHash, pendingRecreate, reasons, unknown };
 }

@@ -1,7 +1,7 @@
 // Tier 2/3 scoped Compose smoke test (ADR-0009 build-time extension rendering +
 // zero /opt/dev-setup/installer in dev + zero git_pat secret leakage).
 // Boots ONE shared 2-container Compose stack (`egress-proxy` + `dev`) built
-// via `.devcontainer/Dockerfile` (`extension-builder` + scratch Kit overlays).
+// via `.devcontainer/Dockerfile` (`addon-builder` + scratch Kit overlays).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -62,7 +62,7 @@ before(async () => {
     must('docker', ['build', '-t', PROXY_IMAGE, join(REPO, 'egress-proxy')]);
   }
   if (!process.env.DEV_SETUP_TEST_IMAGE) {
-    must('docker', ['build', '-t', DEV_IMAGE, '-f', join(REPO, 'variants/node/Dockerfile'), REPO]);
+    must('docker', ['build', '-t', DEV_IMAGE, '-f', join(REPO, 'toolchains/node/Dockerfile'), REPO]);
   }
 
   rootDir = mkdtempSync(join(tmpdir(), 'dev-setup-hostext-'));
@@ -92,19 +92,19 @@ before(async () => {
 
   const DUMMY_PROXY_DIGEST = `ghcr.io/valerid/dev-setup/egress-proxy@sha256:${'b'.repeat(64)}`;
   const DUMMY_GW_DIGEST = `ghcr.io/valerid/dev-setup/mcp-gateway@sha256:${'c'.repeat(64)}`;
-  const DUMMY_BUILDER_DIGEST = `ghcr.io/valerid/dev-setup/extension-builder@sha256:${'d'.repeat(64)}`;
-  const extBuilderImg = process.env.DEV_SETUP_EXT_BUILDER_IMAGE || 'dev-setup-extension-builder:smoke';
+  const DUMMY_BUILDER_DIGEST = `ghcr.io/valerid/dev-setup/addon-builder@sha256:${'d'.repeat(64)}`;
+  const extBuilderImg = process.env.DEV_SETUP_EXT_BUILDER_IMAGE || 'dev-setup-addon-builder:smoke';
   const claudeKitImg = process.env.DEV_SETUP_CLAUDE_KIT_IMAGE || 'dev-setup-kit-claude:smoke';
   const codexKitImg = process.env.DEV_SETUP_CODEX_KIT_IMAGE || 'dev-setup-kit-codex:smoke';
-  if (!process.env.DEV_SETUP_EXT_BUILDER_IMAGE) must('docker', ['build', '-t', extBuilderImg, '-f', join(REPO, 'extension-builder/Dockerfile'), REPO]);
+  if (!process.env.DEV_SETUP_EXT_BUILDER_IMAGE) must('docker', ['build', '-t', extBuilderImg, '-f', join(REPO, 'addon-builder/Dockerfile'), REPO]);
   if (!process.env.DEV_SETUP_CLAUDE_KIT_IMAGE) must('docker', ['build', '-t', claudeKitImg, join(REPO, 'kits/claude')]);
   if (!process.env.DEV_SETUP_CODEX_KIT_IMAGE) must('docker', ['build', '-t', codexKitImg, join(REPO, 'kits/codex')]);
 
   mkdirSync(join(projectDir, '.devcontainer'), { recursive: true });
   writeFileSync(
-    join(projectDir, '.devcontainer/extensions.json'),
+    join(projectDir, '.devcontainer/addons.json'),
     JSON.stringify({
-      extensions: [
+      addons: [
         { kind: 'skill', agents: ['claude', 'codex'], private: true, source: { github: 'acme/ext', path: 'skills/greet', sha }, egress: ['skills.example.com'] },
         { kind: 'plugin', agents: ['claude'], source: { github: 'acme/ext', path: 'plugins/helper', sha } },
         { kind: 'hook', agents: ['claude'], event: 'SessionStart', matcher: 'startup', source: { github: 'acme/ext', path: 'hooks/on-start.sh', sha } },
@@ -124,7 +124,7 @@ before(async () => {
         '--image', `ghcr.io/valerid/dev-setup/node@${DUMMY_DIGEST}`,
         '--egress-proxy-image', DUMMY_PROXY_DIGEST,
         '--mcp-gateway-image', DUMMY_GW_DIGEST,
-        '--extension-builder-image', DUMMY_BUILDER_DIGEST,
+        '--addon-builder-image', DUMMY_BUILDER_DIGEST,
         '--github-repo', 'ValeriD/demo-repo',
       ],
       { repo: REPO, kitsDir: pinnedKits },
@@ -136,8 +136,8 @@ before(async () => {
     mkdirSync(join(ctxGitBase, 'acme'), { recursive: true });
     must('cp', ['-R', join(gitBase, 'acme/ext.git'), join(ctxGitBase, 'acme/ext.git')]);
 
-    const claudeOverlay = JSON.parse(readFileSync(join(pinnedKits, 'claude/kit.json'), 'utf8')).overlay;
-    const codexOverlay = JSON.parse(readFileSync(join(pinnedKits, 'codex/kit.json'), 'utf8')).overlay;
+    const claudeOverlay = JSON.parse(readFileSync(join(pinnedKits, 'claude/kit.json'), 'utf8')).image;
+    const codexOverlay = JSON.parse(readFileSync(join(pinnedKits, 'codex/kit.json'), 'utf8')).image;
     const dfPath = join(projectDir, '.devcontainer/Dockerfile');
     writeFileSync(
       dfPath,
@@ -147,8 +147,8 @@ before(async () => {
         .replaceAll(claudeOverlay, claudeKitImg)
         .replaceAll(codexOverlay, codexKitImg)
         .replace(
-          'COPY extensions.resolved.json /in/extensions.resolved.json',
-          'COPY smoke-git /in/smoke-git\nCOPY extensions.resolved.json /in/extensions.resolved.json',
+          'COPY addons.resolved.json /in/addons.resolved.json',
+          'COPY smoke-git /in/smoke-git\nCOPY addons.resolved.json /in/addons.resolved.json',
         )
         .replace('--out /out \\', '--out /out \\\n      --git-base /in/smoke-git \\'),
     );

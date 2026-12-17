@@ -80,7 +80,7 @@ before(() => {
   // Seed custom kits directory with copies of real claude/codex kits plus synthetic reference kits.
   for (const builtin of ['claude', 'codex']) {
     const src = JSON.parse(readFileSync(join(REPO, 'kits', builtin, 'kit.json'), 'utf8'));
-    src.overlay = `ghcr.io/valerid/dev-setup/kits/${builtin}:${src.version}@sha256:${'f'.repeat(64)}`;
+    src.image = `ghcr.io/valerid/dev-setup/kits/${builtin}:${src.version}@sha256:${'f'.repeat(64)}`;
     writeKit(builtin, src);
   }
 
@@ -96,7 +96,7 @@ before(() => {
       service: 'playwright',
       image: 'mcr.microsoft.com/playwright:v${param:version}-noble',
       command: ['npx', '-y', 'playwright@${param:version}', 'run-server', '--port', '3000', '--host', '0.0.0.0'],
-      networks: ['sandbox-net'],
+      networks: ['internal-net'],
       cap_drop: ['ALL'],
       init: true,
     },
@@ -104,7 +104,7 @@ before(() => {
       PW_TEST_CONNECT_WS_ENDPOINT: 'ws://playwright:3000/',
     },
     egress: [],
-    extensions: [
+    addons: [
       {
         kind: 'mcp',
         name: 'playwright',
@@ -119,8 +119,8 @@ before(() => {
     type: 'cli',
     version: '4.14.0',
     description: 'Cloudflare wrangler CLI + proxy-injected API token + Cloudflare skill',
-    overlay: `ghcr.io/valerid/dev-setup/kits/cloudflare:4.14.0@${DIGEST}`,
-    requiresVariant: ['node'],
+    image: `ghcr.io/valerid/dev-setup/kits/cloudflare:4.14.0@${DIGEST}`,
+    requiresToolchain: ['node'],
     egress: [],
     secrets: [
       {
@@ -132,7 +132,7 @@ before(() => {
         allowedPathRegex: '^/client/v4/.*',
       },
     ],
-    extensions: [
+    addons: [
       {
         kind: 'skill',
         name: 'cf-workers',
@@ -173,27 +173,27 @@ test('validateKit enforces discriminated agent/cli/service rules, overlay pinnin
   const overlayFor = (name, version = '1.0.0') => `ghcr.io/valerid/dev-setup/kits/${name}:${version}@${DIGEST}`;
 
   // Missing required type-specific fields
-  assert.ok(validateKit({ name: 'a', type: 'agent', version: '1.0.0', description: 'a' }).some((p) => /overlay|loginVolume|policyPath/.test(p)));
-  assert.ok(validateKit({ name: 'c', type: 'cli', version: '1.0.0', description: 'c' }).some((p) => /overlay/.test(p)));
+  assert.ok(validateKit({ name: 'a', type: 'agent', version: '1.0.0', description: 'a' }).some((p) => /image|loginVolume|policyPath/.test(p)));
+  assert.ok(validateKit({ name: 'c', type: 'cli', version: '1.0.0', description: 'c' }).some((p) => /image/.test(p)));
   assert.ok(validateKit({ name: 's', type: 'service', version: '1.0.0', description: 's' }).some((p) => /sidecar/.test(p)));
 
   // Forbidden legacy & cross-type fields
   for (const [label, kit, expected] of [
-    ['legacy devFeature on cli', { name: 'c', type: 'cli', version: '1.0.0', description: 'c', overlay: overlayFor('c'), devFeature: './feature' }, /devFeature/],
-    ['legacy installScript on agent', { name: 'a', type: 'agent', version: '1.0.0', description: 'a', overlay: overlayFor('a'), loginVolume: { name: 'a', target: '.a' }, policyPath: '/etc/dev-setup/kits/a/p.json', installScript: './install.sh' }, /installScript/],
-    ['sidecar on agent', { name: 'a', type: 'agent', version: '1.0.0', description: 'a', overlay: overlayFor('a'), loginVolume: { name: 'a', target: '.a' }, policyPath: '/etc/dev-setup/kits/a/p.json', sidecar: { service: 'x', image: 'alpine:3.20' } }, /sidecar/],
-    ['loginVolume on cli', { name: 'c', type: 'cli', version: '1.0.0', description: 'c', overlay: overlayFor('c'), loginVolume: { name: 'c', target: '.c' } }, /loginVolume/],
+    ['legacy devFeature on cli', { name: 'c', type: 'cli', version: '1.0.0', description: 'c', image: overlayFor('c'), devFeature: './feature' }, /devFeature/],
+    ['legacy installScript on agent', { name: 'a', type: 'agent', version: '1.0.0', description: 'a', image: overlayFor('a'), loginVolume: { name: 'a', target: '.a' }, policyPath: '/etc/dev-setup/kits/a/p.json', installScript: './install.sh' }, /installScript/],
+    ['sidecar on agent', { name: 'a', type: 'agent', version: '1.0.0', description: 'a', image: overlayFor('a'), loginVolume: { name: 'a', target: '.a' }, policyPath: '/etc/dev-setup/kits/a/p.json', sidecar: { service: 'x', image: 'alpine:3.20' } }, /sidecar/],
+    ['loginVolume on cli', { name: 'c', type: 'cli', version: '1.0.0', description: 'c', image: overlayFor('c'), loginVolume: { name: 'c', target: '.c' } }, /loginVolume/],
     ['policyPath on service', { name: 's', type: 'service', version: '1.0.0', description: 's', sidecar: { service: 'x', image: 'alpine:3.20' }, policyPath: '/etc/dev-setup/kits/s/p.json' }, /policyPath/],
   ]) {
     const errs = validateKit(kit);
     assert.ok(errs.some((p) => expected.test(p)), `${label}: expected ${expected}, got ${errs.join('\n')}`);
   }
 
-  // Unpinned overlay rejected by default, allowed with allowLocalOverlay; mismatched overlay name/version rejected
-  const localCli = { name: 'local-cli', type: 'cli', version: '1.0.0', description: 'local', overlay: 'local/my-cli:dev' };
+  // Unpinned overlay rejected by default, allowed with allowLocalImage; mismatched overlay name/version rejected
+  const localCli = { name: 'local-cli', type: 'cli', version: '1.0.0', description: 'local', image: 'local/my-cli:dev' };
   assert.ok(validateKit(localCli).some((p) => /digest-pinned/i.test(p)));
-  assert.deepEqual(validateKit(localCli, '', { allowLocalOverlay: true }), []);
-  const mismatchedOverlay = validateKit({ name: 'c', type: 'cli', version: '2.0.0', description: 'c', overlay: overlayFor('c', '1.0.0') });
+  assert.deepEqual(validateKit(localCli, '', { allowLocalImage: true }), []);
+  const mismatchedOverlay = validateKit({ name: 'c', type: 'cli', version: '2.0.0', description: 'c', image: overlayFor('c', '1.0.0') });
   assert.ok(mismatchedOverlay.some((p) => /must match kit name and version/i.test(p)), mismatchedOverlay.join('\n'));
 
   // policyPath must stay under /etc/dev-setup/kits/<name>/
@@ -202,7 +202,7 @@ test('validateKit enforces discriminated agent/cli/service rules, overlay pinnin
     type: 'agent',
     version: '1.0.0',
     description: 'a',
-    overlay: overlayFor('a'),
+    image: overlayFor('a'),
     loginVolume: { name: 'a-login', target: '.a' },
     policyPath: '/etc/dev-setup/kits/other/p.json',
   });
@@ -214,7 +214,7 @@ test('validateKit enforces discriminated agent/cli/service rules, overlay pinnin
     type: 'cli',
     version: '1.0.0',
     description: 'c',
-    overlay: overlayFor('c'),
+    image: overlayFor('c'),
     devEnv: { SECRET: '${HOST_SECRET:-}' },
   });
   assert.ok(badDevEnv.some((p) => /INV-3/i.test(p)), badDevEnv.join('\n'));
@@ -225,9 +225,9 @@ test('validateKit enforces discriminated agent/cli/service rules, overlay pinnin
     type: 'service',
     version: '1.0.0',
     description: 'violates INV-1',
-    sidecar: { service: 'db', image: 'postgres:16.4', networks: ['sandbox-net', 'egress-net'] },
+    sidecar: { service: 'db', image: 'postgres:16.4', networks: ['internal-net', 'egress-net'] },
   });
-  assert.ok(netProblems.some((p) => /sandbox-net|egress-net|networks/i.test(p)), netProblems.join('\n'));
+  assert.ok(netProblems.some((p) => /internal-net|egress-net|networks/i.test(p)), netProblems.join('\n'));
 
   // Sidecar mounting docker.sock (INV-6)
   const sockProblems = validateKit({
@@ -257,8 +257,8 @@ test('validateKit enforces discriminated agent/cli/service rules, overlay pinnin
     type: 'cli',
     version: '1.0.0',
     description: 'floating mcp version',
-    overlay: overlayFor('bad-pin'),
-    extensions: [
+    image: overlayFor('bad-pin'),
+    addons: [
       { kind: 'mcp', name: 'bad', agents: ['claude'], source: { npm: '@acme/mcp', version: '^1.2.3' } },
     ],
   });
@@ -270,7 +270,7 @@ test('validateKit enforces discriminated agent/cli/service rules, overlay pinnin
     type: 'cli',
     version: '1.0.0',
     description: 'bad secrets',
-    overlay: overlayFor('bad-secret'),
+    image: overlayFor('bad-secret'),
     secrets: [
       { name: 'TOK_A', routeId: 'healthz', upstream: 'https://api.example.com', auth: { type: 'bearer' }, baseUrlEnv: 'DUP_URL' },
       { name: 'TOK_B', routeId: 'status', upstream: 'http://api.example.com', auth: { type: 'header', header: 'Host' }, baseUrlEnv: 'DUP_URL' },
@@ -294,14 +294,14 @@ test('validateKit enforces discriminated agent/cli/service rules, overlay pinnin
   assert.ok(paramProblems.some((p) => /missing/i.test(p)), paramProblems.join('\n'));
 });
 
-test('expandKitSecrets and mergeAssembly handle bearer/basic/header auth, optional baseUrlEnv, requiresVariant, overlays, loginVolume.target, and hasPrivateExtensions without widening allowDomains', () => {
+test('expandKitSecrets and mergeAssembly handle bearer/basic/header auth, optional baseUrlEnv, requiresToolchain, overlays, loginVolume.target, and hasPrivateAddons without widening allowDomains', () => {
   const secretKit = {
     name: 'multi-api',
     type: 'cli',
     version: '1.2.3',
     description: 'Exercises all 3 auth types and optional baseUrlEnv',
-    overlay: `ghcr.io/valerid/dev-setup/kits/multi-api:1.2.3@${DIGEST}`,
-    requiresVariant: ['node'],
+    image: `ghcr.io/valerid/dev-setup/kits/multi-api:1.2.3@${DIGEST}`,
+    requiresToolchain: ['node'],
     secrets: [
       {
         name: 'BEARER_TOK',
@@ -325,7 +325,7 @@ test('expandKitSecrets and mergeAssembly handle bearer/basic/header auth, option
         baseUrlEnv: 'HEADER_BASE_URL',
       },
     ],
-    extensions: [
+    addons: [
       {
         kind: 'mcp',
         name: 'multi-mcp',
@@ -376,15 +376,15 @@ test('expandKitSecrets and mergeAssembly handle bearer/basic/header auth, option
 
   const agentKit = loadKit(REPO, 'claude');
   const plan = mergeAssembly({
-    variant: 'node',
-    variantUser: 'devuser',
+    toolchain: 'node',
+    toolchainUser: 'devuser',
     devImage: DEV_IMAGE,
     egressProxyImage: PROXY_IMAGE,
     mcpGatewayImage: GATEWAY_IMAGE,
     baseEgress: ['registry.npmjs.org'],
     kits: [agentKit, secretKit],
     projectManifest: {
-      extensions: [
+      addons: [
         {
           kind: 'skill',
           name: 'priv-skill',
@@ -401,28 +401,28 @@ test('expandKitSecrets and mergeAssembly handle bearer/basic/header auth, option
   for (const host of ['bearer.example.com', 'basic.example.com', 'header.example.com']) {
     assert.ok(!plan.allowDomains.includes(host), `upstream ${host} must not be auto-added to allowDomains`);
   }
-  assert.deepEqual(plan.overlays, [
-    { name: 'claude', type: 'agent', image: agentKit.overlay, policyPath: agentKit.policyPath },
-    { name: 'multi-api', type: 'cli', image: secretKit.overlay },
+  assert.deepEqual(plan.kitImages, [
+    { name: 'claude', type: 'agent', image: agentKit.image, policyPath: agentKit.policyPath },
+    { name: 'multi-api', type: 'cli', image: secretKit.image },
   ]);
   assert.deepEqual(plan.loginVolumes, [{ name: 'claude-login', containerPath: '/home/devuser/.claude' }]);
-  assert.equal(plan.hasPrivateExtensions, true);
+  assert.equal(plan.hasPrivateAddons, true);
   assert.deepEqual(plan.gatewayEnv, {
     API_KEY: 'proxy-managed',
     BEARER_BASE_URL: 'http://egress-proxy:8080/svc-bearer',
     BEARER_TOK: 'proxy-managed',
   });
 
-  // requiresVariant fails closed on mismatch
+  // requiresToolchain fails closed on mismatch
   assert.throws(
     () => mergeAssembly({
-      variant: 'python',
+      toolchain: 'python',
       devImage: DEV_IMAGE,
       egressProxyImage: PROXY_IMAGE,
       mcpGatewayImage: GATEWAY_IMAGE,
       kits: [secretKit],
     }),
-    /requires variant node.*got "python"/i,
+    /requires toolchain node.*got "python"/i,
   );
 });
 
@@ -468,7 +468,7 @@ test('resolveKitParams fails closed when substitution produces unpinned :latest 
     name: 'dyn-ext',
     description: 'dynamic ext version',
     params: { ver: { type: 'string' } },
-    extensions: [
+    addons: [
       { kind: 'mcp', name: 'dyn', agents: ['claude'], source: { npm: '@acme/dyn', version: '${param:ver}' } },
     ],
   };
@@ -482,14 +482,14 @@ test('resolveKitParams fails closed when substitution produces unpinned :latest 
 
 test('mergeAssembly fails closed on sidecar, injectRoute, conflicting devEnv, and duplicate extension collisions', () => {
   const baseArgs = {
-    variant: 'node',
+    toolchain: 'node',
     devImage: DEV_IMAGE,
     egressProxyImage: PROXY_IMAGE,
     mcpGatewayImage: GATEWAY_IMAGE,
     githubRepo: 'ValeriD/demo',
     patEnvVar: 'DEV_SETUP_GITHUB_PAT',
     baseEgress: ['registry.npmjs.org', 'github.com'],
-    projectManifest: { extensions: [] },
+    projectManifest: { addons: [] },
     activeAgents: ['claude', 'codex'],
   };
 
@@ -542,10 +542,10 @@ test('mergeAssembly fails closed on sidecar, injectRoute, conflicting devEnv, an
   assert.throws(() => mergeAssembly({
     ...baseArgs,
     kits: [
-      { name: 'k1', description: 'k1', extensions: [{ kind: 'mcp', name: 'dup-mcp', agents: ['claude'], source: { npm: '@acme/a', version: '1.0.0' } }] },
+      { name: 'k1', description: 'k1', addons: [{ kind: 'mcp', name: 'dup-mcp', agents: ['claude'], source: { npm: '@acme/a', version: '1.0.0' } }] },
     ],
     projectManifest: {
-      extensions: [{ kind: 'mcp', name: 'dup-mcp', agents: ['claude'], source: { npm: '@acme/b', version: '1.0.0' } }],
+      addons: [{ kind: 'mcp', name: 'dup-mcp', agents: ['claude'], source: { npm: '@acme/b', version: '1.0.0' } }],
     },
   }), /MCP server name "dup-mcp"/i);
 
@@ -553,8 +553,8 @@ test('mergeAssembly fails closed on sidecar, injectRoute, conflicting devEnv, an
   assert.throws(() => mergeAssembly({
     ...baseArgs,
     kits: [
-      { name: 'k1', description: 'k1', extensions: [{ kind: 'skill', name: 'same-skill', agents: ['claude'], source: { github: 'acme/kit-skills', path: 'skills/cf-workers', sha: sha['kit-skills'] } }] },
-      { name: 'k2', description: 'k2', extensions: [{ kind: 'skill', name: 'same-skill', agents: ['claude'], source: { github: 'acme/kit-skills', path: 'skills/pw-helper', sha: sha['kit-skills'] } }] },
+      { name: 'k1', description: 'k1', addons: [{ kind: 'skill', name: 'same-skill', agents: ['claude'], source: { github: 'acme/kit-skills', path: 'skills/cf-workers', sha: sha['kit-skills'] } }] },
+      { name: 'k2', description: 'k2', addons: [{ kind: 'skill', name: 'same-skill', agents: ['claude'], source: { github: 'acme/kit-skills', path: 'skills/pw-helper', sha: sha['kit-skills'] } }] },
     ],
   }), /skill name "same-skill"/i);
 
@@ -581,8 +581,8 @@ test('mergeAssembly fails closed on sidecar, injectRoute, conflicting devEnv, an
   // Base/Variant stdio MCPs are included in mergeAssembly and trigger hasGateway
   const withVariantMcp = mergeAssembly({
     ...baseArgs,
-    variantManifest: {
-      extensions: [{ kind: 'mcp', name: 'variant-mcp', agents: ['claude'], source: { npm: '@acme/v-mcp', version: '1.0.0' } }],
+    toolchainManifest: {
+      addons: [{ kind: 'mcp', name: 'variant-mcp', agents: ['claude'], source: { npm: '@acme/v-mcp', version: '1.0.0' } }],
     },
     kits: [],
   });
@@ -601,12 +601,12 @@ test('assembleProject omits mcp-gateway when zero stdio MCPs exist, adds Kits cl
   const common = {
     repo: REPO,
     kitsDir: customKitsDir,
-    variant: 'node',
+    toolchain: 'node',
     projectDir: proj,
     image: DEV_IMAGE,
     egressProxyImage: PROXY_IMAGE,
     mcpGatewayImage: GATEWAY_IMAGE,
-    extensionBuilderImage: `ghcr.io/valerid/dev-setup/extension-builder@sha256:${'d'.repeat(64)}`,
+    addonBuilderImage: `ghcr.io/valerid/dev-setup/addon-builder@sha256:${'d'.repeat(64)}`,
     githubRepo: 'ValeriD/demo-app',
     patEnvVar: 'DEV_SETUP_GITHUB_PAT',
   };
@@ -621,7 +621,7 @@ test('assembleProject omits mcp-gateway when zero stdio MCPs exist, adds Kits cl
   assert.ok(existsSync(join(dcDir, 'Dockerfile')));
   assert.ok(existsSync(join(dcDir, 'docker-compose.yml')));
   assert.ok(existsSync(join(dcDir, 'devcontainer.json')));
-  assert.ok(existsSync(join(dcDir, 'extensions.resolved.json')));
+  assert.ok(existsSync(join(dcDir, 'addons.resolved.json')));
   assert.ok(existsSync(join(dcDir, 'egress-proxy.json')));
   assert.ok(!existsSync(join(dcDir, 'mcp-gateway.json')), 'mcp-gateway.json must be omitted when zero stdio MCPs exist');
   assert.ok(!existsSync(join(dcDir, 'generated')), 'ADR-0009 assemble must not emit .devcontainer/generated/');
@@ -631,7 +631,7 @@ test('assembleProject omits mcp-gateway when zero stdio MCPs exist, adds Kits cl
   assert.doesNotMatch(baseCompose, /mcp-gateway/, 'docker-compose.yml must omit mcp-gateway service when zero stdio MCPs exist');
   assert.doesNotMatch(baseCompose, /\.\/generated\//, 'docker-compose.yml must not reference ./generated/');
   assert.doesNotMatch(baseCompose, /git_pat/, 'public-only assembly must omit build.secrets and top-level secrets');
-  assert.match(baseCompose, /sandbox-net:/);
+  assert.match(baseCompose, /internal-net:/);
   assert.match(baseCompose, /internal: true/);
 
   const baseDockerfile = readFileSync(join(dcDir, 'Dockerfile'), 'utf8');
@@ -674,16 +674,16 @@ test('assembleProject omits mcp-gateway when zero stdio MCPs exist, adds Kits cl
   assert.ok(existsSync(join(dcDir, 'mcp-gateway.json')));
   const gwCfg = JSON.parse(readFileSync(join(dcDir, 'mcp-gateway.json'), 'utf8'));
   assert.deepEqual(gwCfg.servers, [{ name: 'playwright', source: { npm: '@playwright/mcp', version: '0.0.28' } }]);
-  const resolvedExt = JSON.parse(readFileSync(join(dcDir, 'extensions.resolved.json'), 'utf8'));
-  assert.ok(resolvedExt.extensions.some((e) => e.kind === 'skill' && e.name === 'cf-workers'));
+  const resolvedExt = JSON.parse(readFileSync(join(dcDir, 'addons.resolved.json'), 'utf8'));
+  assert.ok(resolvedExt.addons.some((e) => e.kind === 'skill' && e.name === 'cf-workers'));
 
   // Phase C: Remove playwright and cloudflare -> exact clean diff back to baseline!
   const removed = assembleProject({ ...common, kits: [] });
   assert.equal(removed.ok, true);
   assert.equal(removed.hasGateway, false);
   assert.ok(!existsSync(join(dcDir, 'mcp-gateway.json')), 'stale mcp-gateway.json must be removed');
-  const resolvedAfterRemove = JSON.parse(readFileSync(join(dcDir, 'extensions.resolved.json'), 'utf8'));
-  assert.ok(!resolvedAfterRemove.extensions.some((e) => e.name === 'cf-workers'), 'stale kit skill must be removed');
+  const resolvedAfterRemove = JSON.parse(readFileSync(join(dcDir, 'addons.resolved.json'), 'utf8'));
+  assert.ok(!resolvedAfterRemove.addons.some((e) => e.name === 'cf-workers'), 'stale kit skill must be removed');
 
   const afterRemoveSnapshot = snapshotTree(dcDir);
   assert.deepEqual(afterRemoveSnapshot, baselineSnapshot, 'removing Kits must leave zero leftover sidecars, egress domains, secret routes, env vars, features, or extensions');
@@ -698,12 +698,12 @@ test('assembleProject omits mcp-gateway when zero stdio MCPs exist, adds Kits cl
     /mcp-gateway-image.*digest-pinned/i,
   );
   assert.throws(
-    () => assembleProject({ ...common, extensionBuilderImage: undefined, kits: [] }),
-    /extension-builder-image.*digest-pinned/i,
+    () => assembleProject({ ...common, addonBuilderImage: undefined, kits: [] }),
+    /addon-builder-image.*digest-pinned/i,
   );
   assert.throws(
-    () => assembleProject({ ...common, extensionBuilderImage: `ghcr.io/valerid/dev-setup/extension-builder@sha256:${'0'.repeat(64)}`, kits: [] }),
-    /extension-builder-image.*digest-pinned/i,
+    () => assembleProject({ ...common, addonBuilderImage: `ghcr.io/valerid/dev-setup/addon-builder@sha256:${'0'.repeat(64)}`, kits: [] }),
+    /addon-builder-image.*digest-pinned/i,
   );
 });
 
@@ -717,14 +717,14 @@ test('dev-container assemble CLI subcommand works end-to-end and fails closed on
       'assemble', 'node', proj,
       '--image', DEV_IMAGE,
       '--egress-proxy-image', PROXY_IMAGE,
-      '--extension-builder-image', `ghcr.io/valerid/dev-setup/extension-builder@sha256:${'d'.repeat(64)}`,
-      '--agent-kits', 'claude',
+      '--addon-builder-image', `ghcr.io/valerid/dev-setup/addon-builder@sha256:${'d'.repeat(64)}`,
+      '--kits', 'claude',
       '--github-repo', 'ValeriD/cli-demo',
     ], { repo: REPO, kitsDir: pinnedKits });
 
     assert.equal(res.code, 0, JSON.stringify(res.doc));
     assert.equal(res.doc.ok, true);
-    assert.deepEqual(res.doc.agentKits, ['claude']);
+    assert.deepEqual(res.doc.agents, ['claude']);
     assert.equal(res.doc.hasGateway, false);
 
     const compose = readFileSync(join(proj, '.devcontainer/docker-compose.yml'), 'utf8');
@@ -744,7 +744,7 @@ test('dev-container assemble CLI subcommand works end-to-end and fails closed on
       'assemble', 'node', proj,
       '--image', DEV_IMAGE,
       '--egress-proxy-image', PROXY_IMAGE,
-      '--extension-builder-image', `ghcr.io/valerid/dev-setup/extension-builder@sha256:${'d'.repeat(64)}`,
+      '--addon-builder-image', `ghcr.io/valerid/dev-setup/addon-builder@sha256:${'d'.repeat(64)}`,
       '--kits', 'nonexistent-kit',
     ], { repo: REPO, kitsDir: pinnedKits });
     assert.equal(bad.code, 1);
@@ -758,19 +758,19 @@ test('dev-container assemble CLI subcommand works end-to-end and fails closed on
 // ---------- 6. ADR-0009 Dockerfile rendering, conditional git_pat, legacy cleanup, zero host git ----------
 
 test('renderDevDockerfile and compose-render emit conditional git_pat secrets and assembleProject runs with zero host git', () => {
-  const extBuilderImg = `ghcr.io/valerid/dev-setup/extension-builder@sha256:${'d'.repeat(64)}`;
+  const extBuilderImg = `ghcr.io/valerid/dev-setup/addon-builder@sha256:${'d'.repeat(64)}`;
   const claudeOverlay = `ghcr.io/valerid/dev-setup/kits/claude:2.1.310@sha256:${'e'.repeat(64)}`;
   const cfOverlay = `ghcr.io/valerid/dev-setup/kits/cloudflare:4.171.0@sha256:${'f'.repeat(64)}`;
 
   const basePlan = {
-    variant: 'node',
-    variantUser: 'node',
+    toolchain: 'node',
+    toolchainUser: 'node',
     devImage: DEV_IMAGE,
     egressProxyImage: PROXY_IMAGE,
-    extensionBuilderImage: extBuilderImg,
+    addonBuilderImage: extBuilderImg,
     patEnvVar: 'CUSTOM_PAT',
     activeAgents: ['claude'],
-    overlays: [
+    kitImages: [
       { name: 'claude', type: 'agent', image: claudeOverlay, policyPath: '/etc/dev-setup/kits/claude/managed-settings.json' },
       { name: 'cloudflare', type: 'cli', image: cfOverlay },
     ],
@@ -781,23 +781,23 @@ test('renderDevDockerfile and compose-render emit conditional git_pat secrets an
     loginVolumes: [{ name: 'claude-login', containerPath: '/home/node/.claude' }],
     allowDomains: [],
     hasGateway: false,
-    hasPrivateExtensions: false,
+    hasPrivateAddons: false,
   };
 
   const publicDf = renderDevDockerfile(basePlan);
   const publicCompose = renderComposeYaml(basePlan);
   assert.match(publicDf, /^# syntax=docker\/dockerfile:1\.7\n/);
-  assert.ok(publicDf.indexOf(`FROM ${extBuilderImg} AS ext-builder`) < publicDf.indexOf(`FROM ${DEV_IMAGE}`));
+  assert.ok(publicDf.indexOf(`FROM ${extBuilderImg} AS addon-builder`) < publicDf.indexOf(`FROM ${DEV_IMAGE}`));
   assert.ok(publicDf.includes(`COPY --from=${claudeOverlay} /etc/dev-setup/kits/ /etc/dev-setup/kits/`));
   assert.ok(!publicDf.includes(`COPY --from=${cfOverlay} /etc/dev-setup/kits/`), 'only agent overlays copy /etc/dev-setup/kits/');
   assert.ok(publicDf.includes(`COPY --from=${claudeOverlay} / /`));
   assert.ok(publicDf.includes(`COPY --from=${cfOverlay} / /`));
-  assert.ok(publicDf.includes('COPY --from=ext-builder /out/ /'));
+  assert.ok(publicDf.includes('COPY --from=addon-builder /out/ /'));
   assert.ok(publicDf.includes('RUN mkdir -p /home/node/.claude && chown node:node /home/node/.claude'));
   assert.doesNotMatch(publicDf, /git_pat/);
   assert.doesNotMatch(publicCompose, /git_pat/);
 
-  const privatePlan = { ...basePlan, hasPrivateExtensions: true, loginVolumes: [] };
+  const privatePlan = { ...basePlan, hasPrivateAddons: true, loginVolumes: [] };
   const privateDf = renderDevDockerfile(privatePlan);
   const privateCompose = renderComposeYaml(privatePlan);
   assert.match(privateDf, /--mount=type=secret,id=git_pat,required=false/);
@@ -813,9 +813,9 @@ test('renderDevDockerfile and compose-render emit conditional git_pat secrets an
   writeFileSync(join(proj, '.devcontainer/generated/claude/stale.txt'), 'stale');
   writeFileSync(join(proj, '.devcontainer/features/cloudflare/stale.txt'), 'stale');
   writeFileSync(
-    join(proj, '.devcontainer/extensions.json'),
+    join(proj, '.devcontainer/addons.json'),
     JSON.stringify({
-      extensions: [
+      addons: [
         {
           kind: 'skill',
           name: 'corp-skill',
@@ -832,15 +832,15 @@ test('renderDevDockerfile and compose-render emit conditional git_pat secrets an
     () =>
       assembleProject({
         repo: REPO,
-        variant: 'node',
+        toolchain: 'node',
         projectDir: proj,
         image: DEV_IMAGE,
         egressProxyImage: PROXY_IMAGE,
-        extensionBuilderImage: extBuilderImg,
-        agentKits: ['claude'],
+        addonBuilderImage: extBuilderImg,
+        kits: ['claude'],
         patEnvVar: 'MY_GH_PAT',
       }),
-    /kit "claude" overlay.*digest-pinned/i,
+    /kit "claude" image.*digest-pinned/i,
   );
 
   const pinnedKits = makePinnedKitsDir(REPO);
@@ -848,16 +848,16 @@ test('renderDevDockerfile and compose-render emit conditional git_pat secrets an
     const assembled = assembleProject({
       repo: REPO,
       kitsDir: pinnedKits,
-      variant: 'node',
+      toolchain: 'node',
       projectDir: proj,
       image: DEV_IMAGE,
       egressProxyImage: PROXY_IMAGE,
-      extensionBuilderImage: extBuilderImg,
-      agentKits: ['claude'],
+      addonBuilderImage: extBuilderImg,
+      kits: ['claude'],
       patEnvVar: 'MY_GH_PAT',
     });
     assert.equal(assembled.ok, true);
-    assert.equal(assembled.hasPrivateExtensions, true);
+    assert.equal(assembled.hasPrivateAddons, true);
     assert.ok(!existsSync(join(proj, '.devcontainer/generated')), 'legacy generated/ must be removed');
     assert.ok(!existsSync(join(proj, '.devcontainer/features')), 'legacy features/ must be removed');
     assert.match(readFileSync(join(proj, '.devcontainer/Dockerfile'), 'utf8'), /--mount=type=secret,id=git_pat,required=false/);

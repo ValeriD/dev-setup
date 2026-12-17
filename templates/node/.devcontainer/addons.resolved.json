@@ -4,5 +4,5 @@
     "codex"
   ],
   "gatewayUrl": "http://mcp-gateway:8090",
-  "extensions": []
+  "addons": []
 }

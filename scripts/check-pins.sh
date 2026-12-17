@@ -115,7 +115,7 @@ if [ "$#" -gt 0 ]; then
   done
 else
   cd "$REPO_ROOT"
-  for f in .github/workflows/*.yml .github/workflows/*.yaml .github/actions/*/*.yml .github/actions/*/*.yaml variants/*/Dockerfile kits/*/Dockerfile extension-builder/Dockerfile egress-proxy/Dockerfile mcp-gateway/Dockerfile; do
+  for f in .github/workflows/*.yml .github/workflows/*.yaml .github/actions/*/*.yml .github/actions/*/*.yaml toolchains/*/Dockerfile kits/*/Dockerfile addon-builder/Dockerfile egress-proxy/Dockerfile mcp-gateway/Dockerfile; do
     [ -f "$f" ] || continue
     count=$((count + 1))
     if ! check_file "$f"; then

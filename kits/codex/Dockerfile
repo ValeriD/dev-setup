@@ -1,6 +1,6 @@
-# FROM scratch OCI overlay for the `codex` Agent Kit (ADR-0009).
+# FROM scratch OCI Kit Image for the `codex` Agent Kit (ADR-0009).
 # ABI contract: standalone musl-static Rust binary, requiring zero Node.js
-# runtime in the target Variant.
+# runtime in the target Toolchain.
 FROM node:24-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205 AS build
 
 ARG VERSION=0.164.0

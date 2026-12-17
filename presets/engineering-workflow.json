@@ -1,7 +1,7 @@
 {
-  "$schema": "https://raw.githubusercontent.com/ValeriD/dev-setup/main/skills/dev-container/scripts/extensions/extensions.schema.json",
+  "$schema": "https://raw.githubusercontent.com/ValeriD/dev-setup/main/skills/dev-container/scripts/addons/addons.schema.json",
   "description": "Matt Pocock engineering workflow skills (grill, spec, design, tickets, implement) with their dependencies.",
-  "extensions": [
+  "addons": [
     {
       "kind": "skill",
       "agents": [

@@ -34,9 +34,9 @@ function snapshotTree(dir, prefix = '') {
   return out;
 }
 
-const EXT_BUILDER_IMAGE = `ghcr.io/valerid/dev-setup/extension-builder@sha256:${'d'.repeat(64)}`;
+const EXT_BUILDER_IMAGE = `ghcr.io/valerid/dev-setup/addon-builder@sha256:${'d'.repeat(64)}`;
 
-test('kits/playwright/kit.json validates as a typed service Kit with exact pins and sandbox-net hardening', () => {
+test('kits/playwright/kit.json validates as a typed service Kit with exact pins and internal-net hardening', () => {
   const kit = loadKit(REPO, 'playwright');
   assert.equal(kit.name, 'playwright');
   assert.equal(kit.type, 'service');
@@ -44,15 +44,15 @@ test('kits/playwright/kit.json validates as a typed service Kit with exact pins 
   assert.equal(kit.params?.version?.detectFrom, 'package.json:@playwright/test');
   assert.equal(kit.sidecar?.service, 'playwright');
   assert.equal(kit.sidecar?.image, 'mcr.microsoft.com/playwright:v${param:version}-noble');
-  assert.deepEqual(kit.sidecar?.networks, ['sandbox-net']);
+  assert.deepEqual(kit.sidecar?.networks, ['internal-net']);
   assert.deepEqual(kit.sidecar?.cap_drop, ['ALL']);
   assert.equal(kit.sidecar?.init, true);
   assert.ok(kit.sidecar?.security_opt?.includes('no-new-privileges:true'));
   assert.equal(kit.devEnv?.PW_TEST_CONNECT_WS_ENDPOINT, 'ws://playwright:3000/');
   assert.deepEqual(kit.egress, []);
 
-  assert.equal(kit.extensions?.length, 1);
-  const mcp = kit.extensions[0];
+  assert.equal(kit.addons?.length, 1);
+  const mcp = kit.addons[0];
   assert.equal(mcp.kind, 'mcp');
   assert.equal(mcp.name, 'playwright');
   assert.deepEqual(mcp.agents, ['claude', 'codex']);
@@ -60,13 +60,13 @@ test('kits/playwright/kit.json validates as a typed service Kit with exact pins 
   assert.match(mcp.source.version, EXACT_SEMVER, '@playwright/mcp version must be an exact pinned semver');
 });
 
-test('kits/cloudflare/kit.json validates as a typed cli Kit with requiresVariant and unified secrets[]', () => {
+test('kits/cloudflare/kit.json validates as a typed cli Kit with requiresToolchain and unified secrets[]', () => {
   const kit = loadKit(REPO, 'cloudflare');
   assert.equal(kit.name, 'cloudflare');
   assert.equal(kit.type, 'cli');
   assert.match(kit.version, EXACT_SEMVER);
-  assert.ok(kit.overlay.startsWith(`ghcr.io/valerid/dev-setup/kits/cloudflare:${kit.version}@sha256:`));
-  assert.deepEqual(kit.requiresVariant, ['node']);
+  assert.ok(kit.image.startsWith(`ghcr.io/valerid/dev-setup/kits/cloudflare:${kit.version}@sha256:`));
+  assert.deepEqual(kit.requiresToolchain, ['node']);
   assert.deepEqual(kit.egress, []);
   assert.deepEqual(kit.secrets, [
     {
@@ -79,8 +79,8 @@ test('kits/cloudflare/kit.json validates as a typed cli Kit with requiresVariant
     },
   ]);
 
-  assert.equal(kit.extensions?.length, 1);
-  const mcp = kit.extensions[0];
+  assert.equal(kit.addons?.length, 1);
+  const mcp = kit.addons[0];
   assert.equal(mcp.kind, 'mcp');
   assert.equal(mcp.name, 'cloudflare');
   assert.deepEqual(mcp.agents, ['claude', 'codex']);
@@ -106,12 +106,12 @@ test('assembleProject with real kits/playwright and kits/cloudflare auto-detects
     const common = {
       repo: REPO,
       kitsDir: pinnedKits,
-      variant: 'node',
+      toolchain: 'node',
       projectDir: proj,
       image: DEV_IMAGE,
       egressProxyImage: PROXY_IMAGE,
       mcpGatewayImage: GATEWAY_IMAGE,
-      extensionBuilderImage: EXT_BUILDER_IMAGE,
+      addonBuilderImage: EXT_BUILDER_IMAGE,
       githubRepo: 'ValeriD/demo-app',
     };
 
@@ -130,7 +130,7 @@ test('assembleProject with real kits/playwright and kits/cloudflare auto-detects
     assert.deepEqual(assembled.params, { playwright: { version: '1.52.0' } });
     assert.deepEqual(assembled.sidecars, ['playwright']);
     assert.deepEqual(assembled.injectRoutes, ['github', 'cloudflare']);
-    assert.deepEqual(assembled.overlays.map((o) => o.name), ['claude', 'codex', 'cloudflare']);
+    assert.deepEqual(assembled.kitImages.map((o) => o.name), ['claude', 'codex', 'cloudflare']);
     assert.deepEqual(assembled.gatewayServers.sort(), ['cloudflare', 'playwright']);
 
     // Verify docker-compose.yml
@@ -161,7 +161,7 @@ test('assembleProject with real kits/playwright and kits/cloudflare auto-detects
     // Playwright sidecar hardening (INV-1)
     assert.match(pwSection, /image:\s*mcr\.microsoft\.com\/playwright:v1\.52\.0-noble/);
     assert.match(pwSection, /playwright@1\.52\.0/);
-    assert.match(pwSection, /- sandbox-net/);
+    assert.match(pwSection, /- internal-net/);
     assert.doesNotMatch(pwSection, /egress-net/);
     assert.match(pwSection, /- ALL/);
     assert.match(pwSection, /init:\s*true/);
@@ -196,13 +196,13 @@ test('assembleProject with real kits/playwright and kits/cloudflare auto-detects
     assert.equal(cfGw?.source.npm, '@cloudflare/mcp-server-cloudflare');
     assert.deepEqual(cfGw?.env, ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_API_BASE_URL']);
 
-    // extensions.resolved.json carries both MCP servers for build-time rendering; zero ./generated/ directory
+    // addons.resolved.json carries both MCP servers for build-time rendering; zero ./generated/ directory
     assert.ok(!existsSync(join(dcDir, 'generated')), 'ADR-0009 assemble must not emit .devcontainer/generated/');
-    const resolvedExt = JSON.parse(readFileSync(join(dcDir, 'extensions.resolved.json'), 'utf8'));
+    const resolvedExt = JSON.parse(readFileSync(join(dcDir, 'addons.resolved.json'), 'utf8'));
     assert.deepEqual(resolvedExt.agents, ['claude', 'codex']);
     assert.equal(resolvedExt.gatewayUrl, 'http://mcp-gateway:8090');
     assert.deepEqual(
-      resolvedExt.extensions.filter((e) => e.kind === 'mcp').map((e) => e.name).sort(),
+      resolvedExt.addons.filter((e) => e.kind === 'mcp').map((e) => e.name).sort(),
       ['cloudflare', 'playwright'],
     );
     const dockerfile = readFileSync(join(dcDir, 'Dockerfile'), 'utf8');
@@ -227,12 +227,12 @@ test('kits/playwright fails closed when @playwright/test is floating or missing 
     const common = {
       repo: REPO,
       kitsDir: pinnedKits,
-      variant: 'node',
+      toolchain: 'node',
       projectDir: proj,
       image: DEV_IMAGE,
       egressProxyImage: PROXY_IMAGE,
       mcpGatewayImage: GATEWAY_IMAGE,
-      extensionBuilderImage: EXT_BUILDER_IMAGE,
+      addonBuilderImage: EXT_BUILDER_IMAGE,
       kits: ['playwright'],
     };
 
@@ -264,7 +264,7 @@ test('dev-container assemble CLI wires real playwright + cloudflare Kits end-to-
         '--image', DEV_IMAGE,
         '--egress-proxy-image', PROXY_IMAGE,
         '--mcp-gateway-image', GATEWAY_IMAGE,
-        '--extension-builder-image', EXT_BUILDER_IMAGE,
+        '--addon-builder-image', EXT_BUILDER_IMAGE,
         '--kits', 'playwright,cloudflare',
         '--github-repo', 'ValeriD/demo-app',
       ],
@@ -274,7 +274,7 @@ test('dev-container assemble CLI wires real playwright + cloudflare Kits end-to-
     assert.equal(res.doc.ok, true);
     assert.deepEqual(res.doc.sidecars, ['playwright']);
     assert.deepEqual(res.doc.injectRoutes, ['github', 'cloudflare']);
-    assert.deepEqual(res.doc.overlays.map((o) => o.name), ['claude', 'codex', 'cloudflare']);
+    assert.deepEqual(res.doc.kitImages.map((o) => o.name), ['claude', 'codex', 'cloudflare']);
     assert.equal(res.doc.hasGateway, true);
   } finally {
     rmSync(proj, { recursive: true, force: true });

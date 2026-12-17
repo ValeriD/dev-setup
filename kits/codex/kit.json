@@ -4,7 +4,7 @@
   "type": "agent",
   "version": "0.164.0",
   "description": "OpenAI Codex CLI, codex-yolo wrapper, system config template, login volume, and OpenAI egress domains",
-  "overlay": "ghcr.io/valerid/dev-setup/kits/codex:0.164.0@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "image": "ghcr.io/valerid/dev-setup/kits/codex:0.164.0@sha256:0000000000000000000000000000000000000000000000000000000000000000",
   "loginVolume": {
     "name": "codex-login",
     "target": ".codex"
@@ -17,5 +17,5 @@
     "openai.com",
     "chatgpt.com"
   ],
-  "extensions": []
+  "addons": []
 }

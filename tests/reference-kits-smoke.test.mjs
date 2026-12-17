@@ -3,7 +3,7 @@
 // - Verifies CLOUDFLARE_API_TOKEN=proxy-managed in dev while egress-proxy injects the real token
 //   exclusively onto the cloudflare upstream HTTPS route (stripping any dummy header from dev).
 // - Verifies zero Chromium binaries inside dev, PW_TEST_CONNECT_WS_ENDPOINT=ws://playwright:3000/,
-//   playwright sidecar isolation on internal sandbox-net (cap_drop: ALL, init: true, zero egress),
+//   playwright sidecar isolation on internal internal-net (cap_drop: ALL, init: true, zero egress),
 //   and real WebSocket connectivity from dev to the playwright sidecar.
 //
 // Uses local DEV_IMAGE for the mock HTTPS upstream and (unless DEV_SETUP_PLAYWRIGHT_IMAGE is set)
@@ -76,7 +76,7 @@ before(() => {
     must('docker', ['build', '-t', PROXY_IMAGE, join(REPO, 'egress-proxy')]);
   }
   if (!process.env.DEV_SETUP_TEST_IMAGE) {
-    must('docker', ['build', '-t', DEV_IMAGE, '-f', join(REPO, 'variants/node/Dockerfile'), REPO]);
+    must('docker', ['build', '-t', DEV_IMAGE, '-f', join(REPO, 'toolchains/node/Dockerfile'), REPO]);
   }
 
   projectDir = mkdtempSync(join(tmpdir(), 'dev-setup-refkits-smoke-'));
@@ -148,18 +148,18 @@ srv.listen(3000, '0.0.0.0', () => console.log('mock-pw-ws ready'));
   must('chmod', ['a+r', mockCfScript, mockPwScript]);
 
   // Assemble the real .devcontainer/ using kits/playwright and kits/cloudflare.
-  const DUMMY_BUILDER_DIGEST = `ghcr.io/valerid/dev-setup/extension-builder@sha256:${'d'.repeat(64)}`;
+  const DUMMY_BUILDER_DIGEST = `ghcr.io/valerid/dev-setup/addon-builder@sha256:${'d'.repeat(64)}`;
   const pinnedKits = makePinnedKitsDir(REPO);
   try {
     const assembled = assembleProject({
       repo: REPO,
       kitsDir: pinnedKits,
-      variant: 'node',
+      toolchain: 'node',
       projectDir,
       image: DUMMY_DEV_DIGEST,
       egressProxyImage: DUMMY_PROXY_DIGEST,
       mcpGatewayImage: DUMMY_GW_DIGEST,
-      extensionBuilderImage: DUMMY_BUILDER_DIGEST,
+      addonBuilderImage: DUMMY_BUILDER_DIGEST,
       githubRepo: 'ValeriD/refkits-smoke',
       kits: ['playwright', 'cloudflare'],
     });
@@ -173,19 +173,19 @@ srv.listen(3000, '0.0.0.0', () => console.log('mock-pw-ws ready'));
     cfRoute.upstream = 'https://mock-cf.test:8443';
     writeFileSync(proxyCfgPath, `${JSON.stringify(proxyCfg, null, 2)}\n`);
 
-    // Build local Kit overlays and extension-builder and point Dockerfile at local smoke tags.
-    const extBuilderImg = process.env.DEV_SETUP_EXT_BUILDER_IMAGE || 'dev-setup-extension-builder:smoke';
+    // Build local Kit overlays and addon-builder and point Dockerfile at local smoke tags.
+    const extBuilderImg = process.env.DEV_SETUP_EXT_BUILDER_IMAGE || 'dev-setup-addon-builder:smoke';
     const claudeKitImg = process.env.DEV_SETUP_CLAUDE_KIT_IMAGE || 'dev-setup-kit-claude:smoke';
     const codexKitImg = process.env.DEV_SETUP_CODEX_KIT_IMAGE || 'dev-setup-kit-codex:smoke';
     const cfKitImg = process.env.DEV_SETUP_CF_KIT_IMAGE || 'dev-setup-kit-cloudflare:smoke';
-    if (!process.env.DEV_SETUP_EXT_BUILDER_IMAGE) must('docker', ['build', '-t', extBuilderImg, '-f', join(REPO, 'extension-builder/Dockerfile'), REPO]);
+    if (!process.env.DEV_SETUP_EXT_BUILDER_IMAGE) must('docker', ['build', '-t', extBuilderImg, '-f', join(REPO, 'addon-builder/Dockerfile'), REPO]);
     if (!process.env.DEV_SETUP_CLAUDE_KIT_IMAGE) must('docker', ['build', '-t', claudeKitImg, join(REPO, 'kits/claude')]);
     if (!process.env.DEV_SETUP_CODEX_KIT_IMAGE) must('docker', ['build', '-t', codexKitImg, join(REPO, 'kits/codex')]);
     if (!process.env.DEV_SETUP_CF_KIT_IMAGE) must('docker', ['build', '-t', cfKitImg, join(REPO, 'kits/cloudflare')]);
 
-    const claudeOverlay = JSON.parse(readFileSync(join(pinnedKits, 'claude/kit.json'), 'utf8')).overlay;
-    const codexOverlay = JSON.parse(readFileSync(join(pinnedKits, 'codex/kit.json'), 'utf8')).overlay;
-    const cfOverlay = JSON.parse(readFileSync(join(pinnedKits, 'cloudflare/kit.json'), 'utf8')).overlay;
+    const claudeOverlay = JSON.parse(readFileSync(join(pinnedKits, 'claude/kit.json'), 'utf8')).image;
+    const codexOverlay = JSON.parse(readFileSync(join(pinnedKits, 'codex/kit.json'), 'utf8')).image;
+    const cfOverlay = JSON.parse(readFileSync(join(pinnedKits, 'cloudflare/kit.json'), 'utf8')).image;
     const dfPath = join(projectDir, '.devcontainer/Dockerfile');
     writeFileSync(
       dfPath,
@@ -280,7 +280,7 @@ test('kits/cloudflare: dev sees CLOUDFLARE_API_TOKEN=proxy-managed, wrangler wor
   assert.equal(parsed.authorization, `Bearer ${FAKE_CF_TOKEN}`);
 });
 
-test('kits/playwright: zero Chromium in dev, PW_TEST_CONNECT_WS_ENDPOINT set, playwright sidecar isolated on sandbox-net and reachable over WS', () => {
+test('kits/playwright: zero Chromium in dev, PW_TEST_CONNECT_WS_ENDPOINT set, playwright sidecar isolated on internal-net and reachable over WS', () => {
   const devEnv = devOk('env');
   assert.match(devEnv, /^PW_TEST_CONNECT_WS_ENDPOINT=ws:\/\/playwright:3000\/$/m);
 
@@ -298,7 +298,7 @@ test('kits/playwright: zero Chromium in dev, PW_TEST_CONNECT_WS_ENDPOINT set, pl
   assert.equal(pwInspect.HostConfig.Init, true);
   assert.ok(pwInspect.HostConfig.SecurityOpt?.includes('no-new-privileges:true'));
 
-  // Real WebSocket handshake from dev to ws://playwright:3000/ over sandbox-net
+  // Real WebSocket handshake from dev to ws://playwright:3000/ over internal-net
   const wsStatus = devOk(
     `node -e "const net=require('net');const s=net.connect(3000,'playwright',()=>{s.write('GET / HTTP/1.1\\r\\nHost: playwright:3000\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\\r\\nSec-WebSocket-Version: 13\\r\\n\\r\\n');});let d='';s.on('data',c=>{d+=c;if(d.includes('\\r\\n\\r\\n')){process.stdout.write(d.split('\\r\\n')[0]);s.end();}});s.on('error',e=>{console.error(e);process.exit(1);});"`,
   );

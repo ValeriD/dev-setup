@@ -1,8 +1,8 @@
-// Host-side Agent Extension library entry point.
+// Agent Add-on library entry point.
 export { schema, compileSchema, AGENTS, CAPABILITIES, ManifestError, describeEntry, checkPinnedRef, checkKindAgent, validateManifest, assertValidManifest } from './validate.mjs';
 export { DEFAULT_GIT_BASE, repoUrl, fetchBySha, copyTree, pathInCheckout } from './fetch.mjs';
 export { writeAtomic, normalizeWorldReadable } from './files.mjs';
-export { loadManifest, skillName, mergeLayers, renderBuildExtensions } from './install.mjs';
+export { loadManifest, skillName, mergeLayers, renderBuildAddons } from './install.mjs';
 export {
   DEFAULT_MCP_GATEWAY_URL,
   gatewayMcpUrl,

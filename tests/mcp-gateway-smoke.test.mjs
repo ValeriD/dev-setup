@@ -1,5 +1,5 @@
 // Tier 2/3 scoped Compose smoke test for Ticket 03 (ADR-0007).
-// Boots ONE shared 2-container Compose stack on --internal sandbox-net
+// Boots ONE shared 2-container Compose stack on --internal internal-net
 // (`mcp-gateway` + a lightweight `dev-client` simulating an Agent in `dev`)
 // and proves a stdio MCP tool hosted in `mcp-gateway` is callable over HTTP/SSE
 // while `mcp-gateway` has zero access to ~/.claude, ~/.codex, /workspace, or real secrets.
@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { renderMcpGatewayConfig, gatewayMcpUrl } from '../skills/dev-container/scripts/extensions/index.mjs';
+import { renderMcpGatewayConfig, gatewayMcpUrl } from '../skills/dev-container/scripts/addons/index.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 const GATEWAY_IMAGE = process.env.DEV_SETUP_MCP_GATEWAY_IMAGE || 'dev-setup-mcp-gateway:smoke';
@@ -149,7 +149,7 @@ before(() => {
   writeFileSync(
     composeFile,
     `networks:
-  sandbox-net:
+  internal-net:
     internal: true
 
 services:
@@ -159,7 +159,7 @@ services:
     security_opt:
       - no-new-privileges:true
     networks:
-      - sandbox-net
+      - internal-net
     environment:
       HTTPS_PROXY: http://egress-proxy:3128
       NO_PROXY: localhost,127.0.0.1,egress-proxy
@@ -176,7 +176,7 @@ services:
     security_opt:
       - no-new-privileges:true
     networks:
-      - sandbox-net
+      - internal-net
     depends_on:
       mcp-gateway:
         condition: service_healthy
@@ -208,7 +208,7 @@ after(() => {
   }
 });
 
-test('Agent in dev-client invokes stdio MCP tool in mcp-gateway over HTTP and SSE on sandbox-net', () => {
+test('Agent in dev-client invokes stdio MCP tool in mcp-gateway over HTTP and SSE on internal-net', () => {
   const endpoint = gatewayMcpUrl('probe');
 
   const out = okIn(
@@ -256,12 +256,12 @@ test('Agent in dev-client invokes stdio MCP tool in mcp-gateway over HTTP and SS
   assert.equal(facts.httpsProxy, 'http://egress-proxy:3128');
 });
 
-test('INV-1/INV-3/INV-5/INV-6/INV-7: mcp-gateway is hardened, isolated on internal sandbox-net, and has zero secrets or mounts', () => {
+test('INV-1/INV-3/INV-5/INV-6/INV-7: mcp-gateway is hardened, isolated on internal internal-net, and has zero secrets or mounts', () => {
   const inspect = JSON.parse(must('docker', ['inspect', gatewayId]))[0];
   const nets = Object.keys(inspect.NetworkSettings.Networks);
   assert.equal(nets.length, 1, `mcp-gateway must be on exactly 1 network, got ${nets}`);
   const netInspect = JSON.parse(must('docker', ['network', 'inspect', nets[0]]))[0];
-  assert.equal(netInspect.Internal, true, 'sandbox-net must be internal: true');
+  assert.equal(netInspect.Internal, true, 'internal-net must be internal: true');
 
   assert.equal(inspect.HostConfig.Privileged, false);
   assert.deepEqual(inspect.HostConfig.CapDrop, ['ALL']);
@@ -276,7 +276,7 @@ test('INV-1/INV-3/INV-5/INV-6/INV-7: mcp-gateway is hardened, isolated on intern
   assert.match(status, /^NoNewPrivs:\s+1$/m);
   assert.equal(okIn(gatewayId, 'find / -xdev -type f \\( -perm -4000 -o -perm -2000 \\) 2>/dev/null; true').trim(), '');
 
-  // Direct internet must fail from mcp-gateway (internal sandbox-net).
+  // Direct internet must fail from mcp-gateway (internal internal-net).
   const direct = execIn(
     gatewayId,
     `node -e "const s=require('net').connect({host:'1.1.1.1',port:443,timeout:2000});s.on('connect',()=>process.exit(0));s.on('error',()=>process.exit(1));s.on('timeout',()=>process.exit(1));"`,

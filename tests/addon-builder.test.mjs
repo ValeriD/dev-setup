@@ -1,4 +1,4 @@
-// Tier 1 unit tests for extension-builder/cli.mjs and build-time extension rendering.
+// Tier 1 unit tests for addon-builder/cli.mjs and build-time extension rendering.
 // Uses local bare-git fixtures and an in-process HTTP server; zero Docker, zero internet.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -17,11 +17,11 @@ const requireFromSkill = createRequire(new URL('../skills/dev-container/scripts/
 const { parse: parseToml } = requireFromSkill('smol-toml');
 
 const REPO = fileURLToPath(new URL('..', import.meta.url));
-const CLI = join(REPO, 'extension-builder/cli.mjs');
+const CLI = join(REPO, 'addon-builder/cli.mjs');
 const CLAUDE_POLICY = join(REPO, 'kits/claude/managed-settings.json');
 const CODEX_BASE = join(REPO, 'kits/codex/config.toml');
 
-const root = mkdtempSync(join(tmpdir(), 'extension-builder-test-'));
+const root = mkdtempSync(join(tmpdir(), 'addon-builder-test-'));
 const gitBase = join(root, 'git');
 const kitsEtc = join(root, 'kits-etc');
 const sha = {};
@@ -69,7 +69,7 @@ before(() => {
 
 after(() => rmSync(root, { recursive: true, force: true }));
 
-test('extension-builder CLI renders /out/ tree with skills, plugins, hooks, MCPs, 0755/0644 perms, and zero sidecar configs', () => {
+test('addon-builder CLI renders /out/ tree with skills, plugins, hooks, MCPs, 0755/0644 perms, and zero sidecar configs', () => {
   const inputPath = join(root, 'resolved-full.json');
   const outDir = join(root, 'out-full');
   writeFileSync(
@@ -77,7 +77,7 @@ test('extension-builder CLI renders /out/ tree with skills, plugins, hooks, MCPs
     JSON.stringify({
       agents: ['claude', 'codex'],
       gatewayUrl: 'http://mcp-gateway:8090/mcp',
-      extensions: [
+      addons: [
         { kind: 'skill', agents: ['claude', 'codex'], source: { github: 'acme/ext', path: 'skills/greet', sha: sha.ext } },
         { kind: 'plugin', agents: ['claude'], source: { github: 'acme/ext', path: 'plugins/helper', sha: sha.ext } },
         { kind: 'hook', agents: ['claude'], event: 'SessionStart', matcher: 'startup', source: { github: 'acme/ext', path: 'hooks/on-start.sh', sha: sha.ext } },
@@ -139,7 +139,7 @@ test('extension-builder CLI renders /out/ tree with skills, plugins, hooks, MCPs
     claudeOnlyInput,
     JSON.stringify({
       agents: ['claude'],
-      extensions: [
+      addons: [
         { kind: 'skill', agents: ['claude', 'codex'], source: { github: 'acme/ext', path: 'skills/greet', sha: sha.ext } },
       ],
     }, null, 2),
@@ -150,7 +150,7 @@ test('extension-builder CLI renders /out/ tree with skills, plugins, hooks, MCPs
   assert.ok(!existsSync(join(claudeOnlyOut, 'etc/claude-code/managed-mcp.json')), 'managed-mcp.json must be omitted when no MCPs exist');
 });
 
-test('extension-builder reuses bare-mirror --git-cache across builds without re-cloning unchanged SHAs', () => {
+test('addon-builder reuses bare-mirror --git-cache across builds without re-cloning unchanged SHAs', () => {
   const { work, bare } = makeRepo('cacheable', {
     'skills/s1/SKILL.md': '---\nname: s1\ndescription: v1\n---\nv1\n',
     'plugins/p1/.claude-plugin/plugin.json': JSON.stringify({ name: 'p1', version: '1.0.0' }),
@@ -172,7 +172,7 @@ test('extension-builder reuses bare-mirror --git-cache across builds without re-
     input1,
     JSON.stringify({
       agents: ['claude'],
-      extensions: [
+      addons: [
         { kind: 'skill', agents: ['claude'], source: { github: 'acme/cacheable', path: 'skills/s1', sha: sha1 } },
         { kind: 'plugin', agents: ['claude'], source: { github: 'acme/cacheable', path: 'plugins/p1', sha: sha1 } },
         { kind: 'hook', agents: ['claude'], event: 'SessionStart', source: { github: 'acme/cacheable', path: 'hooks/h1.sh', sha: sha1 } },
@@ -189,7 +189,7 @@ test('extension-builder reuses bare-mirror --git-cache across builds without re-
     input2,
     JSON.stringify({
       agents: ['claude'],
-      extensions: [
+      addons: [
         { kind: 'skill', agents: ['claude'], source: { github: 'acme/cacheable', path: 'skills/s1', sha: sha2 } },
       ],
     }),
@@ -275,7 +275,7 @@ function runCliAsync(args) {
   return execFileAsync(process.execPath, [CLI, ...args], { encoding: 'utf8' });
 }
 
-test('extension-builder authenticates private git fetches via --git-pat-file without persisting token bytes', async () => {
+test('addon-builder authenticates private git fetches via --git-pat-file without persisting token bytes', async () => {
   const fakePat = 'ghp_TestSecretTokenNeverPersist1234567890';
   const fakePatB64 = Buffer.from(`x-access-token:${fakePat}`).toString('base64');
   const patFile = join(root, 'git_pat');
@@ -290,7 +290,7 @@ test('extension-builder authenticates private git fetches via --git-pat-file wit
       inputPath,
       JSON.stringify({
         agents: ['claude'],
-        extensions: [
+        addons: [
           { kind: 'skill', agents: ['claude'], private: true, source: { github: 'acme/ext', path: 'skills/greet', sha: sha.ext } },
         ],
       }),
@@ -316,10 +316,10 @@ test('extension-builder authenticates private git fetches via --git-pat-file wit
   }
 });
 
-test('extension-builder fails closed on invalid manifest without mutating existing --out', () => {
+test('addon-builder fails closed on invalid manifest without mutating existing --out', () => {
   const outDir = join(root, 'out-failclosed');
   const goodInput = join(root, 'resolved-good.json');
-  writeFileSync(goodInput, JSON.stringify({ agents: ['claude'], extensions: [] }));
+  writeFileSync(goodInput, JSON.stringify({ agents: ['claude'], addons: [] }));
   runCli(['--input', goodInput, '--kits-etc', kitsEtc, '--out', outDir, '--git-base', gitBase]);
   const beforeSettings = readFileSync(join(outDir, 'etc/claude-code/managed-settings.json'), 'utf8');
 
@@ -328,7 +328,7 @@ test('extension-builder fails closed on invalid manifest without mutating existi
     badInput,
     JSON.stringify({
       agents: ['claude'],
-      extensions: [{ kind: 'skill', agents: ['claude'], source: { github: 'acme/ext', path: 'skills/greet', sha: 'main' } }],
+      addons: [{ kind: 'skill', agents: ['claude'], source: { github: 'acme/ext', path: 'skills/greet', sha: 'main' } }],
     }),
   );
   assert.throws(() => runCli(['--input', badInput, '--kits-etc', kitsEtc, '--out', outDir, '--git-base', gitBase]));

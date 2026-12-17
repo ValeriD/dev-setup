@@ -7,7 +7,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ManifestError, mergeLayers, renderBuildExtensions } from '../extensions/index.mjs';
+import { ManifestError, mergeLayers, renderBuildAddons } from '../addons/index.mjs';
 
 const REPO = fileURLToPath(new URL('../../../..', import.meta.url));
 const KITS_ETC = join(REPO, 'kits');
@@ -57,19 +57,19 @@ const direct = (extra = {}) => ({ kind: 'plugin', agents: ['claude'], source: { 
 const viaMarketplace = (plugin, s = sha.mkt) => ({ kind: 'plugin', agents: ['claude'], source: { marketplace: 'acme/mkt', plugin, sha: s } });
 const hook = (extra = {}) => ({ kind: 'hook', agents: ['claude'], event: 'SessionStart', matcher: 'startup', source: { github: 'acme/plugins', path: 'hooks/fmt.sh', sha: sha.plugins }, ...extra });
 
-function render(...extensions) {
+function render(...addons) {
   const d = join(root, `run${n++}`);
   mkdirSync(d);
   const outDir = join(d, 'out');
   try {
-    const res = renderBuildExtensions({
-      input: { agents: ['claude', 'codex'], extensions },
+    const res = renderBuildAddons({
+      input: { agents: ['claude', 'codex'], addons },
       inputLabel: 'layer.json',
       kitsEtcDir: KITS_ETC,
       outDir,
       gitBase,
     });
-    const merged = mergeLayers([{ label: 'layer.json', manifest: { extensions } }]);
+    const merged = mergeLayers([{ label: 'layer.json', manifest: { addons } }]);
     return { ok: true, res, egress: merged.egress, outDir };
   } catch (err) {
     if (err instanceof ManifestError) return { ok: false, err: err.message, outDir };
@@ -130,7 +130,7 @@ test('a marketplace-referenced plugin is re-pinned: relative sources by the mark
 test('a marketplace-referenced plugin whose external source lacks a SHA is rejected, naming the entry', () => {
   const r = render(viaMarketplace('floating'));
   assert.equal(r.ok, false);
-  assert.match(r.err, /extensions\[0\] \(plugin "acme\/mkt:floating"\).*lacks a full 40-character commit SHA/);
+  assert.match(r.err, /addons\[0\] \(plugin "acme\/mkt:floating"\).*lacks a full 40-character commit SHA/);
   assert.equal(existsSync(join(r.outDir, 'etc/claude-code/managed-settings.json')), false);
 });
 
@@ -139,6 +139,6 @@ test('plugin and hook problems name the entry: unknown plugin, bad path, floatin
   assert.match(render(direct({ source: { github: 'acme/plugins', path: 'plugins/none', sha: sha.plugins } })).err, /does not exist at the pinned commit/);
   assert.match(render(hook({ source: { github: 'acme/plugins', path: 'hooks', sha: sha.plugins } })).err, /must be a file/);
   assert.match(render(hook({ source: { github: 'acme/plugins', path: 'hooks/fmt.sh', sha: 'main' } })).err, /not a full 40-character commit SHA/);
-  assert.match(render(direct({ agents: ['codex'] })).err, /extensions\[0\] \(plugin .*kind "plugin" is not supported for codex/);
+  assert.match(render(direct({ agents: ['codex'] })).err, /addons\[0\] \(plugin .*kind "plugin" is not supported for codex/);
   assert.match(render(hook({ agents: ['codex'] })).err, /kind "hook" is not supported for codex/);
 });

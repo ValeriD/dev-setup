@@ -154,16 +154,16 @@ function h(...args) {
 
 let n = 0;
 /** A rendered project whose manifest holds the given entries and top-level egress. */
-function project(extensions = [], egress) {
+function project(addons = [], egress) {
   const p = join(root, `p${n++}`);
   mkdirSync(p);
   assert.equal(h('render-template', 'node', p, '--image', IMAGE).code, 0);
-  const file = join(p, '.devcontainer/extensions.json');
+  const file = join(p, '.devcontainer/addons.json');
   const mf = JSON.parse(readFileSync(file, 'utf8'));
-  writeFileSync(file, JSON.stringify({ ...mf, extensions, ...(egress ? { egress } : {}) }, null, 2));
+  writeFileSync(file, JSON.stringify({ ...mf, addons, ...(egress ? { egress } : {}) }, null, 2));
   return p;
 }
-const manifestOf = (p) => JSON.parse(readFileSync(join(p, '.devcontainer/extensions.json'), 'utf8'));
+const manifestOf = (p) => JSON.parse(readFileSync(join(p, '.devcontainer/addons.json'), 'utf8'));
 const snapshot = (d) => readdirSync(d, { recursive: true }).sort().map((f) => [f, existsSync(join(d, f)) && statSync(join(d, f)).isFile() ? readFileSync(join(d, f), 'utf8') : '']);
 
 test('inspect resolves HEAD to a SHA and lists everything a plugin runs, reaches and allows', () => {
@@ -310,15 +310,15 @@ test('decline writes nothing; approve writes the pinned entry and its egress, an
 
   // Approve: the agent appends the entry, which carries its domains, and adds an agreed detected domain to it.
   const mf = manifestOf(p);
-  mf.extensions.push({ ...r.doc.entry, egress: [...r.doc.entry.egress, 'docs.example.org'] });
-  writeFileSync(join(p, '.devcontainer/extensions.json'), JSON.stringify(mf, null, 2));
+  mf.addons.push({ ...r.doc.entry, egress: [...r.doc.entry.egress, 'docs.example.org'] });
+  writeFileSync(join(p, '.devcontainer/addons.json'), JSON.stringify(mf, null, 2));
   const v = h('validate', p);
   assert.equal(v.code, 0, v.log);
   assert.equal(v.doc.entries, 1);
   assert.deepEqual(v.doc.egress, ['docs.example.org'], 'the top-level egress is untouched');
 
   const again = h('inspect', 'acme/plugins', '--path', 'plugins/rich', '--project', p);
-  assert.match(again.doc.project.alreadyDeclared.join(), /extensions\[0\] \(plugin/);
+  assert.match(again.doc.project.alreadyDeclared.join(), /addons\[0\] \(plugin/);
   assert.deepEqual(again.doc.egress.onEntry, [{ domain: 'search.example.com', allowedBy: 'search.example.com' }]);
 });
 
@@ -349,7 +349,7 @@ test('plan-remove drops the entry with its own egress, says which domains stay a
   assert.match(note, /could not be checked/);
   assert.match(r.doc.remove.entry, /plugin/);
   // A staying entry's parent domain keeps a subdomain allowed.
-  assert.deepEqual(h('plan-remove', p, '1').doc.dropsWithEntry, [{ domain: 'api.search.example.com', stillAllowedBy: ['extensions[0] (plugin "acme/plugins/plugins/rich")'] }]);
+  assert.deepEqual(h('plan-remove', p, '1').doc.dropsWithEntry, [{ domain: 'api.search.example.com', stillAllowedBy: ['addons[0] (plugin "acme/plugins/plugins/rich")'] }]);
   // The project's own top-level domain (or a parent of it) keeps it allowed, and is never part of the plan.
   assert.deepEqual(h('plan-remove', p, '2').doc.dropsWithEntry, [
     { domain: 'tools.example.com', stillAllowedBy: ['top-level egress'] },
@@ -361,8 +361,8 @@ test('plan-remove drops the entry with its own egress, says which domains stay a
 
   // Applying the plan as the agent would (delete the entry) leaves a valid manifest with the top-level egress as it was.
   const mf = manifestOf(p);
-  mf.extensions.splice(0, 1);
-  writeFileSync(join(p, '.devcontainer/extensions.json'), JSON.stringify(mf));
+  mf.addons.splice(0, 1);
+  writeFileSync(join(p, '.devcontainer/addons.json'), JSON.stringify(mf));
   const v = h('validate', p);
   assert.equal(v.code, 0, v.log);
   assert.deepEqual(v.doc.egress, ['tools.example.com', 'mine.example.com']);
@@ -398,7 +398,7 @@ test('plan-remove reads only the manifest: an entry whose pinned content is unre
 
 test('MIN_RELEASE_AGE_DAYS matches the image pnpm policy', async () => {
   const { MIN_RELEASE_AGE_DAYS } = await import('../inspect.mjs');
-  const minutes = readFileSync(join(REPO, 'variants/node/devcontainer.json'), 'utf8').match(/"pnpm_config_minimum_release_age":\s*"(\d+)"/)[1];
+  const minutes = readFileSync(join(REPO, 'toolchains/node/devcontainer.json'), 'utf8').match(/"pnpm_config_minimum_release_age":\s*"(\d+)"/)[1];
   assert.equal(MIN_RELEASE_AGE_DAYS * 24 * 60, Number(minutes));
 });
 

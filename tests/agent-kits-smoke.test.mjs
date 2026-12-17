@@ -16,11 +16,11 @@ const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DUMMY_DIGEST = 'sha256:' + 'a'.repeat(64);
 const DEV_IMAGE = process.env.DEV_SETUP_TEST_IMAGE || 'dev-setup-node:pure-smoke';
 const PROXY_IMAGE = process.env.DEV_SETUP_EGRESS_PROXY_IMAGE || 'dev-setup-egress-proxy:smoke';
-const EXT_BUILDER_IMAGE = process.env.DEV_SETUP_EXT_BUILDER_IMAGE || 'dev-setup-extension-builder:smoke';
+const EXT_BUILDER_IMAGE = process.env.DEV_SETUP_EXT_BUILDER_IMAGE || 'dev-setup-addon-builder:smoke';
 const CLAUDE_KIT_IMAGE = process.env.DEV_SETUP_CLAUDE_KIT_IMAGE || 'dev-setup-kit-claude:smoke';
 const CODEX_KIT_IMAGE = process.env.DEV_SETUP_CODEX_KIT_IMAGE || 'dev-setup-kit-codex:smoke';
 const DUMMY_PROXY_DIGEST = `ghcr.io/valerid/dev-setup/egress-proxy@sha256:${'b'.repeat(64)}`;
-const DUMMY_BUILDER_DIGEST = `ghcr.io/valerid/dev-setup/extension-builder@sha256:${'d'.repeat(64)}`;
+const DUMMY_BUILDER_DIGEST = `ghcr.io/valerid/dev-setup/addon-builder@sha256:${'d'.repeat(64)}`;
 const PROJECT_NAME = `devsetup-agentkits-${process.pid}`;
 
 function sh(cmd, args, opts = {}) {
@@ -65,18 +65,18 @@ before(async () => {
     must('docker', ['build', '-t', PROXY_IMAGE, join(REPO, 'egress-proxy')]);
   }
   if (!process.env.DEV_SETUP_TEST_IMAGE) {
-    must('docker', ['build', '-t', DEV_IMAGE, '-f', join(REPO, 'variants/node/Dockerfile'), REPO]);
+    must('docker', ['build', '-t', DEV_IMAGE, '-f', join(REPO, 'toolchains/node/Dockerfile'), REPO]);
   }
   if (!process.env.DEV_SETUP_EXT_BUILDER_IMAGE) {
-    must('docker', ['build', '-t', EXT_BUILDER_IMAGE, '-f', join(REPO, 'extension-builder/Dockerfile'), REPO]);
+    must('docker', ['build', '-t', EXT_BUILDER_IMAGE, '-f', join(REPO, 'addon-builder/Dockerfile'), REPO]);
   }
   if (!process.env.DEV_SETUP_CLAUDE_KIT_IMAGE) {
     must('docker', ['build', '-t', CLAUDE_KIT_IMAGE, join(REPO, 'kits/claude')]);
-    must('sh', [join(REPO, 'scripts/check-kit-overlay.sh'), CLAUDE_KIT_IMAGE, 'claude']);
+    must('sh', [join(REPO, 'scripts/check-kit-image.sh'), CLAUDE_KIT_IMAGE, 'claude']);
   }
   if (!process.env.DEV_SETUP_CODEX_KIT_IMAGE) {
     must('docker', ['build', '-t', CODEX_KIT_IMAGE, join(REPO, 'kits/codex')]);
-    must('sh', [join(REPO, 'scripts/check-kit-overlay.sh'), CODEX_KIT_IMAGE, 'codex']);
+    must('sh', [join(REPO, 'scripts/check-kit-image.sh'), CODEX_KIT_IMAGE, 'codex']);
   }
 
   projectDir = mkdtempSync(join(tmpdir(), 'dev-setup-claude-only-'));
@@ -91,8 +91,8 @@ before(async () => {
         'assemble', 'node', projectDir,
         '--image', `ghcr.io/valerid/dev-setup/node@${DUMMY_DIGEST}`,
         '--egress-proxy-image', DUMMY_PROXY_DIGEST,
-        '--extension-builder-image', DUMMY_BUILDER_DIGEST,
-        '--agent-kits', 'claude',
+        '--addon-builder-image', DUMMY_BUILDER_DIGEST,
+        '--kits', 'claude',
         '--github-repo', 'ValeriD/demo-repo',
       ],
       { repo: REPO, kitsDir: pinnedKits },
@@ -106,7 +106,7 @@ before(async () => {
       readFileSync(dockerfilePath, 'utf8')
         .replaceAll(`ghcr.io/valerid/dev-setup/node@${DUMMY_DIGEST}`, DEV_IMAGE)
         .replaceAll(DUMMY_BUILDER_DIGEST, EXT_BUILDER_IMAGE)
-        .replaceAll(claudeKit.overlay, CLAUDE_KIT_IMAGE),
+        .replaceAll(claudeKit.image, CLAUDE_KIT_IMAGE),
     );
   } finally {
     rmSync(pinnedKits, { recursive: true, force: true });
@@ -195,7 +195,7 @@ test('slim base hardening holds: non-root node user, zero setuid/setgid binaries
   );
 });
 
-test('claude and codex overlays run on Node-free debian:bookworm-slim and bare variants/node ships zero Agents', () => {
+test('claude and codex overlays run on Node-free debian:bookworm-slim and bare toolchains/node ships zero Agents', () => {
   assert.notEqual(sh('docker', ['run', '--rm', DEV_IMAGE, 'sh', '-c', 'command -v claude || command -v codex']).code, 0);
   const probeDir = mkdtempSync(join(tmpdir(), 'dev-setup-nonode-'));
   const probeTag = `dev-setup-agents-nonode:${process.pid}`;

@@ -1,11 +1,11 @@
 {
-  "$schema": "https://raw.githubusercontent.com/ValeriD/dev-setup/main/skills/dev-container/scripts/extensions/extensions.schema.json",
+  "$schema": "https://raw.githubusercontent.com/ValeriD/dev-setup/main/skills/dev-container/scripts/addons/addons.schema.json",
   "notes": [
     "Base Extension Layer. Its egress list is the universal Base Egress Allowlist; Agent LLM domains live in their respective Agent Kits (kits/claude/kit.json, kits/codex/kit.json).",
     "A domain also covers all its subdomains. Keep a reliably reachable host first.",
     "GitHub: git, API, raw, release assets. VS Code: updates, Marketplace, extension CDN, server download, experiments."
   ],
-  "extensions": [],
+  "addons": [],
   "egress": [
     "registry.npmjs.org",
     "github.com",

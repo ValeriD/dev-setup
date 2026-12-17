@@ -3,12 +3,12 @@
   "name": "my-service",
   "type": "service",
   "version": "1.0.0",
-  "description": "Template isolated sandbox-net sidecar service Kit",
+  "description": "Template isolated internal-net sidecar service Kit",
   "sidecar": {
     "service": "my-service",
     "image": "example.com/my-service:1.0.0",
     "networks": [
-      "sandbox-net"
+      "internal-net"
     ],
     "cap_drop": [
       "ALL"
@@ -22,5 +22,5 @@
     "MY_SERVICE_URL": "http://my-service:8080"
   },
   "egress": [],
-  "extensions": []
+  "addons": []
 }

@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// Thin CLI adapter for the `extension-builder` OCI stage (ADR-0009).
-// Delegates all validation, git fetching, and rendering to skills/dev-container/scripts/extensions/.
+// Thin CLI adapter for the `addon-builder` OCI stage (ADR-0009).
+// Delegates all validation, git fetching, and rendering to skills/dev-container/scripts/addons/.
 import { existsSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { DEFAULT_GIT_BASE, ManifestError, renderBuildExtensions } from '../skills/dev-container/scripts/extensions/index.mjs';
+import { DEFAULT_GIT_BASE, ManifestError, renderBuildAddons } from '../skills/dev-container/scripts/addons/index.mjs';
 
 function readOptionalPat(filePath) {
   if (!filePath || !existsSync(filePath)) return undefined;
@@ -39,16 +39,16 @@ export function parseCliArgs(argv) {
   };
 }
 
-export function runExtensionBuilder(argv) {
+export function runAddonBuilder(argv) {
   const opts = parseCliArgs(argv);
   let input;
   try {
     input = JSON.parse(readFileSync(opts.inputPath, 'utf8'));
   } catch (err) {
-    throw new ManifestError([`${opts.inputPath}: cannot read resolved extensions input: ${err.message}`]);
+    throw new ManifestError([`${opts.inputPath}: cannot read resolved addons input: ${err.message}`]);
   }
   const gitPat = readOptionalPat(opts.gitPatFile);
-  return renderBuildExtensions({
+  return renderBuildAddons({
     input,
     inputLabel: opts.inputPath,
     kitsEtcDir: opts.kitsEtcDir,
@@ -61,9 +61,9 @@ export function runExtensionBuilder(argv) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    runExtensionBuilder(process.argv.slice(2));
+    runAddonBuilder(process.argv.slice(2));
   } catch (err) {
-    process.stderr.write(`extension-builder: ${err.message}\n`);
+    process.stderr.write(`addon-builder: ${err.message}\n`);
     process.exit(1);
   }
 }

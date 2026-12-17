@@ -39,18 +39,18 @@
       "depNameTemplate": "wrangler"
     },
     {
-      "description": "Kit overlay image digests in kits/*/kit.json",
+      "description": "Kit Image digests in kits/*/kit.json",
       "customType": "regex",
       "managerFilePatterns": ["/^kits/(?!_)[^/]+/kit\\.json$/"],
       "matchStrings": [
-        "\"overlay\"\\s*:\\s*\"(?<depName>ghcr\\.io/valerid/dev-setup/kits/[a-z0-9-]+):(?<currentValue>[^@\\s\"]+)@(?<currentDigest>sha256:[0-9a-f]{64})\""
+        "\"image\"\\s*:\\s*\"(?<depName>ghcr\\.io/valerid/dev-setup/kits/[a-z0-9-]+):(?<currentValue>[^@\\s\"]+)@(?<currentDigest>sha256:[0-9a-f]{64})\""
       ],
       "datasourceTemplate": "docker"
     },
     {
       "description": "pnpm version pinned as a Dockerfile ARG",
       "customType": "regex",
-      "managerFilePatterns": ["/^variants/[^/]+/Dockerfile$/", "/^mcp-gateway/Dockerfile$/", "/^kits/cloudflare/Dockerfile$/", "/^extension-builder/Dockerfile$/"],
+      "managerFilePatterns": ["/^toolchains/[^/]+/Dockerfile$/", "/^mcp-gateway/Dockerfile$/", "/^kits/cloudflare/Dockerfile$/", "/^addon-builder/Dockerfile$/"],
       "matchStrings": ["ARG PNPM_VERSION=(?<currentValue>\\S+)"],
       "datasourceTemplate": "npm",
       "depNameTemplate": "pnpm"
@@ -86,9 +86,9 @@
       "datasourceTemplate": "docker"
     },
     {
-      "description": "Extension Manifest Pinned Refs: a github source or plugin marketplace followed by its 40-char sha",
+      "description": "Add-on Manifest Pinned Refs: a github source or plugin marketplace followed by its 40-char sha",
       "customType": "regex",
-      "managerFilePatterns": ["/^extensions/[^/]+\\.json$/", "/^variants/[^/]+/extensions\\.json$/", "/^presets/[^/]+\\.json$/"],
+      "managerFilePatterns": ["/^addons/[^/]+\\.json$/", "/^toolchains/[^/]+/addons\\.json$/", "/^presets/[^/]+\\.json$/"],
       "matchStrings": ["\"(?:github|marketplace)\"\\s*:\\s*\"(?<depName>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)\"[^{}]*?\"sha\"\\s*:\\s*\"(?<currentDigest>[0-9a-f]{40})\""],
       "datasourceTemplate": "git-refs",
       "packageNameTemplate": "https://github.com/{{{depName}}}",

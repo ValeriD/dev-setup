@@ -1,5 +1,5 @@
-# FROM scratch OCI overlay for the `cloudflare` CLI Kit (ADR-0009).
-# Requires the `node` Variant (declared via requiresVariant: ["node"] in kit.json).
+# FROM scratch OCI Kit Image for the `cloudflare` CLI Kit (ADR-0009).
+# Requires the `node` Toolchain (declared via requiresToolchain: ["node"] in kit.json).
 FROM node:24-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205 AS build
 
 ARG VERSION=4.171.0

@@ -9,7 +9,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node
 import { join, posix, resolve } from 'node:path';
 import {
   CAPABILITIES, DEFAULT_GIT_BASE, describeEntry, externalSource, fetchBySha, pathInCheckout, repoUrl, schema, validateManifest,
-} from './extensions/index.mjs';
+} from './addons/index.mjs';
 import { UsageError } from './errors.mjs';
 import { projectLayers } from './image-layers.mjs';
 import { covers, egressDeclarations, extensionIdentity, manifestProblems, readJson, readProjectManifest } from './manifests.mjs';
@@ -297,7 +297,7 @@ function detectKind(root) {
 
 /** Why an entry cannot be written, in plain words; empty when it can. */
 function refusals(entry) {
-  const reasons = validateManifest({ extensions: [entry] }).map((p) => (p.startsWith('extensions[0] ') ? p.slice(p.indexOf('): ') + 3) : p));
+  const reasons = validateManifest({ addons: [entry] }).map((p) => (p.startsWith('addons[0] ') ? p.slice(p.indexOf('): ') + 3) : p));
   if ((entry.kind === 'plugin' || entry.kind === 'hook') && entry.agents.includes('codex')) reasons.push(CODEX_UNSUPPORTED);
   return reasons;
 }
@@ -323,9 +323,9 @@ function projectContext(dir, entry, entryValid) {
   const allowed = [...new Set(egressDeclarations(all).map((d) => d.domain))];
   const layers = image.known ? { known: true } : { known: false, reason: image.reason };
   // The same extension at any Pinned Ref: an update, not a second entry.
-  const existing = manifest.extensions.flatMap((e, i) => (extensionIdentity(e) === extensionIdentity(entry) ? [describeEntry(e, i)] : []));
+  const existing = manifest.addons.flatMap((e, i) => (extensionIdentity(e) === extensionIdentity(entry) ? [describeEntry(e, i)] : []));
   // The project manifest is valid (readProjectManifest), so every problem here is the new entry's clash.
-  const conflicts = entryValid ? manifestProblems({ ...manifest, extensions: [...manifest.extensions, entry] }) : [];
+  const conflicts = entryValid ? manifestProblems({ ...manifest, addons: [...manifest.addons, entry] }) : [];
   return { allowed, layers, alreadyDeclared: existing, conflicts };
 }
 

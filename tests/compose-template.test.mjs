@@ -26,22 +26,22 @@ test('templates/node renders Compose hardening, Base allowlist sync, and repo-sc
     const dockerfile = readFileSync(join(dir, '.devcontainer/Dockerfile'), 'utf8');
     const dc = readFileSync(join(dir, '.devcontainer/devcontainer.json'), 'utf8');
     const proxyCfgText = readFileSync(join(dir, '.devcontainer/egress-proxy.json'), 'utf8');
-    const resolvedExt = JSON.parse(readFileSync(join(dir, '.devcontainer/extensions.resolved.json'), 'utf8'));
+    const resolvedExt = JSON.parse(readFileSync(join(dir, '.devcontainer/addons.resolved.json'), 'utf8'));
 
     assert.doesNotMatch(proxyCfgText, /\$\{templateOption:/, 'egress-proxy.json has unrendered placeholder');
     assert.doesNotMatch(dockerfile, /\$\{templateOption:/, 'Dockerfile has unrendered placeholder');
     assert.doesNotMatch(dockerfile, /@sha256:0{64}/, 'template Dockerfile must not hard-code all-zero digests');
     assert.match(dockerfile, /^# syntax=docker\/dockerfile:1\.7\n/);
     assert.match(dockerfile, new RegExp(`FROM ${IMAGE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
-    assert.deepEqual(resolvedExt, { agents: ['claude', 'codex'], gatewayUrl: 'http://mcp-gateway:8090', extensions: [] });
+    assert.deepEqual(resolvedExt, { agents: ['claude', 'codex'], gatewayUrl: 'http://mcp-gateway:8090', addons: [] });
 
     // devcontainer.json targets Compose service `dev` with no real secrets.
     assert.match(dc, /"dockerComposeFile"\s*:\s*"docker-compose\.yml"/);
     assert.match(dc, /"service"\s*:\s*"dev"/);
     assert.doesNotMatch(dc, /MY_REPO_PAT|DEV_SETUP_GITHUB_PAT/);
 
-    // Networks: sandbox-net is internal: true; egress-net is external-facing.
-    assert.match(compose, /sandbox-net:\s*\n\s+internal:\s*true/);
+    // Networks: internal-net is internal: true; egress-net is external-facing.
+    assert.match(compose, /internal-net:\s*\n\s+internal:\s*true/);
     assert.match(compose, /egress-net:\s*\n\s+internal:\s*false/);
 
     // Per-service secret isolation: real PAT only in egress-proxy, placeholder in dev.
@@ -71,7 +71,7 @@ test('templates/node renders Compose hardening, Base allowlist sync, and repo-sc
 
     // Starter egress-proxy.json stays synced with Base + Agent Kits (claude, codex) allowDomains and scopes GitHub inject route.
     const proxyCfg = JSON.parse(proxyCfgText);
-    const baseManifest = JSON.parse(readFileSync(join(REPO, 'extensions/base.json'), 'utf8'));
+    const baseManifest = JSON.parse(readFileSync(join(REPO, 'addons/base.json'), 'utf8'));
     const claudeKit = JSON.parse(readFileSync(join(REPO, 'kits/claude/kit.json'), 'utf8'));
     const codexKit = JSON.parse(readFileSync(join(REPO, 'kits/codex/kit.json'), 'utf8'));
     assert.deepEqual(
@@ -104,13 +104,13 @@ test('base scripts pass sh -n and static guards keep rootless dev + git proxy ro
   assert.match(gitconfig, /insteadOf\s*=\s*https:\/\/github\.com\//);
   assert.doesNotMatch(gitconfig, /git-credential-dev-setup/);
 
-  const variantDc = readFileSync(join(REPO, 'variants/node/devcontainer.json'), 'utf8');
+  const variantDc = readFileSync(join(REPO, 'toolchains/node/devcontainer.json'), 'utf8');
   assert.doesNotMatch(variantDc, /"containerUser"\s*:\s*"root"/);
   assert.doesNotMatch(variantDc, /"capAdd"/);
 
-  // Ticket 04: installer/ and pnpm/node build-time extension install are completely removed from base/install.sh and variants/node/Dockerfile.
+  // Ticket 04: installer/ and pnpm/node build-time extension install are completely removed from base/install.sh and toolchains/node/Dockerfile.
   const baseInstall = readFileSync(join(REPO, 'base/install.sh'), 'utf8');
-  const nodeDockerfile = readFileSync(join(REPO, 'variants/node/Dockerfile'), 'utf8');
+  const nodeDockerfile = readFileSync(join(REPO, 'toolchains/node/Dockerfile'), 'utf8');
   assert.doesNotMatch(baseInstall, /\/opt\/dev-setup\/installer|pnpm install|cli\.mjs|--installer-dir/);
   assert.doesNotMatch(nodeDockerfile, /source=installer|--installer-dir/);
 });

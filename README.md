@@ -1,24 +1,24 @@
 # dev-setup
 
-Hardened dev containers with Claude Code and Codex preinstalled. Each project gets its own agents, skills, plugins, hooks and MCP servers inside its container, so your host Claude setup stays clean.
+Hardened dev containers with Claude Code and Codex layered in via composable Kits. Each project gets its own Toolchain, Kits, and Agent Add-ons (skills, plugins, hooks, and MCP servers) inside its Dev Container, so your host setup stays clean.
 
-Only Node exists so far.
+Only the Node Toolchain exists so far.
 
 ## What you get
 
-Inside the container:
+Inside the Dev Container:
 
-- **Agents:** Claude Code and Codex at pinned versions, with auto-update off. `claude-yolo` and `codex-yolo` skip the permission prompts.
+- **Agents:** Claude Code and Codex layered via digest-pinned Kit Images at exact versions, with auto-update off. `claude-yolo` and `codex-yolo` skip the permission prompts.
 - **No root:** you work as `node`. There is no sudo, every capability is dropped, and `no-new-privileges` is on.
-- **Limited network:** outbound traffic is limited to an allowlist. If the allowlist can't be applied, the container stops.
-- **No host credentials:** the container sees no host SSH agent and no host git credentials. GitHub access is opt-in, through a fine-grained token for that one repository.
-- **Read-only setup files:** the project's `.git/hooks`, `.git/config`, `.devcontainer` and `.vscode` are read-only, so an agent can't change its own sandbox.
+- **Limited network:** outbound traffic runs on an `--internal` Internal Network through the Egress Proxy allowlist. If the proxy is unreachable or a domain isn't allowed, traffic fails closed.
+- **No host credentials:** the container sees no host SSH agent and no host git credentials. GitHub access is opt-in, through a fine-grained token injected only by the Egress Proxy for that one repository.
+- **Protected Paths:** the project's `.git/hooks`, `.git/config`, `.devcontainer` and `.vscode` are read-only, so an agent can't change its own Dev Container configuration.
 - **Safer installs:** pnpm is enforced, and new package versions are held back for 7 days.
-- **Agent Extensions:** these are skills, plugins, hooks and MCP servers, declared in `.devcontainer/extensions.json` and pinned to exact commits. They are installed when the container starts.
-- **Secrets:** only their names are written down. You set the values on your host.
+- **Agent Add-ons:** skills, plugins, hooks, and MCP servers declared in `.devcontainer/addons.json` and pinned to exact commits or versions. They are assembled during `docker build` by the Add-on Builder.
+- **Secrets:** only their names are written down. You set the values on your host; the Egress Proxy injects them at the network boundary.
 - **Logins:** your Claude and Codex logins survive a rebuild, and each project has its own.
 
-Terms such as Variant, Template and Preset are defined in [`CONTEXT.md`](CONTEXT.md). Why things work the way they do is recorded in [`docs/adr/`](docs/adr/).
+Terms such as Toolchain, Kit, Kit Image, Agent Add-on, Template, and Preset are defined in [`CONTEXT.md`](CONTEXT.md). Why things work the way they do is recorded in [`docs/adr/`](docs/adr/).
 
 ## Use it in a project
 
@@ -35,7 +35,7 @@ Then, in Claude Code on your host, run `/dev-container`. It can:
 - set up a local folder, a GitHub URL or a new repository;
 - migrate a project that has its own dev container or an npm or yarn lockfile;
 - update the image;
-- add or remove egress domains, secret names, Agent Extensions and Presets;
+- add or remove egress domains, Secret names, Agent Add-ons, and Presets;
 - show the project's status.
 
 It never commits. The skill finds this repository through the symlink, so if you move the checkout, run `ln -sfn` again.
@@ -57,9 +57,10 @@ VS Code's "Reopen in Container" works too, but VS Code passes more of the host i
 
 | Command | What it tests | Needs |
 |---|---|---|
-| `npm run test:skill` | the skill's helper scripts and host-side Agent Extension library | Node 24 |
-| `npm run test:mcp-gateway` | the isolated MCP gateway sidecar | Node 24 |
-| `npm test` | the whole image: build, Template, hardening, extensions, the skill against a real container | Docker, about 4 min |
+| `npm run test:unit` | Tier 1 unit & contract tests (pins, Renovate, CI changes, Kits, assembler, Add-on library, `egress-proxy`, `mcp-gateway`) | Node 24, Go |
+| `npm run test:skill` | the skill's helper scripts and Agent Add-on library | Node 24 |
+| `npm run test:mcp-gateway` | the isolated MCP Gateway sidecar | Node 24 |
+| `npm test` | full acceptance & smoke suites: build, Template, hardening, Kits, Agent Add-ons | Docker, about 4 min |
 
 `npm test` deletes only the Docker containers, images and volumes it created. `DEV_SETUP_TEST_KEEP=1` keeps them so you can debug. Logins, VS Code and the skill's conversations are checked by hand: [`docs/manual/`](docs/manual/).
 
@@ -72,13 +73,14 @@ GitHub Actions (`.github/workflows/ci.yml`) runs only the jobs a change needs:
 | Change | What runs |
 |---|---|
 | Docs or tickets | pin check and unit tests |
-| Tests, the skill or CI config | the above, plus the full acceptance suite. Nothing is published. |
-| `templates/` only | the acceptance suite, then the Template is published against the current image |
-| Image inputs, the Monday rebuild, or a manual run | everything: test, then publish and sign the image and the Template |
+| Single `kits/<name>/*` | builds and checks only that Kit Image (no unnecessary Toolchain rebuilds) |
+| Tests, the skill or CI config | unit tests plus the scoped acceptance suites. Nothing is published. |
+| `templates/` only | acceptance suite, then the Template is published against the current images |
+| Toolchain / sidecar / Add-on Builder inputs, the Monday rebuild, or a manual run | test, then publish and sign the images and the Template |
 
 A publish produces:
-- the image `ghcr.io/valerid/dev-setup/node`, tagged `latest` and `sha-<commit>`, signed with cosign, with SBOM and provenance attestations;
-- the Template `ghcr.io/valerid/dev-setup/templates/node`, whose default `image` is that exact digest.
+- the Toolchain image `ghcr.io/valerid/dev-setup/node`, Kit Images `ghcr.io/valerid/dev-setup/kits/<name>`, sidecars, and `ghcr.io/valerid/dev-setup/addon-builder`, signed with cosign with SBOM and provenance attestations;
+- the Template `ghcr.io/valerid/dev-setup/templates/node`, whose default image refs are those exact digests.
 
 The Monday rebuild picks up OS security patches. Renovate opens PRs for every pinned version and Pinned Ref. Nothing is merged automatically.
 

@@ -12,7 +12,7 @@ import {
   hasStdioMcp,
   gatewayMcpUrl,
   DEFAULT_MCP_GATEWAY_URL,
-} from '../extensions/index.mjs';
+} from '../addons/index.mjs';
 
 const root = mkdtempSync(join(tmpdir(), 'extensions-mcp-'));
 after(() => rmSync(root, { recursive: true, force: true }));

@@ -1,4 +1,4 @@
-// Layer merge and build-time extension rendering for `extension-builder` (ADR-0006, ADR-0007, ADR-0009).
+// Layer merge and build-time Agent Add-on rendering for `addon-builder` (ADR-0006, ADR-0007, ADR-0009).
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { basename, join, dirname } from 'node:path';
 import { AGENTS, assertValidManifest, describeEntry, ManifestError } from './validate.mjs';
@@ -29,42 +29,42 @@ export function skillName(entry) {
 }
 
 /**
- * Union of Extension Layers (in order), of their Egress Allowlist domains and of
- * their top-level (container-wide) Named Secrets.
+ * Union of Add-on Layers (in order), of their Egress Allowlist domains and of
+ * their declared Secrets.
  * @param {{label: string, manifest: object}[]} layers
  */
 export function mergeLayers(layers) {
-  const extensions = [];
+  const addons = [];
   const egress = [];
   const secrets = [];
   const skills = new Map();
   const servers = new Map();
   const problems = [];
   for (const { label, manifest } of layers) {
-    manifest.extensions.forEach((entry, i) => {
+    manifest.addons.forEach((entry, i) => {
       if (entry.kind === 'skill') {
         const n = skillName(entry);
         if (skills.has(n)) {
           problems.push(`${label}: ${describeEntry(entry, i)}: skill name "${n}" is already declared by ${skills.get(n)}`);
           return;
         }
-        skills.set(n, `${label} extensions[${i}]`);
+        skills.set(n, `${label} addons[${i}]`);
       }
       if (entry.kind === 'mcp' || entry.kind === 'mcp-remote') {
         if (servers.has(entry.name)) {
           problems.push(`${label}: ${describeEntry(entry, i)}: MCP server name "${entry.name}" is already declared by ${servers.get(entry.name)}`);
           return;
         }
-        servers.set(entry.name, `${label} extensions[${i}]`);
+        servers.set(entry.name, `${label} addons[${i}]`);
       }
-      extensions.push({ ...entry, layer: label });
+      addons.push({ ...entry, layer: label });
       for (const d of entry.egress ?? []) egress.push(d);
     });
     for (const d of manifest.egress ?? []) egress.push(d);
     for (const n of manifest.secrets ?? []) secrets.push(n);
   }
   if (problems.length) throw new ManifestError(problems);
-  return { extensions, egress: [...new Set(egress)], secrets: [...new Set(secrets)] };
+  return { addons, egress: [...new Set(egress)], secrets: [...new Set(secrets)] };
 }
 
 function renderSkills(extensions, { claudeSkills, codexSkills, gitBase = DEFAULT_GIT_BASE, cacheDir, gitPat }) {
@@ -105,9 +105,9 @@ function renderSkills(extensions, { claudeSkills, codexSkills, gitBase = DEFAULT
  *
  * Never writes `egress-proxy.json`, `mcp-gateway.json`, or `/etc/dev-setup/secrets`.
  */
-export function renderBuildExtensions({
+export function renderBuildAddons({
   input,
-  inputLabel = 'extensions.resolved.json',
+  inputLabel = 'addons.resolved.json',
   kitsEtcDir,
   outDir,
   gitBase = DEFAULT_GIT_BASE,
@@ -127,9 +127,9 @@ export function renderBuildExtensions({
   const activeAgents = new Set(input.agents);
   const gatewayUrl = input.gatewayUrl ?? DEFAULT_MCP_GATEWAY_URL;
 
-  // Validate extensions through the shared schema + Pinned Ref + kind x Agent rules,
+  // Validate addons through the shared schema + Pinned Ref + kind x Agent rules,
   // and check duplicate skill/MCP names via mergeLayers.
-  const manifest = assertValidManifest({ extensions: input.extensions }, inputLabel);
+  const manifest = assertValidManifest({ addons: input.addons }, inputLabel);
   const merged = mergeLayers([{ label: inputLabel, manifest }]);
 
   let claudePolicy = null;
@@ -166,11 +166,11 @@ export function renderBuildExtensions({
     if (claudeSkills) mkdirSync(claudeSkills, { recursive: true });
     if (codexSkills) mkdirSync(codexSkills, { recursive: true });
 
-    const skills = renderSkills(merged.extensions, { claudeSkills, codexSkills, gitBase, cacheDir, gitPat });
+    const skills = renderSkills(merged.addons, { claudeSkills, codexSkills, gitBase, cacheDir, gitPat });
 
     let claude = { plugins: [], hooks: 0 };
     if (claudeDir) {
-      claude = installClaude(merged.extensions, {
+      claude = installClaude(merged.addons, {
         layer: 'build',
         marketplaces: join(stage, 'opt/dev-setup/marketplaces'),
         hooks: join(stage, 'opt/dev-setup/hooks'),
@@ -187,7 +187,7 @@ export function renderBuildExtensions({
       writeAtomic(codexConfig, codexBase);
     }
 
-    const mcp = writeMcpConfig(merged.extensions, {
+    const mcp = writeMcpConfig(merged.addons, {
       claudeMcp,
       codexConfig,
       gatewayUrl,

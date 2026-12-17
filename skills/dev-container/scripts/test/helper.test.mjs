@@ -50,16 +50,16 @@ function dir(files = {}) {
 const snapshot = (d) => readdirSync(d, { recursive: true }).sort();
 
 test('variants proposes node for a folder with package.json', () => {
-  const r = h(['variants', '--dir', dir({ 'package.json': '{}' })]);
+  const r = h(['toolchains', '--dir', dir({ 'package.json': '{}' })]);
   assert.equal(r.code, 0, r.err);
   assert.equal(r.doc.proposal, 'node');
   assert.equal(r.doc.ambiguous, false);
   assert.deepEqual(r.doc.matches, [{ name: 'node', signals: ['package.json'] }]);
-  assert.ok(r.doc.variants.find((v) => v.name === 'node').description);
+  assert.ok(r.doc.toolchains.find((v) => v.name === 'node').description);
 });
 
 test('variants reports ambiguous for an empty folder', () => {
-  const r = h(['variants', '--dir', dir()]);
+  const r = h(['toolchains', '--dir', dir()]);
   assert.equal(r.code, 0, r.err);
   assert.equal(r.doc.proposal, null);
   assert.equal(r.doc.ambiguous, true);
@@ -97,26 +97,26 @@ test('render-template writes a .devcontainer that validate accepts', () => {
   assert.equal(r.code, 0, r.err);
   assert.deepEqual(r.doc.files.sort(), [
     '.devcontainer/Dockerfile',
+    '.devcontainer/addons.json',
+    '.devcontainer/addons.resolved.json',
     '.devcontainer/devcontainer.json',
     '.devcontainer/docker-compose.yml',
     '.devcontainer/egress-proxy.json',
-    '.devcontainer/extensions.json',
-    '.devcontainer/extensions.resolved.json',
   ]);
   const dc = readFileSync(join(p, '.devcontainer/devcontainer.json'), 'utf8');
   const compose = readFileSync(join(p, '.devcontainer/docker-compose.yml'), 'utf8');
   assert.match(compose, /\$\{MY_PAT:-\}/);
   assert.doesNotMatch(dc, /templateOption/);
   assert.doesNotMatch(compose, /templateOption/);
-  const mf = JSON.parse(readFileSync(join(p, '.devcontainer/extensions.json'), 'utf8'));
-  assert.deepEqual(mf.extensions, []);
-  assert.match(mf.$schema, /extensions\.schema\.json$/);
+  const mf = JSON.parse(readFileSync(join(p, '.devcontainer/addons.json'), 'utf8'));
+  assert.deepEqual(mf.addons, []);
+  assert.match(mf.$schema, /addons\.schema\.json$/);
 
   const v = h(['validate', p]);
   assert.equal(v.code, 0, v.out);
   assert.deepEqual(v.doc.problems, []);
   assert.equal(v.doc.image, IMAGE);
-  assert.equal(v.doc.variant, 'node', 'the Variant is read from the image repository');
+  assert.equal(v.doc.toolchain, 'node', 'the Variant is read from the image repository');
 });
 
 test('render-template refuses a tag-only image, unknown options and an existing dev container, writing nothing', () => {
@@ -149,11 +149,11 @@ test('render-template --replace swaps an existing .devcontainer/ for the Templat
   assert.deepEqual(r.doc.replaced.sort(), ['.devcontainer/Dockerfile', '.devcontainer/devcontainer.json', '.devcontainer/scripts/setup.sh']);
   assert.deepEqual(snapshot(join(p, '.devcontainer')), [
     'Dockerfile',
+    'addons.json',
+    'addons.resolved.json',
     'devcontainer.json',
     'docker-compose.yml',
     'egress-proxy.json',
-    'extensions.json',
-    'extensions.resolved.json',
   ]);
   assert.equal(h(['validate', p]).code, 0);
 });
@@ -171,13 +171,13 @@ test('import-lockfile and frozen-install refuse projects they cannot act on, wri
 });
 
 test('validate reports broken JSONC, unpinned images, placeholders and invalid manifests', () => {
-  const good = JSON.stringify({ extensions: [] });
+  const good = JSON.stringify({ addons: [] });
   const cases = [
-    [{ '.devcontainer/devcontainer.json': '{ "image": "x@' + DIGEST + '" // ok\n', '.devcontainer/extensions.json': good }, /CloseBraceExpected|EndOfFileExpected/],
-    [{ '.devcontainer/devcontainer.json': '{ "image": "node:24" }', '.devcontainer/extensions.json': good }, /digest-pinned/],
-    [{ '.devcontainer/devcontainer.json': `{ "image": "${IMAGE}", "x": "\${templateOption:patEnvVar}" }`, '.devcontainer/extensions.json': good }, /unrendered placeholder/],
+    [{ '.devcontainer/devcontainer.json': '{ "image": "x@' + DIGEST + '" // ok\n', '.devcontainer/addons.json': good }, /CloseBraceExpected|EndOfFileExpected/],
+    [{ '.devcontainer/devcontainer.json': '{ "image": "node:24" }', '.devcontainer/addons.json': good }, /digest-pinned/],
+    [{ '.devcontainer/devcontainer.json': `{ "image": "${IMAGE}", "x": "\${templateOption:patEnvVar}" }`, '.devcontainer/addons.json': good }, /unrendered placeholder/],
     [{ '.devcontainer/devcontainer.json': `{ "image": "${IMAGE}" }` }, /Extension Manifest\) is missing/],
-    [{ '.devcontainer/devcontainer.json': `{ "image": "${IMAGE}" }`, '.devcontainer/extensions.json': '{"extensions":[{"kind":"skill","agents":["claude"],"source":{"github":"a/b","path":"s","sha":"main"}}]}' }, /not a full 40-character commit SHA/],
+    [{ '.devcontainer/devcontainer.json': `{ "image": "${IMAGE}" }`, '.devcontainer/addons.json': '{"addons":[{"kind":"skill","agents":["claude"],"source":{"github":"a/b","path":"s","sha":"main"}}]}' }, /not a full 40-character commit SHA/],
   ];
   for (const [files, re] of cases) {
     const r = h(['validate', dir(files)]);
@@ -185,7 +185,7 @@ test('validate reports broken JSONC, unpinned images, placeholders and invalid m
     assert.match(r.doc.problems.join('\n'), re);
   }
   // Comments and trailing commas are fine in devcontainer.json.
-  const ok = h(['validate', dir({ '.devcontainer/devcontainer.json': `// c\n{ "image": "${IMAGE}", }`, '.devcontainer/extensions.json': good })]);
+  const ok = h(['validate', dir({ '.devcontainer/devcontainer.json': `// c\n{ "image": "${IMAGE}", }`, '.devcontainer/addons.json': good })]);
   assert.equal(ok.code, 0, ok.out);
 });
 
@@ -220,7 +220,7 @@ test('first-lockfile refuses a project that already has a lockfile', () => {
 /** A dev-setups checkout whose presets/ the test controls; everything else links to this one. */
 function checkout(presetFiles) {
   const c = join(root, `checkout${n++}`);
-  for (const d of ['variants', 'templates', 'installer']) {
+  for (const d of ['toolchains', 'templates', 'installer']) {
     mkdirSync(c, { recursive: true });
     symlinkSync(join(REPO, d), join(c, d));
   }
@@ -234,21 +234,21 @@ const sha = (c) => c.repeat(40);
 const skillEntry = (path, s = sha('a')) => ({ kind: 'skill', agents: ['claude'], source: { github: 'acme/skills', path, sha: s } });
 const remoteMcp = (name, domain) => ({ kind: 'mcp-remote', agents: ['claude'], name, url: `https://${domain}/mcp`, egress: [domain] });
 const withEgress = (e, egress) => ({ ...e, egress });
-const WEB = { description: 'Web app work.', extensions: [withEgress(skillEntry('skills/lint'), ['cdn.example.com', 'shared.example.com']), skillEntry('skills/fmt'), remoteMcp('docs', 'docs.example.com')] };
-const API = { description: 'API work.', extensions: [withEgress(skillEntry('skills/fmt'), ['shared.example.com'])] };
+const WEB = { description: 'Web app work.', addons: [withEgress(skillEntry('skills/lint'), ['cdn.example.com', 'shared.example.com']), skillEntry('skills/fmt'), remoteMcp('docs', 'docs.example.com')] };
+const API = { description: 'API work.', addons: [withEgress(skillEntry('skills/fmt'), ['shared.example.com'])] };
 
 test('presets lists every Preset with its description and reports invalid Preset files', () => {
   const c = checkout({
     'web-app.json': WEB,
     'api.json': API,
     'README.md': 'not a Preset',
-    'no-description.json': { extensions: [] },
-    'tagged.json': { description: 'x', extensions: [{ ...skillEntry('s'), preset: 'web-app' }] },
-    'floating.json': { description: 'x', extensions: [skillEntry('s', 'main')] },
+    'no-description.json': { addons: [] },
+    'tagged.json': { description: 'x', addons: [{ ...skillEntry('s'), preset: 'web-app' }] },
+    'floating.json': { description: 'x', addons: [skillEntry('s', 'main')] },
     'broken.json': '{',
-    'top-egress.json': { description: 'x', extensions: [], egress: ['cdn.example.com'] },
-    'top-secrets.json': { description: 'x', extensions: [], secrets: ['WIDE_TOKEN'] },
-    'Bad Name.json': { description: 'x', extensions: [] },
+    'top-egress.json': { description: 'x', addons: [], egress: ['cdn.example.com'] },
+    'top-secrets.json': { description: 'x', addons: [], secrets: ['WIDE_TOKEN'] },
+    'Bad Name.json': { description: 'x', addons: [] },
   });
   const r = c.h(['presets']);
   assert.equal(r.code, 0, r.err);
@@ -256,17 +256,17 @@ test('presets lists every Preset with its description and reports invalid Preset
   assert.deepEqual(Object.keys(by).sort(), ['Bad Name', 'api', 'broken', 'floating', 'no-description', 'tagged', 'top-egress', 'top-secrets', 'web-app']);
   assert.deepEqual(by['web-app'].problems, []);
   assert.equal(by['web-app'].description, 'Web app work.');
-  assert.deepEqual(by['web-app'].extensions, WEB.extensions);
+  assert.deepEqual(by['web-app'].addons, WEB.addons);
   assert.equal(by['web-app'].egress, undefined, 'a Preset\'s egress is on its entries');
   assert.deepEqual(by['top-egress'].problems, ['a Preset has no top-level "egress": put each domain on the entry that needs it (its own "egress")']);
   assert.deepEqual(by['top-secrets'].problems, ['a Preset has no top-level "secrets": a secret an MCP server needs goes on that entry ("env" or "bearerTokenEnv"); a container-wide one is the project\'s own']);
-  assert.equal(by['top-secrets'].extensions, undefined, 'a refused Preset offers nothing to copy');
+  assert.equal(by['top-secrets'].addons, undefined, 'a refused Preset offers nothing to copy');
   assert.match(by['no-description'].problems.join(), /"description" is required/);
   assert.match(by.tagged.problems.join(), /carry no "preset" tag/);
   assert.match(by.floating.problems.join(), /not a full 40-character commit SHA/);
   assert.match(by.broken.problems.join(), /not valid JSON/);
   assert.match(by['Bad Name'].problems.join(), /not a Preset name/);
-  assert.equal(by.floating.extensions, undefined, 'an invalid Preset offers nothing to copy');
+  assert.equal(by.floating.addons, undefined, 'an invalid Preset offers nothing to copy');
 
   assert.equal(c.h(['presets', '--name', 'web-app']).code, 0);
   assert.equal(c.h(['presets', '--name', 'floating']).code, 1);
@@ -280,18 +280,18 @@ test('this checkout has a presets/ directory whose Presets are all valid', () =>
 });
 
 /** A rendered project whose manifest holds the given entries and egress. */
-function project(extensions, egress, secrets) {
+function project(addons, egress, secrets) {
   const p = dir();
   assert.equal(h(['render-template', 'node', p, '--image', IMAGE]).code, 0);
-  const file = join(p, '.devcontainer/extensions.json');
+  const file = join(p, '.devcontainer/addons.json');
   const mf = JSON.parse(readFileSync(file, 'utf8'));
-  writeFileSync(file, JSON.stringify({ ...mf, extensions, ...(egress ? { egress } : {}), ...(secrets ? { secrets } : {}) }, null, 2));
+  writeFileSync(file, JSON.stringify({ ...mf, addons, ...(egress ? { egress } : {}), ...(secrets ? { secrets } : {}) }, null, 2));
   return p;
 }
 const tag = (preset, entries) => entries.map((e) => ({ ...e, preset }));
 
 test('validate accepts Preset-tagged entries and counts them per Preset', () => {
-  const p = project([...tag('web-app', WEB.extensions), skillEntry('skills/own')], ['cdn.example.com', 'shared.example.com']);
+  const p = project([...tag('web-app', WEB.addons), skillEntry('skills/own')], ['cdn.example.com', 'shared.example.com']);
   const r = h(['validate', p]);
   assert.equal(r.code, 0, r.out);
   assert.deepEqual(r.doc.presets, { 'web-app': 3 });
@@ -332,16 +332,16 @@ test('validate passes a named secret with a ${localEnv:} remoteEnv entry and kee
   const r = h(['validate', p]);
   assert.equal(r.code, 0, r.out);
   assert.deepEqual(r.doc.secrets, [
-    { name: 'FOO', neededBy: ['extensions[0] (mcp "search")'], hostEnv: 'FOO' },
-    { name: 'DOCS_TOKEN', neededBy: ['extensions[1] (mcp-remote "docs")'], hostEnv: 'MY_DOCS_TOKEN' },
+    { name: 'FOO', neededBy: ['addons[0] (mcp "search")'], hostEnv: 'FOO' },
+    { name: 'DOCS_TOKEN', neededBy: ['addons[1] (mcp-remote "docs")'], hostEnv: 'MY_DOCS_TOKEN' },
   ]);
 });
 
 test('validate flags a named secret without a remoteEnv entry, or with a value instead of a host reference, never printing the value', () => {
   const missing = h(['validate', project([stdioMcp('search', ['FOO'])])]);
   assert.equal(missing.code, 1);
-  assert.match(missing.doc.problems.join(), /secret FOO \(named by extensions\[0\] \(mcp "search"\)\) has no remoteEnv entry; add "FOO": "\$\{localEnv:FOO\}"/);
-  assert.deepEqual(missing.doc.secrets, [{ name: 'FOO', neededBy: ['extensions[0] (mcp "search")'], hostEnv: null }]);
+  assert.match(missing.doc.problems.join(), /secret FOO \(named by addons\[0\] \(mcp "search"\)\) has no remoteEnv entry; add "FOO": "\$\{localEnv:FOO\}"/);
+  assert.deepEqual(missing.doc.secrets, [{ name: 'FOO', neededBy: ['addons[0] (mcp "search")'], hostEnv: null }]);
 
   for (const value of ['s3cr3t-value', '${localEnv:FOO:s3cr3t-value}', '${containerEnv:FOO}']) {
     const p = project([stdioMcp('search', ['FOO'])]);
@@ -355,7 +355,7 @@ test('validate flags a named secret without a remoteEnv entry, or with a value i
   // Without a remoteEnv object at all, every named secret is reported.
   const bare = dir({
     '.devcontainer/devcontainer.json': `{ "image": "${IMAGE}" }`,
-    '.devcontainer/extensions.json': JSON.stringify({ extensions: [stdioMcp('a', ['ONE', 'TWO'])] }),
+    '.devcontainer/addons.json': JSON.stringify({ addons: [stdioMcp('a', ['ONE', 'TWO'])] }),
   });
   assert.equal(h(['validate', bare]).doc.problems.filter((x) => /has no remoteEnv entry/.test(x)).length, 2);
 });
@@ -389,22 +389,22 @@ test('a name both an MCP entry and the top level declare validates and is listed
   addRemoteEnv(p, ['"DOCS_TOKEN": "${localEnv:DOCS_TOKEN}"']);
   const r = h(['validate', p]);
   assert.equal(r.code, 0, r.out);
-  assert.deepEqual(r.doc.secrets, [{ name: 'DOCS_TOKEN', neededBy: ['extensions[0] (mcp-remote "docs")', 'container-wide'], hostEnv: 'DOCS_TOKEN' }]);
+  assert.deepEqual(r.doc.secrets, [{ name: 'DOCS_TOKEN', neededBy: ['addons[0] (mcp-remote "docs")', 'container-wide'], hostEnv: 'DOCS_TOKEN' }]);
 });
 
 test('plan-remove-preset drops exactly the tagged entries and says which of their domains stay allowed, and writes nothing', () => {
   const c = checkout({ 'web-app.json': WEB, 'api.json': API });
   const own = remoteMcp('cdn-tools', 'cdn.example.com');
   // web-app and api adopted (copied by different paths: fmt only once), plus the project's own entry and domain.
-  const p = project([...tag('web-app', WEB.extensions), ...tag('api', [remoteMcp('api-docs', 'api.example.com')]), own], ['docs.example.com']);
-  const file = join(p, '.devcontainer/extensions.json');
+  const p = project([...tag('web-app', WEB.addons), ...tag('api', [remoteMcp('api-docs', 'api.example.com')]), own], ['docs.example.com']);
+  const file = join(p, '.devcontainer/addons.json');
   const before = readFileSync(file, 'utf8');
 
   const r = c.h(['plan-remove-preset', p, 'web-app']);
   assert.equal(r.code, 0, r.out);
   assert.deepEqual(r.doc.remove.map((x) => x.index), [0, 1, 2], 'every web-app entry, nothing else');
   assert.deepEqual(r.doc.dropsWithEntries, [
-    { domain: 'cdn.example.com', stillAllowedBy: ['extensions[4] (mcp-remote "cdn-tools")'] },
+    { domain: 'cdn.example.com', stillAllowedBy: ['addons[4] (mcp-remote "cdn-tools")'] },
     { domain: 'shared.example.com', stillAllowedBy: [] },
     { domain: 'docs.example.com', stillAllowedBy: ['top-level egress'] },
   ]);
@@ -412,7 +412,7 @@ test('plan-remove-preset drops exactly the tagged entries and says which of thei
 
   // Applying the plan as the agent would (delete the entries; their egress goes with them) leaves a valid manifest.
   const mf = JSON.parse(before);
-  mf.extensions = mf.extensions.filter((_, i) => !r.doc.remove.some((x) => x.index === i));
+  mf.addons = mf.addons.filter((_, i) => !r.doc.remove.some((x) => x.index === i));
   writeFileSync(file, JSON.stringify(mf));
   const after = h(['validate', p]);
   assert.equal(after.code, 0, after.out);
@@ -422,8 +422,8 @@ test('plan-remove-preset drops exactly the tagged entries and says which of thei
 });
 
 test('a project manifest saved as a Preset (tags and top-level egress removed, description added) passes presets', () => {
-  const p = project([...tag('web-app', WEB.extensions), skillEntry('skills/own')], ['cdn.example.com']);
-  const mf = JSON.parse(readFileSync(join(p, '.devcontainer/extensions.json'), 'utf8'));
+  const p = project([...tag('web-app', WEB.addons), skillEntry('skills/own')], ['cdn.example.com']);
+  const mf = JSON.parse(readFileSync(join(p, '.devcontainer/addons.json'), 'utf8'));
   const c = checkout({});
   const asIs = { ...mf, description: 'Saved.' };
   writeFileSync(join(c.dir, 'presets/saved.json'), JSON.stringify(asIs));
@@ -432,11 +432,11 @@ test('a project manifest saved as a Preset (tags and top-level egress removed, d
   assert.match(problems, /no top-level "egress"/, 'the project\'s own domains do not go into a Preset');
 
   const { egress, ...noEgress } = asIs;
-  const saved = { ...noEgress, extensions: mf.extensions.map(({ preset, ...e }) => e) };
+  const saved = { ...noEgress, addons: mf.addons.map(({ preset, ...e }) => e) };
   writeFileSync(join(c.dir, 'presets/saved.json'), JSON.stringify(saved));
   const r = c.h(['presets', '--name', 'saved']);
   assert.equal(r.code, 0, r.out);
-  assert.equal(r.doc.preset.extensions.length, 4);
+  assert.equal(r.doc.preset.addons.length, 4);
 });
 
 test('a copy of the skill outside a dev-setups checkout exits with the re-link message and changes nothing', () => {
@@ -464,7 +464,7 @@ test('a broken or foreign skill link in the Claude config exits with the re-link
 
   rmSync(link);
   symlinkSync(dir(), link);
-  const foreign = h(['variants'], { env: { CLAUDE_CONFIG_DIR: cfg } });
+  const foreign = h(['toolchains'], { env: { CLAUDE_CONFIG_DIR: cfg } });
   assert.equal(foreign.code, 3);
   assert.match(foreign.doc.message, /points to/);
 
@@ -541,7 +541,7 @@ test('imageChanges lists Agent version changes and only the commits that touch t
   change('base/egress/start.sh', 'tighten egress');
   change('variants/other/Dockerfile', 'other variant');
   change('kits/claude/install.sh', 'kit fix');
-  const to = change('variants/node/Dockerfile', 'bump codex');
+  const to = change('toolchains/node/Dockerfile', 'bump codex');
 
   const v = (claudeCode, codex) => ({ claudeCode, codex, pnpm: '11.0.0' });
   const c = imageChanges(repo, 'node', { revision: from, versions: v('2.1.0', '0.1.0') }, { revision: to, versions: v('2.1.0', '0.2.0') });
