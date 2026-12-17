@@ -1,0 +1,25 @@
+{
+  "$schema": "../../kit.schema.json",
+  "name": "my-cli",
+  "type": "cli",
+  "version": "1.0.0",
+  "description": "Template CLI tool overlay with optional Variant restriction and proxy-injected secret",
+  "overlay": "ghcr.io/valerid/dev-setup/kits/my-cli:1.0.0@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "requiresVariant": [
+    "node"
+  ],
+  "egress": [],
+  "secrets": [
+    {
+      "name": "MY_CLI_API_TOKEN",
+      "routeId": "my-cli",
+      "upstream": "https://api.example.com",
+      "auth": {
+        "type": "bearer"
+      },
+      "baseUrlEnv": "MY_CLI_API_BASE_URL",
+      "allowedPathRegex": "^/v1/.*"
+    }
+  ],
+  "extensions": []
+}

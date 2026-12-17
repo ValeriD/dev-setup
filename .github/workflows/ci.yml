@@ -1,21 +1,18 @@
 name: ci
 
-# A first job (`changes`) works out what the commit touched; the others run
-# only when needed. PRs: pin check + acceptance suite. Push to main with image
-# changes: also publish, sign, attest and publish the Template. A templates/-only
-# push publishes just the Template. Nothing is pushed unless acceptance passes.
-# PAUSED during rapid Quarterdeck development (2026-11-17, user's decision): tests run
-# locally with the targeted npm scripts. Only a manual run (workflow_dispatch) starts CI.
-# To resume, restore the triggers below.
+# A first job (`changes`) works out which Variants, sidecars, and Templates the
+# commit touched; the others run only when needed. PRs: pin/unit checks +
+# acceptance matrix. Push to main: also publish, sign, attest and publish
+# changed Templates. Nothing is pushed unless pins and acceptance pass.
 on:
+  pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
-  # pull_request:
-  # push:
-  #   branches: [main]
-  # # Weekly rebuild (as a push to main: test, publish, sign) so OS security
-  # # patches reach the image without a code change.
-  # schedule:
-  #   - cron: '17 4 * * 1'
+  # Weekly rebuild (as a push to main: test, publish, sign) so OS security
+  # patches reach the images without a code change.
+  schedule:
+    - cron: '17 4 * * 1'
 
 permissions:
   contents: read
@@ -25,30 +22,35 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  IMAGE: ghcr.io/valerid/dev-setup/node
-  # The Template lives under its own name so it never shares a tag with the image.
+  IMAGE_PREFIX: ghcr.io/valerid/dev-setup
+  # Templates live under their own namespace so they never share a tag with images.
   TEMPLATE_NAMESPACE: valerid/dev-setup/templates
   # Add linux/arm64 here (and a QEMU step) once it is verified to build.
   PLATFORM: linux/amd64
-  CLI_VERSION: 0.92.0
-  TEST_IMAGE: dev-setup-node:ci
+  CLI_VERSION: 0.89.0
 
 jobs:
-  # Decides what runs. Path groups: image = what goes into the image;
-  # tests = what the acceptance suite or CI itself reads (including variants/markdown/, which tests/errands.test.mjs builds locally; it is never published); template = templates/;
-  # quarterdeck = quarterdeck/ (built and tested, never published).
+  # Decides what runs via scripts/ci-changes.sh.
   # schedule, workflow_dispatch, a missing/all-zero `before` and an unreachable
   # base (force push) count as everything changed.
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      image: ${{ steps.diff.outputs.image }}
-      tests: ${{ steps.diff.outputs.tests }}
-      template: ${{ steps.diff.outputs.template }}
-      quarterdeck: ${{ steps.diff.outputs.quarterdeck }}
-      publish_image: ${{ steps.diff.outputs.publish_image }}
-      publish_template_only: ${{ steps.diff.outputs.publish_template_only }}
+      test_variants: ${{ steps.diff.outputs.test_variants }}
+      publish_variants: ${{ steps.diff.outputs.publish_variants }}
+      template_variants: ${{ steps.diff.outputs.template_variants }}
+      publish_sidecars: ${{ steps.diff.outputs.publish_sidecars }}
+      test_kits: ${{ steps.diff.outputs.test_kits }}
+      publish_kits: ${{ steps.diff.outputs.publish_kits }}
+      has_test_variants: ${{ steps.diff.outputs.has_test_variants }}
+      has_publish_variants: ${{ steps.diff.outputs.has_publish_variants }}
+      has_template_variants: ${{ steps.diff.outputs.has_template_variants }}
+      has_publish_sidecars: ${{ steps.diff.outputs.has_publish_sidecars }}
+      has_test_kits: ${{ steps.diff.outputs.has_test_kits }}
+      has_publish_kits: ${{ steps.diff.outputs.has_publish_kits }}
+      test_extension_builder: ${{ steps.diff.outputs.test_extension_builder }}
+      publish_extension_builder: ${{ steps.diff.outputs.publish_extension_builder }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -61,44 +63,7 @@ jobs:
           REF: ${{ github.ref }}
           BASE_REF: ${{ github.base_ref }}
           BEFORE: ${{ github.event.before }}
-        run: |
-          everything=false
-          base=""
-          case "$EVENT_NAME" in
-            pull_request) base=$(git merge-base "origin/${BASE_REF}" HEAD) || base="" ;;
-            push) base="$BEFORE" ;;
-          esac
-          if [ -z "$base" ] || [[ "$base" =~ ^0+$ ]] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
-            everything=true
-          elif ! files=$(git diff --name-only "$base" HEAD); then
-            everything=true
-          fi
-
-          image=false tests=false template=false quarterdeck=false
-          if [ "$everything" = true ]; then
-            image=true tests=true template=true quarterdeck=true
-          else
-            echo "changed files:"; echo "$files"
-            grep -Eq '^(base|installer|extensions|variants/node)/' <<<"$files" && image=true
-            grep -Eq '^(tests/|templates/|variants/markdown/|skills/dev-container/|package\.json$|\.github/|renovate\.json$)' <<<"$files" && tests=true
-            grep -Eq '^templates/' <<<"$files" && template=true
-            grep -Eq '^quarterdeck/' <<<"$files" && quarterdeck=true
-          fi
-
-          on_main=false
-          [ "$EVENT_NAME" != pull_request ] && [ "$REF" = refs/heads/main ] && on_main=true
-          publish_image=false publish_template_only=false
-          [ "$on_main" = true ] && [ "$image" = true ] && publish_image=true
-          [ "$on_main" = true ] && [ "$image" = false ] && [ "$template" = true ] && publish_template_only=true
-
-          {
-            echo "image=$image"
-            echo "tests=$tests"
-            echo "template=$template"
-            echo "quarterdeck=$quarterdeck"
-            echo "publish_image=$publish_image"
-            echo "publish_template_only=$publish_template_only"
-          } | tee -a "${GITHUB_OUTPUT:-/dev/null}"
+        run: sh scripts/ci-changes.sh
 
   pins:
     runs-on: ubuntu-24.04
@@ -109,24 +74,24 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-      - run: node scripts/check-pins.mjs
-      - run: node --test tests/pins.test.mjs
-      # Installer tests use local fixtures; only its two pinned deps come from the registry.
-      - run: npx -y pnpm@11.29.0 install --frozen-lockfile
-        working-directory: installer
-      - run: npm run test:installer
-      # dev-container skill helper: temp dirs only, no Docker.
-      - run: npx -y pnpm@11.29.0 install --frozen-lockfile
+      # Tier 1 zero-Docker unit & contract checks (pins, Go proxy, mcp-gateway, skill + extensions, kits, compose template).
+      - run: npx -y pnpm@11.0.0 install --frozen-lockfile
         working-directory: skills/dev-container/scripts
-      - run: npm run test:skill
+      - run: npm run test:unit
 
-  # Builds the image once, runs the acceptance suite against exactly that
-  # image, and hands the same image to the publish job as a zstd tarball.
+  # Builds each changed Variant image once, runs the acceptance suite against
+  # that exact image, and hands it to the publish job as a zstd tarball.
   acceptance:
     needs: changes
-    if: needs.changes.outputs.image == 'true' || needs.changes.outputs.tests == 'true' || needs.changes.outputs.template == 'true' || needs.changes.outputs.quarterdeck == 'true'
+    if: needs.changes.outputs.has_test_variants == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJson(needs.changes.outputs.test_variants) }}
+    env:
+      TEST_IMAGE: dev-setup-${{ matrix.variant }}:ci
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -134,59 +99,65 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-      - name: Build image (loaded into the local daemon)
+      - name: Build Variant image (loaded into the local daemon)
         env:
           DEV_SETUP_REVISION: ${{ github.sha }}  # image label org.opencontainers.image.revision
         run: |
           npx -y "@devcontainers/cli@${CLI_VERSION}" build \
-            --workspace-folder variants/node \
-            --config variants/node/devcontainer.json \
+            --workspace-folder "variants/${{ matrix.variant }}" \
+            --config "variants/${{ matrix.variant }}/devcontainer.json" \
             --platform "$PLATFORM" \
             --image-name "$TEST_IMAGE"
-      # Quarterdeck and Errands suites are out of `npm test` for now (run them with
-      # `npm run test:quarterdeck` / `npm run test:errands`), so CI skips building the
-      # Quarterdeck image. To restore, build it here again and put both files back in `npm test`.
       - name: Host deps for the skill helper test
-        run: |
-          (cd installer && npx -y pnpm@11.29.0 install --frozen-lockfile)
-          (cd skills/dev-container/scripts && npx -y pnpm@11.29.0 install --frozen-lockfile)
+        run: (cd skills/dev-container/scripts && npx -y pnpm@11.0.0 install --frozen-lockfile)
       - name: Acceptance suite
         env:
           DEV_SETUP_TEST_IMAGE: ${{ env.TEST_IMAGE }}
           DEV_SETUP_TEST_SKIP_BUILD: "1"
         run: npm test
+      - name: Skill status tests (Docker layer read)
+        run: node --test skills/dev-container/scripts/test/status.test.mjs
       - name: Save the tested image
-        if: needs.changes.outputs.publish_image == 'true'
+        if: contains(fromJson(needs.changes.outputs.publish_variants), matrix.variant)
         run: docker save "$TEST_IMAGE" | zstd -T0 -3 -o image.tar.zst
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: needs.changes.outputs.publish_image == 'true'
+        if: contains(fromJson(needs.changes.outputs.publish_variants), matrix.variant)
         with:
-          name: tested-image
+          name: tested-image-${{ matrix.variant }}
           path: image.tar.zst
           retention-days: 1
           compression-level: 0  # already zstd-compressed
 
   publish:
     needs: [changes, pins, acceptance]
-    # publish_image is main-only and set only for image changes, the schedule
+    # publish_variants is main-only and set only for image changes, the schedule
     # or a manual run: verify-image accepts signatures from ci.yml on
     # refs/heads/main, so a run on another branch must not move :latest.
     if: >-
-      !cancelled() && needs.changes.outputs.publish_image == 'true'
+      !cancelled() && needs.changes.outputs.has_publish_variants == 'true'
       && needs.pins.result == 'success' && needs.acceptance.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJson(needs.changes.outputs.publish_variants) }}
+    env:
+      IMAGE: ${{ env.IMAGE_PREFIX }}/${{ matrix.variant }}
+      TEST_IMAGE: dev-setup-${{ matrix.variant }}:ci
     permissions:
       contents: read
       packages: write
       id-token: write     # cosign keyless and attestations
       attestations: write
-    outputs:
-      digest: ${{ steps.digest.outputs.digest }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/actions
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: tested-image
+          name: tested-image-${{ matrix.variant }}
       - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
         with:
           registry: ghcr.io
@@ -211,58 +182,313 @@ jobs:
           [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bad digest: $d"; exit 1; }
           echo "digest=$d" >> "$GITHUB_OUTPUT"
 
-      - name: Sign (cosign keyless)
-        env:
-          DIGEST: ${{ steps.digest.outputs.digest }}
-        run: cosign sign --yes "${IMAGE}@${DIGEST}"
-
-      - name: Generate SBOM
-        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+      - uses: ./.github/actions/sign-and-attest
         with:
-          image: ${{ env.IMAGE }}@${{ steps.digest.outputs.digest }}
-          format: spdx-json
-          output-file: sbom.spdx.json
-          upload-artifact: false
+          image: ${{ env.IMAGE }}
+          digest: ${{ steps.digest.outputs.digest }}
+          github-token: ${{ github.token }}
 
-      # push-to-registry stores the attestations next to the image so a host
-      # can run `cosign verify-attestation` without the gh CLI.
-      - name: Attest provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ steps.digest.outputs.digest }}
-          push-to-registry: true
-
-      - name: Attest SBOM
-        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
-        with:
-          subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ steps.digest.outputs.digest }}
-          sbom-path: sbom.spdx.json
-          push-to-registry: true
-
-      - name: Verify what was just pushed
-        env:
-          DIGEST: ${{ steps.digest.outputs.digest }}
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: |
-          cosign verify "${IMAGE}@${DIGEST}" \
-            --certificate-identity-regexp "^https://github.com/${REPO}/" \
-            --certificate-oidc-issuer https://token.actions.githubusercontent.com
-          gh attestation verify "oci://${IMAGE}@${DIGEST}" --repo "$REPO"
-
-  # Publishes the Template. After `publish` it points at the digest just
-  # published; on a templates/-only change it points at the image now at
-  # `latest`, after cosign verifies it. Signs nothing.
-  template:
-    needs: [changes, pins, acceptance, publish]
+  publish-sidecars:
+    needs: [changes, pins, acceptance]
     if: >-
-      !cancelled() && needs.pins.result == 'success' && needs.acceptance.result == 'success'
-      && ((needs.changes.outputs.publish_image == 'true' && needs.publish.result == 'success')
-          || needs.changes.outputs.publish_template_only == 'true')
+      !cancelled() && needs.changes.outputs.has_publish_sidecars == 'true'
+      && needs.pins.result == 'success'
+      && (needs.acceptance.result == 'success' || needs.acceptance.result == 'skipped')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        sidecar: ${{ fromJson(needs.changes.outputs.publish_sidecars) }}
+    env:
+      IMAGE: ${{ env.IMAGE_PREFIX }}/${{ matrix.sidecar }}
+      LOCAL_IMAGE: dev-setup-${{ matrix.sidecar }}:ci
+    permissions:
+      contents: read
+      packages: write
+      id-token: write     # cosign keyless and attestations
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+
+      - name: Build, tag, and push sidecar image
+        run: |
+          docker build \
+            --platform "$PLATFORM" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            -f "${{ matrix.sidecar }}/Dockerfile" \
+            -t "$LOCAL_IMAGE" \
+            "${{ matrix.sidecar }}"
+          docker tag "$LOCAL_IMAGE" "${IMAGE}:sha-${GITHUB_SHA::12}"
+          docker tag "$LOCAL_IMAGE" "${IMAGE}:latest"
+          docker push "${IMAGE}:sha-${GITHUB_SHA::12}"
+          docker push "${IMAGE}:latest"
+
+      - name: Resolve digest
+        id: digest
+        run: |
+          d=$(docker buildx imagetools inspect "${IMAGE}:sha-${GITHUB_SHA::12}" --format '{{.Manifest.Digest}}')
+          docker image inspect "$LOCAL_IMAGE" --format '{{json .RepoDigests}}' | grep -q "$d" || { echo "digest $d not found locally"; exit 1; }
+          [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bad digest: $d"; exit 1; }
+          echo "digest=$d" >> "$GITHUB_OUTPUT"
+
+      - uses: ./.github/actions/sign-and-attest
+        with:
+          image: ${{ env.IMAGE }}
+          digest: ${{ steps.digest.outputs.digest }}
+          github-token: ${{ github.token }}
+
+  # Builds each changed FROM scratch Kit overlay and validates the ADR-0009 overlay contract.
+  build-kits:
+    needs: changes
+    if: needs.changes.outputs.has_test_kits == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        kit: ${{ fromJson(needs.changes.outputs.test_kits) }}
+    env:
+      LOCAL_IMAGE: dev-setup-kit-${{ matrix.kit }}:ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build Kit overlay and verify overlay contract
+        run: |
+          docker buildx create --name kit-check --driver docker-container --use
+          docker buildx build \
+            --platform "$PLATFORM" \
+            --cache-from "type=gha,scope=kit-${{ matrix.kit }}" \
+            --cache-to "type=gha,mode=max,scope=kit-${{ matrix.kit }}" \
+            -f "kits/${{ matrix.kit }}/Dockerfile" \
+            -t "$LOCAL_IMAGE" \
+            --load \
+            "kits/${{ matrix.kit }}"
+          sh scripts/check-kit-overlay.sh "$LOCAL_IMAGE" "${{ matrix.kit }}"
+
+  publish-kits:
+    needs: [changes, pins, build-kits]
+    if: >-
+      !cancelled() && needs.changes.outputs.has_publish_kits == 'true'
+      && needs.pins.result == 'success' && needs.build-kits.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        kit: ${{ fromJson(needs.changes.outputs.publish_kits) }}
+    env:
+      IMAGE: ${{ env.IMAGE_PREFIX }}/kits/${{ matrix.kit }}
+      KIT_PLATFORMS: linux/amd64,linux/arm64
+    permissions:
+      contents: read
+      packages: write
+      id-token: write     # cosign keyless and attestations
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+
+      - name: Build and push multi-arch Kit overlay (reusing build-kits GHA cache)
+        id: build
+        run: |
+          version=$(jq -r '.version' "kits/${{ matrix.kit }}/kit.json")
+          [ -n "$version" ] && [ "$version" != "null" ] || { echo "missing version in kits/${{ matrix.kit }}/kit.json"; exit 1; }
+          docker buildx create --name kit-builder --driver docker-container --use
+          docker buildx build \
+            --platform "$KIT_PLATFORMS" \
+            --cache-from "type=gha,scope=kit-${{ matrix.kit }}" \
+            --cache-to "type=gha,mode=max,scope=kit-${{ matrix.kit }}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            -f "kits/${{ matrix.kit }}/Dockerfile" \
+            -t "${IMAGE}:${version}" \
+            -t "${IMAGE}:latest" \
+            --push \
+            "kits/${{ matrix.kit }}"
+          d=$(docker buildx imagetools inspect "${IMAGE}:${version}" --format '{{.Manifest.Digest}}')
+          [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bad digest: $d"; exit 1; }
+          echo "digest=$d" >> "$GITHUB_OUTPUT"
+
+      - uses: ./.github/actions/sign-and-attest
+        with:
+          image: ${{ env.IMAGE }}
+          digest: ${{ steps.build.outputs.digest }}
+          github-token: ${{ github.token }}
+
+  # Opens/updates an automated PR writing newly published cosign-verified Kit digests into kits/*/kit.json.
+  sync-kit-digests:
+    needs: [changes, publish-kits]
+    if: >-
+      !cancelled() && needs.changes.outputs.has_publish_kits == 'true'
+      && needs.publish-kits.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      - name: Update kits/*/kit.json with cosign-verified digests and open PR
+        env:
+          KITS: ${{ needs.changes.outputs.publish_kits }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          changed=false
+          for kit in $(printf '%s' "$KITS" | jq -r '.[]'); do
+            f="kits/${kit}/kit.json"
+            ver=$(jq -r '.version' "$f")
+            img="${IMAGE_PREFIX}/kits/${kit}"
+            d=$(docker buildx imagetools inspect "${img}:${ver}" --format '{{.Manifest.Digest}}')
+            [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bad digest for ${kit}: $d"; exit 1; }
+            cosign verify "${img}@${d}" \
+              --certificate-identity-regexp "^https://github\.com/${REPO}/\.github/workflows/ci\.yml@refs/heads/main$" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com
+            ref="${img}:${ver}@${d}"
+            cur=$(jq -r '.overlay // ""' "$f")
+            if [ "$cur" != "$ref" ]; then
+              jq --arg ref "$ref" '.overlay = $ref' "$f" > "$f.tmp"
+              mv "$f.tmp" "$f"
+              changed=true
+            fi
+          done
+          if [ "$changed" = true ]; then
+            branch="chore/sync-kit-digests"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git checkout -B "$branch"
+            git add kits/*/kit.json
+            git commit -m "chore(kits): pin published cosign-verified overlay digests"
+            git push --force origin "$branch"
+            gh pr create --head "$branch" --base main \
+              --title "chore(kits): pin published overlay digests" \
+              --body "Automated digest pin update after publish-kits." || true
+          fi
+
+  build-extension-builder:
+    needs: changes
+    if: needs.changes.outputs.test_extension_builder == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      LOCAL_IMAGE: dev-setup-extension-builder:ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build extension-builder and smoke-check CLI entrypoint
+        run: |
+          docker buildx create --name ext-check --driver docker-container --use
+          docker buildx build \
+            --platform "$PLATFORM" \
+            --cache-from "type=gha,scope=extension-builder" \
+            --cache-to "type=gha,mode=max,scope=extension-builder" \
+            --build-arg "REVISION=${GITHUB_SHA}" \
+            -f extension-builder/Dockerfile \
+            -t "$LOCAL_IMAGE" \
+            --load \
+            .
+          # Entrypoint must start and reject missing required flags cleanly (exit 1, not syntax/module error).
+          out=$(docker run --rm "$LOCAL_IMAGE" 2>&1 || true)
+          printf '%s\n' "$out" | grep -q "missing required flag"
+
+  publish-extension-builder:
+    needs: [changes, pins, build-extension-builder]
+    if: >-
+      !cancelled() && needs.changes.outputs.publish_extension_builder == 'true'
+      && needs.pins.result == 'success' && needs.build-extension-builder.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      IMAGE: ${{ env.IMAGE_PREFIX }}/extension-builder
+      BUILDER_PLATFORMS: linux/amd64,linux/arm64
+    permissions:
+      contents: read
+      packages: write
+      id-token: write     # cosign keyless and attestations
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+
+      - name: Build and push multi-arch extension-builder (reusing GHA cache)
+        id: build
+        run: |
+          docker buildx create --name ext-builder --driver docker-container --use
+          docker buildx build \
+            --platform "$BUILDER_PLATFORMS" \
+            --cache-from "type=gha,scope=extension-builder" \
+            --cache-to "type=gha,mode=max,scope=extension-builder" \
+            --build-arg "REVISION=${GITHUB_SHA}" \
+            -f extension-builder/Dockerfile \
+            -t "${IMAGE}:sha-${GITHUB_SHA::12}" \
+            -t "${IMAGE}:latest" \
+            --push \
+            .
+          d=$(docker buildx imagetools inspect "${IMAGE}:sha-${GITHUB_SHA::12}" --format '{{.Manifest.Digest}}')
+          [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bad digest: $d"; exit 1; }
+          echo "digest=$d" >> "$GITHUB_OUTPUT"
+
+      - uses: ./.github/actions/sign-and-attest
+        with:
+          image: ${{ env.IMAGE }}
+          digest: ${{ steps.build.outputs.digest }}
+          github-token: ${{ github.token }}
+
+  # Publishes each changed Variant's Template in isolation so publishing one
+  # Variant's Template never republishes another with :latest. Signs nothing.
+  template:
+    needs: [changes, pins, acceptance, publish, publish-sidecars, publish-kits, publish-extension-builder]
+    if: >-
+      !cancelled() && needs.changes.outputs.has_template_variants == 'true'
+      && needs.pins.result == 'success'
+      && needs.acceptance.result == 'success'
+      && (needs.publish.result == 'success' || needs.publish.result == 'skipped')
+      && (needs.publish-sidecars.result == 'success' || needs.publish-sidecars.result == 'skipped')
+      && (needs.publish-kits.result == 'success' || needs.publish-kits.result == 'skipped')
+      && (needs.publish-extension-builder.result == 'success' || needs.publish-extension-builder.result == 'skipped')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJson(needs.changes.outputs.template_variants) }}
+    env:
+      IMAGE: ${{ env.IMAGE_PREFIX }}/${{ matrix.variant }}
+      EGRESS_PROXY_IMAGE: ${{ env.IMAGE_PREFIX }}/egress-proxy
+      EXTENSION_BUILDER_IMAGE: ${{ env.IMAGE_PREFIX }}/extension-builder
     permissions:
       contents: read
       packages: write
@@ -276,47 +502,99 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
-        if: needs.changes.outputs.publish_template_only == 'true'
-      - name: Resolve the image digest
+
+      - name: Resolve and verify the image digest
         id: image
         env:
-          TEMPLATE_ONLY: ${{ needs.changes.outputs.publish_template_only }}
-          PUBLISHED: ${{ needs.publish.outputs.digest }}
+          VARIANT_PUBLISHED: ${{ contains(fromJson(needs.changes.outputs.publish_variants), matrix.variant) }}
           REPO: ${{ github.repository }}
         run: |
-          if [ "$TEMPLATE_ONLY" = true ]; then
-            d=$(docker buildx imagetools inspect "${IMAGE}:latest" --format '{{.Manifest.Digest}}')
-            [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bad digest: $d"; exit 1; }
-            # same identity the publish job checks; verifying needs no id-token
-            cosign verify "${IMAGE}@${d}" \
-              --certificate-identity-regexp "^https://github.com/${REPO}/" \
-              --certificate-oidc-issuer https://token.actions.githubusercontent.com
-          else
-            d="$PUBLISHED"
+          tag="latest"
+          if [ "$VARIANT_PUBLISHED" = true ]; then
+            tag="sha-${GITHUB_SHA::12}"
           fi
+          d=$(docker buildx imagetools inspect "${IMAGE}:${tag}" --format '{{.Manifest.Digest}}')
+          [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bad digest: $d"; exit 1; }
+          cosign verify "${IMAGE}@${d}" \
+            --certificate-identity-regexp "^https://github\.com/${REPO}/\.github/workflows/ci\.yml@refs/heads/main$" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
           echo "digest=$d" >> "$GITHUB_OUTPUT"
-      # The Template's `image` option default becomes the exact image digest,
-      # so applying the Template pins the project to what CI verified.
-      - name: Fill in image digest and bump version
+
+      # Stage ONLY this Variant's Template into a temp dir so devcontainers/action
+      # never republishes unrelated Variants with unverified :latest defaults.
+      - name: Stage Variant Template and fill in verified image digests
+        id: stage
         env:
+          VARIANT: ${{ matrix.variant }}
           DIGEST: ${{ steps.image.outputs.digest }}
+          PROXY_PUBLISHED: ${{ contains(fromJson(needs.changes.outputs.publish_sidecars), 'egress-proxy') }}
+          BUILDER_PUBLISHED: ${{ needs.changes.outputs.publish_extension_builder }}
+          REPO: ${{ github.repository }}
         run: |
-          f=templates/node/devcontainer-template.json
+          stage_dir=$(mktemp -d)
+          cp -R "templates/${VARIANT}" "${stage_dir}/${VARIANT}"
+          f="${stage_dir}/${VARIANT}/devcontainer-template.json"
           jq --arg ref "${IMAGE}@${DIGEST}" --arg v "0.1.${GITHUB_RUN_NUMBER}" \
             '.options.image.default = $ref | .version = $v' "$f" > "$f.tmp"
           mv "$f.tmp" "$f"
-          jq '{version, image: .options.image.default}' "$f"
+          if jq -e '.options.egressProxyImage' "$f" >/dev/null; then
+            ep_tag="latest"
+            if [ "$PROXY_PUBLISHED" = true ]; then
+              ep_tag="sha-${GITHUB_SHA::12}"
+            fi
+            ep_d=$(docker buildx imagetools inspect "${EGRESS_PROXY_IMAGE}:${ep_tag}" --format '{{.Manifest.Digest}}')
+            [[ "$ep_d" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bad egress-proxy digest: $ep_d"; exit 1; }
+            cosign verify "${EGRESS_PROXY_IMAGE}@${ep_d}" \
+              --certificate-identity-regexp "^https://github\.com/${REPO}/\.github/workflows/ci\.yml@refs/heads/main$" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com
+            jq --arg ref "${EGRESS_PROXY_IMAGE}@${ep_d}" \
+              '.options.egressProxyImage.default = $ref' "$f" > "$f.tmp"
+            mv "$f.tmp" "$f"
+          fi
+          if jq -e '.options.extensionBuilderImage' "$f" >/dev/null; then
+            eb_tag="latest"
+            if [ "$BUILDER_PUBLISHED" = true ]; then
+              eb_tag="sha-${GITHUB_SHA::12}"
+            fi
+            eb_d=$(docker buildx imagetools inspect "${EXTENSION_BUILDER_IMAGE}:${eb_tag}" --format '{{.Manifest.Digest}}')
+            [[ "$eb_d" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bad extension-builder digest: $eb_d"; exit 1; }
+            cosign verify "${EXTENSION_BUILDER_IMAGE}@${eb_d}" \
+              --certificate-identity-regexp "^https://github\.com/${REPO}/\.github/workflows/ci\.yml@refs/heads/main$" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com
+            jq --arg ref "${EXTENSION_BUILDER_IMAGE}@${eb_d}" \
+              '.options.extensionBuilderImage.default = $ref' "$f" > "$f.tmp"
+            mv "$f.tmp" "$f"
+          fi
+          for kit_pair in "claude:claudeKitImage" "codex:codexKitImage"; do
+            kit_name="${kit_pair%%:*}"
+            opt_name="${kit_pair#*:}"
+            if jq -e ".options.${opt_name}" "$f" >/dev/null; then
+              kit_img="${IMAGE_PREFIX}/kits/${kit_name}"
+              kit_ver=$(jq -r '.version' "kits/${kit_name}/kit.json")
+              kit_d=$(docker buildx imagetools inspect "${kit_img}:${kit_ver}" --format '{{.Manifest.Digest}}')
+              [[ "$kit_d" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bad ${kit_name} kit digest: $kit_d"; exit 1; }
+              cosign verify "${kit_img}@${kit_d}" \
+                --certificate-identity-regexp "^https://github\.com/${REPO}/\.github/workflows/ci\.yml@refs/heads/main$" \
+                --certificate-oidc-issuer https://token.actions.githubusercontent.com
+              jq --arg k "$opt_name" --arg ref "${kit_img}:${kit_ver}@${kit_d}" \
+                '.options[$k].default = $ref' "$f" > "$f.tmp"
+              mv "$f.tmp" "$f"
+            fi
+          done
+          jq '{version, image: .options.image.default, egressProxyImage: .options.egressProxyImage.default, extensionBuilderImage: .options.extensionBuilderImage.default, claudeKitImage: .options.claudeKitImage.default, codexKitImage: .options.codexKitImage.default}' "$f"
+          echo "dir=${stage_dir}" >> "$GITHUB_OUTPUT"
+
       - uses: devcontainers/action@bef2cf2d1a019b00b45e184f83035e01bd1972f3 # v1.4.4
         with:
           publish-templates: "true"
-          base-path-to-templates: ./templates
+          base-path-to-templates: ${{ steps.stage.outputs.dir }}
           templates-namespace: ${{ env.TEMPLATE_NAMESPACE }}
           generate-docs: "false"
           disable-repo-tagging: "true"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      # The skill reads the image through `node:latest`; it must still be the
+      # The skill reads the image through `<variant>:latest`; it must still be the
       # image this Template points at, not a Template artifact.
       - name: Guard, latest is still the image
         env:

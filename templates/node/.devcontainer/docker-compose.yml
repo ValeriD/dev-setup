@@ -1,0 +1,67 @@
+# 2-container hardened sandbox (ADR-0006, ADR-0009):
+# - dev sits exclusively on internal sandbox-net with zero root caps and zero real secrets.
+# - egress-proxy is the sole bridge to egress-net and injects real Named Secrets on approved routes.
+
+networks:
+  sandbox-net:
+    internal: true
+  egress-net:
+    internal: false
+
+services:
+  egress-proxy:
+    image: ${templateOption:egressProxyImage}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - sandbox-net
+      - egress-net
+    volumes:
+      - ./egress-proxy.json:/etc/egress-proxy/config.json:ro
+    environment:
+      # Real secret values live ONLY in egress-proxy (expanded from host env at compose up).
+      DEV_SETUP_GITHUB_PAT: ${${templateOption:patEnvVar}:-}
+
+  dev:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    user: node
+    init: true
+    command: sleep infinity
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 8g
+    pids_limit: 2048
+    networks:
+      - sandbox-net
+    depends_on:
+      egress-proxy:
+        condition: service_healthy
+    environment:
+      HTTPS_PROXY: http://egress-proxy:3128
+      HTTP_PROXY: http://egress-proxy:3128
+      NO_PROXY: localhost,127.0.0.1,egress-proxy
+      # Placeholder only: real PAT is held and injected exclusively by egress-proxy.
+      DEV_SETUP_GITHUB_PAT: proxy-managed
+      # Also in devcontainer.json remoteEnv so both direct docker compose and devcontainer exec pick up host git identity.
+      GIT_AUTHOR_NAME: ${GIT_AUTHOR_NAME:-}
+      GIT_AUTHOR_EMAIL: ${GIT_AUTHOR_EMAIL:-}
+      GIT_COMMITTER_NAME: ${GIT_AUTHOR_NAME:-}
+      GIT_COMMITTER_EMAIL: ${GIT_AUTHOR_EMAIL:-}
+    volumes:
+      - ..:/workspace
+      # Read-only overlays: block planting code that would run later on the host (INV-9).
+      - ../.git/hooks:/workspace/.git/hooks:ro
+      - ../.git/config:/workspace/.git/config:ro
+      - ../.devcontainer:/workspace/.devcontainer:ro
+      - ../.vscode:/workspace/.vscode:ro
+      - claude-login:/home/node/.claude
+      - codex-login:/home/node/.codex
+
+volumes:
+  claude-login:
+  codex-login:

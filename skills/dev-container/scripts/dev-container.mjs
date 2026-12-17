@@ -4,7 +4,7 @@
 //
 // Node runs this file from its real path (symlinks resolved), so the dev-setups
 // checkout is three directories up. Every subcommand checks that checkout first,
-// then loads the installer library from it.
+// then loads the host-side extension library from it.
 import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const SKILL_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 const REPO = dirname(dirname(SKILL_DIR));
-const REQUIRED = ['variants', 'templates', 'presets','installer/extensions.schema.json', 'installer/src/index.mjs', 'skills/dev-container/SKILL.md'];
+const REQUIRED = ['variants', 'templates', 'presets', 'skills/dev-container/scripts/extensions/extensions.schema.json', 'skills/dev-container/scripts/extensions/index.mjs', 'skills/dev-container/SKILL.md'];
 
 const relinkMessage = (why) =>
   `${why}\nRe-link the skill to a dev-setups checkout:\n  ln -sfn <path-to-dev-setups>/skills/dev-container ${linkPath()}`;
@@ -61,8 +61,7 @@ try {
 } catch (err) {
   if (err?.code !== 'ERR_MODULE_NOT_FOUND') throw err;
   const message = `Helper dependencies are not installed (${err.message.split('\n')[0]}). Run once in ${REPO}:\n` +
-    '  (cd installer && npx -y pnpm@11.29.0 install --frozen-lockfile)\n' +
-    '  (cd skills/dev-container/scripts && npx -y pnpm@11.29.0 install --frozen-lockfile)';
+    '  (cd skills/dev-container/scripts && npx -y pnpm@11.0.0 install --frozen-lockfile)';
   console.error(message);
   emit({ ok: false, setup: true, message }, 1);
 }

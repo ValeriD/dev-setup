@@ -73,7 +73,7 @@ test('resolve-target: URL goes under the projects root, new names too, local fol
   assert.equal(url.doc.exists, false);
 
   const scp = h(['resolve-target', 'git@github.com:acme/api.git']);
-  assert.equal(scp.doc.path, join(home, 'Documents/Work/dev/api'), 'default projects root is under HOME');
+  assert.equal(scp.doc.path, join(process.cwd(), 'api'), 'default projects root falls back to cwd');
 
   const fresh = h(['resolve-target', 'brand-new', '--projects-root', projects]);
   assert.equal(fresh.doc.kind, 'new');
@@ -95,10 +95,19 @@ test('render-template writes a .devcontainer that validate accepts', () => {
   const p = dir({ 'package.json': '{}' });
   const r = h(['render-template', 'node', p, '--image', IMAGE, '--option', 'patEnvVar=MY_PAT']);
   assert.equal(r.code, 0, r.err);
-  assert.deepEqual(r.doc.files.sort(), ['.devcontainer/devcontainer.json', '.devcontainer/extensions.json']);
+  assert.deepEqual(r.doc.files.sort(), [
+    '.devcontainer/Dockerfile',
+    '.devcontainer/devcontainer.json',
+    '.devcontainer/docker-compose.yml',
+    '.devcontainer/egress-proxy.json',
+    '.devcontainer/extensions.json',
+    '.devcontainer/extensions.resolved.json',
+  ]);
   const dc = readFileSync(join(p, '.devcontainer/devcontainer.json'), 'utf8');
-  assert.match(dc, /\$\{localEnv:MY_PAT\}/);
+  const compose = readFileSync(join(p, '.devcontainer/docker-compose.yml'), 'utf8');
+  assert.match(compose, /\$\{MY_PAT:-\}/);
   assert.doesNotMatch(dc, /templateOption/);
+  assert.doesNotMatch(compose, /templateOption/);
   const mf = JSON.parse(readFileSync(join(p, '.devcontainer/extensions.json'), 'utf8'));
   assert.deepEqual(mf.extensions, []);
   assert.match(mf.$schema, /extensions\.schema\.json$/);
@@ -138,7 +147,14 @@ test('render-template --replace swaps an existing .devcontainer/ for the Templat
   const r = h(['render-template', 'node', p, '--image', IMAGE, '--replace']);
   assert.equal(r.code, 0, r.err);
   assert.deepEqual(r.doc.replaced.sort(), ['.devcontainer/Dockerfile', '.devcontainer/devcontainer.json', '.devcontainer/scripts/setup.sh']);
-  assert.deepEqual(snapshot(join(p, '.devcontainer')), ['devcontainer.json', 'extensions.json']);
+  assert.deepEqual(snapshot(join(p, '.devcontainer')), [
+    'Dockerfile',
+    'devcontainer.json',
+    'docker-compose.yml',
+    'egress-proxy.json',
+    'extensions.json',
+    'extensions.resolved.json',
+  ]);
   assert.equal(h(['validate', p]).code, 0);
 });
 
@@ -312,7 +328,7 @@ test('a domain allowed in the project manifest is reported by validate; a URL is
 test('validate passes a named secret with a ${localEnv:} remoteEnv entry and keeps the Template comments', () => {
   const p = project([stdioMcp('search', ['FOO']), { ...remoteMcp('docs', 'docs.example.com'), bearerTokenEnv: 'DOCS_TOKEN' }]);
   const text = addRemoteEnv(p, ['"FOO": "${localEnv:FOO}"', '"DOCS_TOKEN": "${localEnv:MY_DOCS_TOKEN}"']);
-  assert.match(text, /\/\/ Secrets: an Extension Manifest names/);
+  assert.match(text, /\/\/ Git identity from the host\./);
   const r = h(['validate', p]);
   assert.equal(r.code, 0, r.out);
   assert.deepEqual(r.doc.secrets, [
@@ -476,14 +492,11 @@ test('the helper only spawns fixed programs, never commits, and inspect never ru
   }
 });
 
-test('the devcontainer CLI pin matches the acceptance suite, CI, the Quarterdeck Dockerfile and README', async () => {
+test('the devcontainer CLI pin matches CI and README', async () => {
   const { DEVCONTAINER_CLI } = await import('../commands.mjs');
   const version = DEVCONTAINER_CLI.split('@').pop();
-  assert.ok(readFileSync(join(REPO, 'tests/lib.mjs'), 'utf8').includes(`'${DEVCONTAINER_CLI}'`));
   assert.ok(readFileSync(join(REPO, '.github/workflows/ci.yml'), 'utf8').includes(`CLI_VERSION: ${version}`));
   assert.ok(readFileSync(join(REPO, 'README.md'), 'utf8').includes(`${DEVCONTAINER_CLI}`));
-  assert.ok(readFileSync(join(REPO, 'quarterdeck/Dockerfile'), 'utf8').includes(`ARG DEVCONTAINER_CLI_VERSION=${version}\n`));
-  assert.ok(readFileSync(join(REPO, 'quarterdeck/bin/quarterdeck'), 'utf8').includes(DEVCONTAINER_CLI));
 });
 
 test('verify-image has no option that skips a check', () => {
@@ -527,13 +540,13 @@ test('imageChanges lists Agent version changes and only the commits that touch t
   change('docs/x.md', 'docs only');
   change('base/egress/start.sh', 'tighten egress');
   change('variants/other/Dockerfile', 'other variant');
-  change('installer/src/index.mjs', 'installer fix');
+  change('kits/claude/install.sh', 'kit fix');
   const to = change('variants/node/Dockerfile', 'bump codex');
 
   const v = (claudeCode, codex) => ({ claudeCode, codex, pnpm: '11.0.0' });
   const c = imageChanges(repo, 'node', { revision: from, versions: v('2.1.0', '0.1.0') }, { revision: to, versions: v('2.1.0', '0.2.0') });
   assert.deepEqual(c.versions, [{ name: 'codex', from: '0.1.0', to: '0.2.0' }]);
-  assert.deepEqual(c.log.map((e) => e.subject), ['bump codex', 'installer fix', 'tighten egress']);
+  assert.deepEqual(c.log.map((e) => e.subject), ['bump codex', 'kit fix', 'tighten egress']);
   assert.equal(c.newer, true);
   const back = imageChanges(repo, 'node', { revision: to, versions: v('2.1.0', '0.2.0') }, { revision: from, versions: v('2.1.0', '0.1.0') });
   assert.equal(back.newer, false, 'an older signed image is flagged as a rollback');

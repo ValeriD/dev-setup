@@ -1,0 +1,26 @@
+{
+  "$schema": "../../kit.schema.json",
+  "name": "my-service",
+  "type": "service",
+  "version": "1.0.0",
+  "description": "Template isolated sandbox-net sidecar service Kit",
+  "sidecar": {
+    "service": "my-service",
+    "image": "example.com/my-service:1.0.0",
+    "networks": [
+      "sandbox-net"
+    ],
+    "cap_drop": [
+      "ALL"
+    ],
+    "security_opt": [
+      "no-new-privileges:true"
+    ],
+    "init": true
+  },
+  "devEnv": {
+    "MY_SERVICE_URL": "http://my-service:8080"
+  },
+  "egress": [],
+  "extensions": []
+}

@@ -4,7 +4,7 @@ Wire one project to a Variant. Work through the steps in order; each ends on the
 
 ## 1. Resolve the target
 
-Run `H resolve-target <what the user gave you>`. Add `--projects-root <dir>` only when the user names a different projects root (default `~/Documents/Work/dev`). Branch on `kind`:
+Run `H resolve-target <what the user gave you>`. Add `--projects-root <dir>` only when the user names a different projects root (default `$DEV_SETUP_PROJECTS_ROOT` or current working directory). Branch on `kind`:
 
 - `url`: if `exists` is false, run `git clone <url> <path>`. If the folder already exists, ask whether to use it as it is.
 - `local`: use `path` as it is. If `isGitRepo` is false, run `git init` there.

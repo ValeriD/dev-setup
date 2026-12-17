@@ -1,19 +1,44 @@
 {
   "id": "node",
-  "version": "0.1.0",
-  "name": "Hardened Node",
-  "description": "Hardened Node 24 dev container with Claude Code and Codex. Hardening comes from the image metadata.",
+  "version": "0.2.0",
+  "name": "Hardened Node (Compose)",
+  "description": "Hardened 2-container Node 24 Compose sandbox (rootless dev on internal sandbox-net + egress-proxy sidecar).",
   "documentationURL": "https://github.com/ValeriD/dev-setup",
   "options": {
     "image": {
       "type": "string",
-      "description": "Image reference. Release CI rewrites this default to the published image digest.",
+      "description": "Dev container image reference. Release CI rewrites this default to the published image digest.",
       "default": "ghcr.io/valerid/dev-setup/node:latest"
+    },
+    "egressProxyImage": {
+      "type": "string",
+      "description": "Egress Proxy sidecar image reference. Release CI rewrites this default to the published image digest.",
+      "default": "ghcr.io/valerid/dev-setup/egress-proxy:latest"
+    },
+    "extensionBuilderImage": {
+      "type": "string",
+      "description": "Build-time extension renderer image reference. Release CI rewrites this default to the published image digest.",
+      "default": "ghcr.io/valerid/dev-setup/extension-builder:latest"
+    },
+    "claudeKitImage": {
+      "type": "string",
+      "description": "Claude Agent Kit scratch overlay image reference. Release CI rewrites this default to the published image digest.",
+      "default": "ghcr.io/valerid/dev-setup/kits/claude:latest"
+    },
+    "codexKitImage": {
+      "type": "string",
+      "description": "Codex Agent Kit scratch overlay image reference. Release CI rewrites this default to the published image digest.",
+      "default": "ghcr.io/valerid/dev-setup/kits/codex:latest"
     },
     "patEnvVar": {
       "type": "string",
-      "description": "Name of the HOST env var holding a fine-grained PAT scoped to this one repository. Unset means no GitHub credentials in the container.",
+      "description": "Name of the HOST env var holding a fine-grained PAT scoped to this one repository. Passed to egress-proxy and conditionally as a BuildKit build secret when private extensions are declared, never into dev runtime env.",
       "default": "DEV_SETUP_GITHUB_PAT"
+    },
+    "githubRepo": {
+      "type": "string",
+      "description": "GitHub repository in <owner>/<repo> form (escape literal dots for regex) that the proxy-injected PAT is scoped to.",
+      "default": "owner/repo"
     }
   },
   "platforms": ["Any"]

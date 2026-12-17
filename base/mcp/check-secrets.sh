@@ -1,16 +1,19 @@
 #!/bin/sh
-# Runs as `node` from postStartCommand. Warns (never fails) for each Named
-# Secret the Extension Manifests declare (an MCP server's, or a container-wide
-# one from a top-level `secrets`) that is unset or empty in this environment.
-# Each line of the list is `NAME<TAB>declarers`; only names and declarers are
-# read and printed, values never are.
-LIST=${DEV_SETUP_SECRETS_LIST:-/etc/dev-setup/secrets}
-[ -r "$LIST" ] || exit 0
-TAB=$(printf '\t')
-while IFS="$TAB" read -r name by; do
-  [ -n "$name" ] || continue
-  if [ -z "$(printenv "$name")" ]; then
-    echo "dev-setup: WARNING: secret $name (${by:-declared by an Extension Manifest}) is not set. Export it on the host and add \"$name\": \"\${localEnv:$name}\" to remoteEnv in .devcontainer/devcontainer.json; until then, what needs it in the container will not get it." >&2
-  fi
-done <"$LIST"
+# Runs as the container user from postStartCommand. Queries egress-proxy /status
+# and warns (never fails) for each Named Secret that is unset or empty in
+# egress-proxy. Only secret names are returned and printed; values never are.
+set -eu
+
+STATUS_URL=${DEV_SETUP_PROXY_STATUS_URL:-http://egress-proxy:8080/status}
+body=$(curl -fsS --max-time 2 "$STATUS_URL" 2>/dev/null || true)
+[ -n "$body" ] || exit 0
+
+names=$(printf '%s\n' "$body" \
+  | sed -n 's/.*"missingSecrets"[[:space:]]*:[[:space:]]*\[\([^]]*\)\].*/\1/p' \
+  | tr ',' '\n' \
+  | sed -n 's/^[[:space:]]*"\([A-Z_][A-Z0-9_]*\)"[[:space:]]*$/\1/p')
+
+for name in $names; do
+  printf 'dev-setup: WARNING: secret %s is not set in egress-proxy. Export %s on the host and recreate the Compose stack.\n' "$name" "$name" >&2
+done
 exit 0

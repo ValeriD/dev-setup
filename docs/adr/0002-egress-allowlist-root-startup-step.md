@@ -1,3 +1,7 @@
+---
+status: superseded by ADR-0006
+---
+
 # Egress Allowlist applied by a root start-up step, with no privileges for the dev user
 
 Every major npm worm (Shai-Hulud, s1ngularity, ChainDrop) depends on sending stolen credentials out, so containers deny all egress except the Egress Allowlist. We deliberately do not copy Anthropic's reference `init-firewall.sh`: it grants the dev user sudo plus `NET_ADMIN`, allows DNS to any server and all GitHub ranges, and leaves IPv6 open.

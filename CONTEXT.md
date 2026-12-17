@@ -11,7 +11,7 @@ One kind of development container in the catalogue, defined by the toolchain it 
 _Avoid_: Flavour, stack, setup
 
 **Base**:
-What every Variant and the Quarterdeck have in common: the hardening, the agents, and the shared extension set.
+What every Variant has in common: the hardening, the agents, and the shared extension set.
 _Avoid_: Core, common layer
 
 **Consuming Project**:
@@ -23,8 +23,24 @@ The scaffold a Consuming Project is created from, which wires it to a published 
 _Avoid_: Starter, boilerplate
 
 **Egress Allowlist**:
-The destinations a container may reach; everything else is blocked. Assembled from the same three scopes as Extension Layers.
+The destinations a container may reach; everything else is blocked. Assembled from the Base, Variant, selected Kits, and Consuming Project layers.
 _Avoid_: Whitelist, firewall rules
+
+**Sandbox Network**:
+The internal Docker network with no direct internet route that connects the dev container, Egress Proxy, MCP Gateway, and any Kit sidecars.
+_Avoid_: Internal bridge, private VLAN
+
+**Egress Proxy**:
+The dedicated sidecar bridging the Sandbox Network to the internet, enforcing L7 domain allowlisting and injecting Named Secrets on approved host and path rules so real secret values never enter the dev container.
+_Avoid_: Firewall, reverse proxy, forward proxy
+
+**MCP Gateway**:
+The dedicated sidecar on the Sandbox Network that runs stdio MCP servers isolated from the dev container's environment, login volumes, and workspace, exposing them to Agents over internal HTTP/SSE.
+_Avoid_: MCP runner, MCP bridge, tool host
+
+**Kit**:
+A composable, reusable capability bundle (e.g. Playwright, Cloudflare, Postgres) that a Consuming Project can select; a Kit may contribute a CLI tool, an isolated sidecar, Egress Allowlist domains, Egress Proxy secret-injection rules, and Agent Extensions.
+_Avoid_: Add-on, bundle, module, plugin, profile
 
 **Named Secret**:
 A host environment variable that an Extension Manifest names and the container receives by name only. Its value never appears in the catalogue, a Consuming Project's files, or an image. It is either declared by the MCP server that uses it, or **container-wide**: declared for the whole container, because the project itself (not one Agent Extension) needs it.
@@ -55,53 +71,3 @@ _Avoid_: Template, bundle, profile
 **Pinned Ref**:
 An immutable pointer to an Agent Extension's exact content: a commit SHA or an exact package version.
 _Avoid_: Version, tag, branch
-
-### Orchestration
-
-**Quarterdeck**:
-The one long-lived container you work from. It holds the session manager, the mates and every skill, and it starts and reaches into each Consuming Project's container. It is built on Base but is not a Variant, because it serves no single project.
-_Avoid_: Helm, control container, main container
-
-**First Mate**:
-The single orchestrating Agent in the Quarterdeck that you talk to. It hands work to Second Mates and reports back.
-_Avoid_: Orchestrator, coordinator, FirstMate (as a role; that spelling names the upstream tool)
-
-**Second Mate**:
-An orchestrating Agent in the Quarterdeck that owns one Consuming Project. It starts Crewmates for that project and checks their results.
-_Avoid_: Project mate, sub-orchestrator, supervisor
-
-**Crewmate**:
-An Agent session started by a mate to do one piece of work. A coding Crewmate runs inside the Consuming Project's container.
-_Avoid_: Worker, subagent, task agent
-
-**Spec**:
-The product document that says what one feature must do, written after the grilling. It is never the build notes inside a Crewmate's instructions; those are brief notes.
-_Avoid_: PRD, requirements, Firstmate spec
-
-**Spec Run**:
-One Spec taken from the First Mate's grilling handoff to its final pull request by a Second Mate: a planning Crewmate writes the Spec, design and tickets, then one Crewmate per ticket makes one commit per ticket.
-_Avoid_: Task, job, ship (as a noun)
-
-**Brief**:
-The instruction file a Crewmate starts from. For a ticket's Crewmate it points at the ticket.
-_Avoid_: Prompt, task description
-
-**Charter**:
-A Second Mate's standing instructions: which Consuming Project it owns and how it runs a Spec Run.
-_Avoid_: Role prompt, system prompt
-
-**Scout**:
-A Crewmate that only investigates and writes a report. It changes nothing.
-_Avoid_: Researcher, explorer
-
-**Idea**:
-Something you thought of for a project that has had no grilling yet. It is kept on hold with the First Mate and is never started until you grill it.
-_Avoid_: Backlog item, todo, ticket
-
-**Project**:
-One area of your work with its own folder and its own container, with or without code: a client, an audit, the shop, a course. It becomes a Consuming Project when its container comes from a Variant.
-_Avoid_: Workspace, area, repo
-
-**Errand**:
-One piece of work the First Mate hands to a Crewmate in a Project without a Spec, ending in changed files and a short report that you accept or send back.
-_Avoid_: Task, job, chore

@@ -8,7 +8,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -67,7 +67,7 @@ before(async () => {
 function checkout(name, { imageDefault } = {}) {
   const dir = join(root, name);
   mkdirSync(dir);
-  for (const d of ['variants', 'installer', ...(imageDefault ? [] : ['templates'])]) symlinkSync(join(REPO, d), join(dir, d));
+  for (const d of ['variants', ...(imageDefault ? [] : ['templates'])]) symlinkSync(join(REPO, d), join(dir, d));
   if (imageDefault) {
     cpSync(join(REPO, 'templates'), join(dir, 'templates'), { recursive: true });
     const f = join(dir, 'templates/node/devcontainer-template.json');
@@ -129,8 +129,9 @@ function layersImage() {
 
 /** Point a project at a local image by tag (a locally built image has no registry digest; validate reports that, the plans and status read it anyway). */
 function pinImage(p, image) {
-  const dc = join(p, '.devcontainer/devcontainer.json');
-  writeFileSync(dc, readFileSync(dc, 'utf8').replace(IMAGE, image));
+  const compose = join(p, '.devcontainer/docker-compose.yml');
+  const target = existsSync(compose) ? compose : join(p, '.devcontainer/devcontainer.json');
+  writeFileSync(target, readFileSync(target, 'utf8').replace(IMAGE, image));
 }
 
 const files = (p) => ['extensions.json', 'devcontainer.json'].map((f) => readFileSync(join(p, '.devcontainer', f), 'utf8'));
@@ -217,10 +218,10 @@ test('status notes an unset PAT host variable by name, never its value, and only
   assert.deepEqual(set.doc.env.pat, { name: 'DEV_SETUP_GITHUB_PAT', hostEnv: 'MY_PAT', set: true });
   assert.doesNotMatch(set.out, new RegExp(SECRET_VALUE), 'the PAT value never reaches the output');
 
-  const dc = join(p, '.devcontainer/devcontainer.json');
-  const withoutPat = readFileSync(dc, 'utf8').replace(/^\s*"DEV_SETUP_GITHUB_PAT":.*\n/m, '');
-  assert.doesNotMatch(withoutPat, /DEV_SETUP_GITHUB_PAT/);
-  writeFileSync(dc, withoutPat);
+  const compose = join(p, '.devcontainer/docker-compose.yml');
+  const withoutPat = readFileSync(compose, 'utf8').replace(/^\s*DEV_SETUP_GITHUB_PAT:\s*\$\{MY_PAT:-\}\s*\n/m, '');
+  assert.doesNotMatch(withoutPat, /\$\{MY_PAT:-\}/);
+  writeFileSync(compose, withoutPat);
   const none = h(['status', p, '--skip-image-check']);
   assert.equal(none.code, 0, none.log);
   assert.equal(none.doc.env.pat, null, 'no PAT line, no note');

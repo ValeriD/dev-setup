@@ -1,0 +1,22 @@
+{
+  "$schema": "../kit.schema.json",
+  "name": "claude",
+  "type": "agent",
+  "version": "2.1.310",
+  "description": "Claude Code CLI, claude-yolo wrapper, managed policy, login volume, and Anthropic egress domains",
+  "overlay": "ghcr.io/valerid/dev-setup/kits/claude:2.1.310@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "loginVolume": {
+    "name": "claude-login",
+    "target": ".claude"
+  },
+  "policyPath": "/etc/dev-setup/kits/claude/managed-settings.json",
+  "notes": [
+    "Anthropic (anthropic.com, claude.ai, claude.com): verified 2026-10-25 by extracting the URLs embedded in the pinned @anthropic-ai/claude-code@2.1.310 binary: api.anthropic.com, claude.ai and platform.claude.com (OAuth), downloads.claude.ai, mcp-proxy.anthropic.com and docs/status hosts. Re-check when bumping the pin."
+  ],
+  "egress": [
+    "anthropic.com",
+    "claude.ai",
+    "claude.com"
+  ],
+  "extensions": []
+}

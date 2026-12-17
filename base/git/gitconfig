@@ -1,5 +1,9 @@
 # Image-owned, read-only. GIT_CONFIG_GLOBAL points here, so neither VS Code nor
-# the user can add credential helpers. Identity comes from GIT_AUTHOR_* and
-# GIT_COMMITTER_* env vars passed through from the host.
+# the user can add credential helpers or bypass the proxy route. Identity comes
+# from GIT_AUTHOR_* and GIT_COMMITTER_* env vars passed through from the host.
+# GitHub HTTPS traffic is routed through egress-proxy:8080/github/ so git
+# push/fetch works with zero real PAT in the dev container (ADR-0006).
+[url "http://egress-proxy:8080/github/"]
+	insteadOf = https://github.com/
 [credential]
-	helper = /usr/local/bin/git-credential-dev-setup
+	helper =

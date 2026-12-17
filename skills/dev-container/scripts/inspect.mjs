@@ -9,10 +9,10 @@ import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node
 import { join, posix, resolve } from 'node:path';
 import {
   CAPABILITIES, DEFAULT_GIT_BASE, describeEntry, externalSource, fetchBySha, pathInCheckout, repoUrl, schema, validateManifest,
-} from '../../../installer/src/index.mjs';
+} from './extensions/index.mjs';
 import { UsageError } from './errors.mjs';
 import { projectLayers } from './image-layers.mjs';
-import { covers, egressDeclarations, manifestProblems, readJson, readProjectManifest } from './manifests.mjs';
+import { covers, egressDeclarations, extensionIdentity, manifestProblems, readJson, readProjectManifest } from './manifests.mjs';
 
 const SHA = /^[0-9a-f]{40}$/;
 const DOMAIN = new RegExp(schema.definitions.domain.pattern);
@@ -323,11 +323,7 @@ function projectContext(dir, entry, entryValid) {
   const allowed = [...new Set(egressDeclarations(all).map((d) => d.domain))];
   const layers = image.known ? { known: true } : { known: false, reason: image.reason };
   // The same extension at any Pinned Ref: an update, not a second entry.
-  const identity = (e) => {
-    const { sha, version, ...where } = e.source ?? {};
-    return JSON.stringify([e.kind, where, e.url ?? null]);
-  };
-  const existing = manifest.extensions.flatMap((e, i) => (identity(e) === identity(entry) ? [describeEntry(e, i)] : []));
+  const existing = manifest.extensions.flatMap((e, i) => (extensionIdentity(e) === extensionIdentity(entry) ? [describeEntry(e, i)] : []));
   // The project manifest is valid (readProjectManifest), so every problem here is the new entry's clash.
   const conflicts = entryValid ? manifestProblems({ ...manifest, extensions: [...manifest.extensions, entry] }) : [];
   return { allowed, layers, alreadyDeclared: existing, conflicts };

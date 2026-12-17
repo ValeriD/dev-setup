@@ -6,7 +6,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -164,7 +164,7 @@ function project(extensions = [], egress) {
   return p;
 }
 const manifestOf = (p) => JSON.parse(readFileSync(join(p, '.devcontainer/extensions.json'), 'utf8'));
-const snapshot = (d) => readdirSync(d, { recursive: true }).sort().map((f) => [f, existsSync(join(d, f)) && !f.endsWith('.devcontainer') ? readFileSync(join(d, f), 'utf8') : '']);
+const snapshot = (d) => readdirSync(d, { recursive: true }).sort().map((f) => [f, existsSync(join(d, f)) && statSync(join(d, f)).isFile() ? readFileSync(join(d, f), 'utf8') : '']);
 
 test('inspect resolves HEAD to a SHA and lists everything a plugin runs, reaches and allows', () => {
   const r = h('inspect', 'acme/plugins', '--path', 'plugins/rich');

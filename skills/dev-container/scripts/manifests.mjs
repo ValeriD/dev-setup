@@ -3,7 +3,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse as parseJsonc, printParseErrorCode } from 'jsonc-parser';
-import { describeEntry, ManifestError, mergeLayers, schema, secretDeclarers, validateManifest } from '../../../installer/src/index.mjs';
+import { describeEntry, ManifestError, mergeLayers, schema, secretDeclarers, validateManifest } from './extensions/index.mjs';
 
 /** Strict JSON (Extension Manifests and Presets are plain JSON): { value } or { error }. */
 export function readJson(file) {
@@ -21,6 +21,9 @@ export function readJsonc(file) {
   return { value, errors: errors.map((e) => `${printParseErrorCode(e.error)} at offset ${e.offset}`) };
 }
 
+/** Default host env var carrying the repo-scoped GitHub PAT (injected by egress-proxy, never dev). */
+export const PAT_ENV = 'DEV_SETUP_GITHUB_PAT';
+
 /** A remoteEnv `${localEnv:NAME}` with no default: a default would be a value committed to the repository. */
 export const LOCAL_ENV_REF = /^\$\{localEnv:([A-Za-z_][A-Za-z0-9_]*)\}$/;
 
@@ -28,6 +31,151 @@ const LAYER = 'layer';
 
 /** Who needs a domain in a layer's top-level `egress`: the layer itself. */
 export const TOP_LEVEL_EGRESS = 'top-level egress';
+
+/** Extract `services.<service>.image` from a docker-compose YAML file without adding a YAML dependency. */
+export function readComposeServiceImage(file, service) {
+  if (!existsSync(file)) return undefined;
+  const lines = readFileSync(file, 'utf8').split(/\r?\n/);
+  let inServices = false;
+  let inTarget = false;
+  let serviceIndent = -1;
+  for (const raw of lines) {
+    const line = raw.replace(/\s+#.*$/, '');
+    if (!line.trim()) continue;
+    const indent = line.match(/^(\s*)/)[1].length;
+    if (indent === 0) {
+      inServices = /^services:\s*$/.test(line);
+      inTarget = false;
+      continue;
+    }
+    if (!inServices) continue;
+    if (!inTarget) {
+      const m = line.match(/^(\s+)([A-Za-z0-9_.-]+):\s*$/);
+      if (m && m[2] === service) {
+        inTarget = true;
+        serviceIndent = m[1].length;
+      }
+      continue;
+    }
+    if (indent <= serviceIndent) {
+      inTarget = false;
+      continue;
+    }
+    const img = line.match(/^\s+image:\s*['"]?(\S+?)['"]?\s*$/);
+    if (img) return img[1];
+  }
+  return undefined;
+}
+
+/** Return the compose file paths declared in devcontainer.json (`dockerComposeFile`). */
+export function composeFiles(dcValue) {
+  if (typeof dcValue?.dockerComposeFile === 'string') return [dcValue.dockerComposeFile];
+  return Array.isArray(dcValue?.dockerComposeFile) ? dcValue.dockerComposeFile.filter((f) => typeof f === 'string') : [];
+}
+
+/** Extract the final `FROM <image>` reference from a Dockerfile (skipping `scratch`). */
+export function readDockerfileFinalFrom(file) {
+  if (!existsSync(file)) return undefined;
+  let lastFrom;
+  for (const raw of readFileSync(file, 'utf8').split(/\r?\n/)) {
+    const m = raw.match(/^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)/i);
+    if (m && m[1].toLowerCase() !== 'scratch') lastFrom = m[1];
+  }
+  return lastFrom;
+}
+
+/** Resolve the dev container's image from devcontainer.json (`image` or `dockerComposeFile` + `service`, falling back to `.devcontainer/Dockerfile`). */
+export function resolveDevcontainerImage(project, dcValue) {
+  if (typeof dcValue?.image === 'string') return { image: dcValue.image, source: '.devcontainer/devcontainer.json' };
+  const files = composeFiles(dcValue);
+  if (files.length && typeof dcValue?.service === 'string') {
+    for (const rel of files) {
+      const img = readComposeServiceImage(join(project, '.devcontainer', rel), dcValue.service);
+      if (img !== undefined) return { image: img, source: `.devcontainer/${rel}` };
+    }
+    const dockerfileImg = readDockerfileFinalFrom(join(project, '.devcontainer/Dockerfile'));
+    if (dockerfileImg !== undefined) return { image: dockerfileImg, source: '.devcontainer/Dockerfile' };
+    return { image: undefined, source: `.devcontainer/${files[0]}` };
+  }
+  return { image: undefined, source: '.devcontainer/devcontainer.json' };
+}
+
+/** A compose env substitution `${VAR}` or `${VAR:-}` with no literal default value. */
+export const COMPOSE_ENV_REF = /^\$\{([A-Za-z_][A-Za-z0-9_]*)(?::?-)?\}$/;
+
+/** Extract `services.<service>.environment` key/value pairs from a docker-compose YAML file. */
+export function readComposeServiceEnv(file, service) {
+  if (!existsSync(file)) return null;
+  const lines = readFileSync(file, 'utf8').split(/\r?\n/);
+  let inServices = false;
+  let inTarget = false;
+  let serviceIndent = -1;
+  let inEnv = false;
+  let envIndent = -1;
+  const env = {};
+  for (const raw of lines) {
+    const line = raw.replace(/\s+#.*$/, '');
+    if (!line.trim()) continue;
+    const indent = line.match(/^(\s*)/)[1].length;
+    if (indent === 0) {
+      inServices = /^services:\s*$/.test(line);
+      inTarget = false;
+      inEnv = false;
+      continue;
+    }
+    if (!inServices) continue;
+    if (!inTarget) {
+      const m = line.match(/^(\s+)([A-Za-z0-9_.-]+):\s*$/);
+      if (m && m[2] === service) {
+        inTarget = true;
+        serviceIndent = m[1].length;
+      }
+      continue;
+    }
+    if (indent <= serviceIndent) {
+      inTarget = false;
+      inEnv = false;
+      continue;
+    }
+    if (!inEnv) {
+      const m = line.match(/^(\s+)environment:\s*$/);
+      if (m) {
+        inEnv = true;
+        envIndent = m[1].length;
+      }
+      continue;
+    }
+    if (indent <= envIndent) {
+      inEnv = false;
+      continue;
+    }
+    const listItem = line.match(/^\s+-\s+([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
+    if (listItem) {
+      env[listItem[1]] = listItem[2].trim().replace(/^['"]|['"]$/g, '');
+      continue;
+    }
+    const kv = line.match(/^\s+([A-Za-z_][A-Za-z0-9_]*):\s*(.*?)\s*$/);
+    if (kv) {
+      env[kv[1]] = kv[2].replace(/^['"]|['"]$/g, '');
+    }
+  }
+  return Object.keys(env).length ? env : null;
+}
+
+/** The host variable a compose service's `environment` passes for `name` (e.g. `${VAR:-}`), or null. */
+export function composeEnvName(project, service, name) {
+  const dcFile = join(project, '.devcontainer/devcontainer.json');
+  if (!existsSync(dcFile)) return null;
+  const { value, errors } = readJsonc(dcFile);
+  if (errors.length) return null;
+  for (const rel of composeFiles(value)) {
+    const env = readComposeServiceEnv(join(project, '.devcontainer', rel), service);
+    const val = env?.[name];
+    const ref = typeof val === 'string' ? val.match(COMPOSE_ENV_REF) : null;
+    if (ref) return ref[1];
+  }
+  return null;
+}
 
 /** A project's devcontainer.json `remoteEnv` object, or null when it is missing or unreadable. */
 export function readRemoteEnv(project) {
@@ -185,6 +333,19 @@ export function secretsGoing(manifest, indexes, imageLayers = []) {
     name,
     stillDeclaredBy: [...(staying.get(name) ?? []), ...fromLayers.filter((d) => d.name === name).flatMap((d) => d.neededBy.map((by) => `${d.layer}: ${by}`))],
   }));
+}
+
+/** Canonical JSON (sorted keys), so equal entries compare equal whatever their key order. */
+export function canon(v) {
+  if (Array.isArray(v)) return `[${v.map(canon).join(',')}]`;
+  if (v && typeof v === 'object') return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(',')}}`;
+  return JSON.stringify(v);
+}
+
+/** Canonical identity of an extension across Pinned Refs (same extension at any SHA/version). */
+export function extensionIdentity(e) {
+  const { sha, version, ...where } = e?.source ?? {};
+  return canon([e?.kind ?? null, where, e?.url ?? null]);
 }
 
 /**

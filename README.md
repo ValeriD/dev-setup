@@ -27,8 +27,7 @@ Terms such as Variant, Template and Preset are defined in [`CONTEXT.md`](CONTEXT
 Install the skill once from this checkout:
 
 ```sh
-(cd installer && npx -y pnpm@11.29.0 install --frozen-lockfile)
-(cd skills/dev-container/scripts && npx -y pnpm@11.29.0 install --frozen-lockfile)
+(cd skills/dev-container/scripts && npx -y pnpm@11.0.0 install --frozen-lockfile)
 ln -s "$PWD/skills/dev-container" ~/.claude/skills/dev-container
 ```
 
@@ -41,29 +40,11 @@ Then, in Claude Code on your host, run `/dev-container`. It can:
 
 It never commits. The skill finds this repository through the symlink, so if you move the checkout, run `ln -sfn` again.
 
-### Quarterdeck (work in progress)
-
-`quarterdeck/` builds the image that runs Herdr and the mates. Put its command on your path once (`ln -s "$PWD/quarterdeck/bin/quarterdeck" ~/.local/bin/quarterdeck`), then `quarterdeck` builds the image if needed, starts the container and attaches to Herdr. `quarterdeck stop` removes it. The work root defaults to `~/work`; set `QUARTERDECK_WORK_ROOT` to change it.
-
-`quarterdeck build-variant markdown` builds the Markdown Variant (`variants/markdown/`, for Projects that hold no code) on this machine and records its image id in `<work root>/quarterdeck/local-variants`. `qd-project-up` accepts a Project image only if it is a digest-pinned published Variant or listed there. The Markdown Variant is not published. It needs `docker` and either `devcontainer` on your path or `npx`. To try Errands on a Markdown test Project, ask the First Mate in its own tab for one; the steps and what to look at are in the "Errands 07" section of [`quarterdeck/CHECKLIST.md`](quarterdeck/CHECKLIST.md). Rebuild the Variant after changing `variants/markdown/`.
-
-For manual work without an agent, use `quarterdeck start --no-first-mate` on a stopped container. It starts the Docker proxy and Herdr, seeds the same First Mate home and Claude trust/configuration as normal startup, then returns without attaching or opening the `firstmate` workspace. `quarterdeck start` starts normally without attaching; `quarterdeck` (or `quarterdeck attach`) still attaches. A later normal start or attach opens the First Mate even in the same running container, and reuses the same home after stop/start. The option refuses a running container with a `firstmate` workspace; it never stops existing sessions.
-
-The tokens come from one file you own (not root), mode 0600, at `~/.config/quarterdeck/secrets.env` or the path in `QUARTERDECK_SECRETS`, with plain `NAME=value` lines (nothing is sourced or expanded). The command mounts it read-only; it never reads it. A non-root process in the container takes only these names and hands them to Herdr's server, so processes started from Herdr's panes inherit the token variables and a plain `docker exec` shell does not. The mounted source file remains readable by the host user from an exec shell; ticket 21 accepts that access, not filesystem isolation:
-
-| Name | Holds |
-|---|---|
-| `CLAUDE_CODE_OAUTH_TOKEN` | the Claude token |
-| `QUARTERDECK_GITHUB_TOKEN` | GitHub token for the project repository; panes get it as `GH_TOKEN` and `DEV_SETUP_GITHUB_PAT` |
-| `QUARTERDECK_EXTENSIONS_TOKEN` | read-only token for private Agent Extension repositories, used by `qd-project-up` (ticket 08); every pane holds it |
-
-A name missing or empty in the file is warned about by name when the container starts, and the command repeats the warning. The container user is uid 1000, so the file must be owned by uid 1000 to be readable there. A running container keeps the values it started with: edit the file, then `quarterdeck stop` and `quarterdeck`.
-
 ### By hand
 
 ```sh
-npx -y @devcontainers/cli@0.92.0 templates apply -w . -t ghcr.io/valerid/dev-setup/templates/node
-npx -y @devcontainers/cli@0.92.0 up --workspace-folder .
+npx -y @devcontainers/cli@0.89.0 templates apply -w . -t ghcr.io/valerid/dev-setup/templates/node
+npx -y @devcontainers/cli@0.89.0 up --workspace-folder .
 ```
 
 On your host, before you start the container:
@@ -76,11 +57,9 @@ VS Code's "Reopen in Container" works too, but VS Code passes more of the host i
 
 | Command | What it tests | Needs |
 |---|---|---|
-| `npm run test:installer` | the Agent Extension installer | Node 24 |
-| `npm run test:skill` | the skill's helper scripts | Node 24 |
-| `npm run test:quarterdeck` | the Quarterdeck only: its image, host command, proxy, tokens and tools; skips the Node image build | Docker |
-| `npm run test:errands` | the Errands feature only: the Markdown Variant build and record, its hardening, and `qd-project-up` accepting a recorded image; skips the Node image build | Docker |
-| `npm test` | the whole image: build, Template, hardening, extensions, the skill against a real container (leaves out the Quarterdeck and Errands suites for now) | Docker, about 4 min |
+| `npm run test:skill` | the skill's helper scripts and host-side Agent Extension library | Node 24 |
+| `npm run test:mcp-gateway` | the isolated MCP gateway sidecar | Node 24 |
+| `npm test` | the whole image: build, Template, hardening, extensions, the skill against a real container | Docker, about 4 min |
 
 `npm test` deletes only the Docker containers, images and volumes it created. `DEV_SETUP_TEST_KEEP=1` keeps them so you can debug. Logins, VS Code and the skill's conversations are checked by hand: [`docs/manual/`](docs/manual/).
 

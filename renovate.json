@@ -6,33 +6,51 @@
   "minimumReleaseAge": "7 days",
   "customManagers": [
     {
-      "description": "Claude Code version pinned as a Dockerfile ARG",
+      "description": "Claude Code version pinned in kits/claude/Dockerfile and kits/claude/kit.json",
       "customType": "regex",
-      "managerFilePatterns": ["/^(variants/(node|markdown)|quarterdeck)/Dockerfile$/"],
-      "matchStrings": ["ARG CLAUDE_CODE_VERSION=(?<currentValue>\\S+)"],
+      "managerFilePatterns": ["/^kits/claude/Dockerfile$/", "/^kits/claude/kit\\.json$/"],
+      "matchStrings": [
+        "ARG VERSION=(?<currentValue>\\S+)",
+        "\"type\"\\s*:\\s*\"agent\",\\s*\\n\\s*\"version\"\\s*:\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
       "datasourceTemplate": "npm",
       "depNameTemplate": "@anthropic-ai/claude-code"
     },
     {
-      "description": "Codex version pinned as a Dockerfile ARG",
+      "description": "Codex version pinned in kits/codex/Dockerfile and kits/codex/kit.json",
       "customType": "regex",
-      "managerFilePatterns": ["/^variants/node/Dockerfile$/"],
-      "matchStrings": ["ARG CODEX_VERSION=(?<currentValue>\\S+)"],
+      "managerFilePatterns": ["/^kits/codex/Dockerfile$/", "/^kits/codex/kit\\.json$/"],
+      "matchStrings": [
+        "ARG VERSION=(?<currentValue>\\S+)",
+        "\"type\"\\s*:\\s*\"agent\",\\s*\\n\\s*\"version\"\\s*:\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
       "datasourceTemplate": "npm",
       "depNameTemplate": "@openai/codex"
     },
     {
-      "description": "markdownlint-cli2 version pinned as a Dockerfile ARG (Markdown Variant)",
+      "description": "Wrangler version pinned in kits/cloudflare/Dockerfile and kits/cloudflare/kit.json",
       "customType": "regex",
-      "managerFilePatterns": ["/^variants/markdown/Dockerfile$/"],
-      "matchStrings": ["ARG MARKDOWNLINT_CLI2_VERSION=(?<currentValue>\\S+)"],
+      "managerFilePatterns": ["/^kits/cloudflare/Dockerfile$/", "/^kits/cloudflare/kit\\.json$/"],
+      "matchStrings": [
+        "ARG VERSION=(?<currentValue>\\S+)",
+        "\"type\"\\s*:\\s*\"cli\",\\s*\\n\\s*\"version\"\\s*:\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
       "datasourceTemplate": "npm",
-      "depNameTemplate": "markdownlint-cli2"
+      "depNameTemplate": "wrangler"
+    },
+    {
+      "description": "Kit overlay image digests in kits/*/kit.json",
+      "customType": "regex",
+      "managerFilePatterns": ["/^kits/(?!_)[^/]+/kit\\.json$/"],
+      "matchStrings": [
+        "\"overlay\"\\s*:\\s*\"(?<depName>ghcr\\.io/valerid/dev-setup/kits/[a-z0-9-]+):(?<currentValue>[^@\\s\"]+)@(?<currentDigest>sha256:[0-9a-f]{64})\""
+      ],
+      "datasourceTemplate": "docker"
     },
     {
       "description": "pnpm version pinned as a Dockerfile ARG",
       "customType": "regex",
-      "managerFilePatterns": ["/^(variants/(node|markdown)|quarterdeck)/Dockerfile$/"],
+      "managerFilePatterns": ["/^variants/[^/]+/Dockerfile$/", "/^mcp-gateway/Dockerfile$/", "/^kits/cloudflare/Dockerfile$/", "/^extension-builder/Dockerfile$/"],
       "matchStrings": ["ARG PNPM_VERSION=(?<currentValue>\\S+)"],
       "datasourceTemplate": "npm",
       "depNameTemplate": "pnpm"
@@ -46,19 +64,15 @@
       "depNameTemplate": "pnpm"
     },
     {
-      "description": "devcontainers CLI version pinned in the workflow env, the acceptance suite, the dev-container skill helper, the Quarterdeck Dockerfile, the host quarterdeck command and the README",
+      "description": "devcontainers CLI version pinned in the workflow env, the dev-container skill helper and the README",
       "customType": "regex",
       "managerFilePatterns": [
         "/^\\.github/workflows/.+\\.ya?ml$/",
-        "/^tests/lib\\.mjs$/",
-        "/^skills/dev-container/scripts/commands\\.mjs$/",
-        "/^quarterdeck/Dockerfile$/",
-        "/^quarterdeck/bin/quarterdeck$/",
+        "/^skills/dev-container/scripts/docker\\.mjs$/",
         "/^README\\.md$/"
       ],
       "matchStrings": [
         "CLI_VERSION: (?<currentValue>\\d+\\.\\d+\\.\\d+)",
-        "ARG DEVCONTAINER_CLI_VERSION=(?<currentValue>\\d+\\.\\d+\\.\\d+)",
         "@devcontainers/cli@(?<currentValue>\\d+\\.\\d+\\.\\d+)"
       ],
       "datasourceTemplate": "npm",
@@ -67,21 +81,14 @@
     {
       "description": "cosign container (tag plus digest) used by the dev-container skill's verify-image",
       "customType": "regex",
-      "managerFilePatterns": ["/^skills/dev-container/scripts/commands\\.mjs$/"],
+      "managerFilePatterns": ["/^skills/dev-container/scripts/docker\\.mjs$/"],
       "matchStrings": ["'(?<depName>ghcr\\.io/sigstore/cosign/cosign):(?<currentValue>v\\d+\\.\\d+\\.\\d+)@(?<currentDigest>sha256:[0-9a-f]{64})'"],
-      "datasourceTemplate": "docker"
-    },
-    {
-      "description": "The Quarterdeck's Docker socket proxy image (tag plus digest) in quarterdeck/docker-proxy.conf",
-      "customType": "regex",
-      "managerFilePatterns": ["/^quarterdeck/docker-proxy\\.conf$/"],
-      "matchStrings": ["PROXY_IMAGE=(?<depName>[^:\\s]+/[^:\\s]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[0-9a-f]{64})"],
       "datasourceTemplate": "docker"
     },
     {
       "description": "Extension Manifest Pinned Refs: a github source or plugin marketplace followed by its 40-char sha",
       "customType": "regex",
-      "managerFilePatterns": ["/^extensions/[^/]+\\.json$/", "/^variants/[^/]+/extensions\\.json$/"],
+      "managerFilePatterns": ["/^extensions/[^/]+\\.json$/", "/^variants/[^/]+/extensions\\.json$/", "/^presets/[^/]+\\.json$/"],
       "matchStrings": ["\"(?:github|marketplace)\"\\s*:\\s*\"(?<depName>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)\"[^{}]*?\"sha\"\\s*:\\s*\"(?<currentDigest>[0-9a-f]{40})\""],
       "datasourceTemplate": "git-refs",
       "packageNameTemplate": "https://github.com/{{{depName}}}",

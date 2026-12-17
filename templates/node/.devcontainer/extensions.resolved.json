@@ -1,0 +1,8 @@
+{
+  "agents": [
+    "claude",
+    "codex"
+  ],
+  "gatewayUrl": "http://mcp-gateway:8090",
+  "extensions": []
+}

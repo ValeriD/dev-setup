@@ -3,9 +3,13 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Deterministic helper for the dev-container skill. Imports the installer library by relative path.",
+  "description": "Deterministic helper for the dev-container skill, including the host-side Agent Extension library.",
   "bin": { "dev-container": "dev-container.mjs" },
   "scripts": { "test": "node --test test/*.test.mjs" },
-  "dependencies": { "jsonc-parser": "3.3.1" },
+  "dependencies": {
+    "ajv": "8.18.0",
+    "jsonc-parser": "3.3.1",
+    "smol-toml": "1.9.1"
+  },
   "engines": { "node": ">=24" }
 }
