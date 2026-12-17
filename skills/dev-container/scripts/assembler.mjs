@@ -31,6 +31,7 @@ import {
   resolveKitParams,
   validateKit,
 } from './kit-loader.mjs';
+import { PAT_ENV } from './manifests.mjs';
 import { DIGEST_REF } from './registry.mjs';
 
 export {
@@ -112,7 +113,7 @@ export function assembleProject({
     extensionBuilderImage ?? tplOptions.extensionBuilderImage?.default,
     '--extension-builder-image',
   );
-  const resolvedPatEnvVar = patEnvVar ?? tplOptions.patEnvVar?.default ?? 'DEV_SETUP_GITHUB_PAT';
+  const resolvedPatEnvVar = patEnvVar ?? tplOptions.patEnvVar?.default ?? PAT_ENV;
   const resolvedGithubRepo = githubRepo ?? tplOptions.githubRepo?.default ?? 'owner/repo';
 
   // Determine which Kits to load: combine agentKits + optional kits without duplicates.

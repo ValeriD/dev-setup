@@ -17,7 +17,7 @@ import { copyFileFromContainer, docker } from './docker.mjs';
 import { lastObject, npmView } from './inspect.mjs';
 import { PROJECT, projectLayers } from './image-layers.mjs';
 import {
-  allowing, canon, composeEnvName, egressCoverage, egressDeclarations, extensionIdentity, listPresets, localEnvName, readProjectManifest, readRemoteEnv, secretDeclarations,
+  allowing, canon, composeEnvName, egressCoverage, egressDeclarations, extensionIdentity, listPresets, localEnvName, PAT_ENV, readProjectManifest, readRemoteEnv, secretDeclarations,
 } from './manifests.mjs';
 import { validate } from './project.mjs';
 import { verifyImage } from './registry.mjs';
@@ -27,7 +27,7 @@ export const APPLIED_HASH_PATH = '/run/dev-setup/applied-manifest';
 /** Host variables commits inside the container need (design: "Host git identity"). */
 export const GIT_IDENTITY = ['GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL'];
 /** The container variable the Template's remoteEnv maps to the host PAT variable (option `patEnvVar`). */
-export const PAT_ENV = 'DEV_SETUP_GITHUB_PAT';
+export { PAT_ENV };
 const DAY = 86400e3;
 
 const gitBase = () => process.env.DEV_SETUP_GIT_BASE || DEFAULT_GIT_BASE;

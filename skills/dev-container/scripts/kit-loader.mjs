@@ -10,6 +10,7 @@ import {
   mergeLayers,
   validateManifest,
 } from './extensions/index.mjs';
+import { PAT_ENV } from './manifests.mjs';
 import { DIGEST_REF } from './registry.mjs';
 
 let cachedKitSchema = null;
@@ -503,7 +504,7 @@ export function mergeAssembly({
   mcpGatewayImage,
   extensionBuilderImage,
   githubRepo,
-  patEnvVar = 'DEV_SETUP_GITHUB_PAT',
+  patEnvVar = PAT_ENV,
   baseManifest = { extensions: [], egress: [] },
   variantManifest = { extensions: [], egress: [] },
   baseEgress,
@@ -541,11 +542,11 @@ export function mergeAssembly({
         auth: {
           type: 'basic',
           username: 'x-access-token',
-          passwordEnv: 'DEV_SETUP_GITHUB_PAT',
+          passwordEnv: PAT_ENV,
         },
       });
       routeOwners.set('github', 'base');
-      egressProxyEnv.DEV_SETUP_GITHUB_PAT = `\${${patEnvVar}:-}`;
+      egressProxyEnv[PAT_ENV] = `\${${patEnvVar}:-}`;
     }
   }
 
@@ -553,7 +554,7 @@ export function mergeAssembly({
   const coreDevEnv = {
     HTTPS_PROXY: 'http://egress-proxy:3128',
     HTTP_PROXY: 'http://egress-proxy:3128',
-    DEV_SETUP_GITHUB_PAT: 'proxy-managed',
+    [PAT_ENV]: 'proxy-managed',
   };
   for (const [k, v] of Object.entries(coreDevEnv)) {
     devEnvOwners.set(k, { owner: 'base', value: v });
@@ -724,7 +725,7 @@ export function mergeAssembly({
     HTTPS_PROXY: 'http://egress-proxy:3128',
     HTTP_PROXY: 'http://egress-proxy:3128',
     NO_PROXY: noProxyHosts.join(','),
-    DEV_SETUP_GITHUB_PAT: 'proxy-managed',
+    [PAT_ENV]: 'proxy-managed',
     GIT_AUTHOR_NAME: '${GIT_AUTHOR_NAME:-}',
     GIT_AUTHOR_EMAIL: '${GIT_AUTHOR_EMAIL:-}',
     GIT_COMMITTER_NAME: '${GIT_AUTHOR_NAME:-}',

@@ -73,7 +73,7 @@ test('resolve-target: URL goes under the projects root, new names too, local fol
   assert.equal(url.doc.exists, false);
 
   const scp = h(['resolve-target', 'git@github.com:acme/api.git']);
-  assert.equal(scp.doc.path, join(home, 'Documents/Work/dev/api'), 'default projects root is under HOME');
+  assert.equal(scp.doc.path, join(process.cwd(), 'api'), 'default projects root falls back to cwd');
 
   const fresh = h(['resolve-target', 'brand-new', '--projects-root', projects]);
   assert.equal(fresh.doc.kind, 'new');

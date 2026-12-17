@@ -72,7 +72,7 @@ export function projectFacts(dir) {
 }
 
 export function resolveTarget([target], opts) {
-  const root = resolve(opts['projects-root'] ?? (process.env.DEV_SETUP_PROJECTS_ROOT || join(homedir(), 'Documents/Work/dev')));
+  const root = resolve(opts['projects-root'] ?? (process.env.DEV_SETUP_PROJECTS_ROOT || process.cwd()));
   let kind, path, url;
   if (GIT_URL.test(target)) {
     kind = 'url';

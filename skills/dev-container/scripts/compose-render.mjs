@@ -1,5 +1,6 @@
 // Deterministic docker-compose.yml and devcontainer.json rendering for assembled
 // projects (ADR-0006, ADR-0007, ADR-0008, ADR-0009).
+import { PAT_ENV } from './manifests.mjs';
 
 function yamlScalar(value) {
   if (typeof value === 'boolean' || typeof value === 'number') return String(value);
@@ -133,7 +134,7 @@ export function renderComposeYaml(plan) {
       ? {
           secrets: {
             git_pat: {
-              environment: plan.patEnvVar ?? 'DEV_SETUP_GITHUB_PAT',
+              environment: plan.patEnvVar ?? PAT_ENV,
             },
           },
         }

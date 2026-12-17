@@ -8,10 +8,13 @@ import { createServer } from 'node:http';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parse as parseToml } from '../skills/dev-container/scripts/node_modules/smol-toml/dist/index.js';
+
+const requireFromSkill = createRequire(new URL('../skills/dev-container/scripts/package.json', import.meta.url));
+const { parse: parseToml } = requireFromSkill('smol-toml');
 
 const REPO = fileURLToPath(new URL('..', import.meta.url));
 const CLI = join(REPO, 'extension-builder/cli.mjs');

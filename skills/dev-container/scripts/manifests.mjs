@@ -21,6 +21,9 @@ export function readJsonc(file) {
   return { value, errors: errors.map((e) => `${printParseErrorCode(e.error)} at offset ${e.offset}`) };
 }
 
+/** Default host env var carrying the repo-scoped GitHub PAT (injected by egress-proxy, never dev). */
+export const PAT_ENV = 'DEV_SETUP_GITHUB_PAT';
+
 /** A remoteEnv `${localEnv:NAME}` with no default: a default would be a value committed to the repository. */
 export const LOCAL_ENV_REF = /^\$\{localEnv:([A-Za-z_][A-Za-z0-9_]*)\}$/;
 
