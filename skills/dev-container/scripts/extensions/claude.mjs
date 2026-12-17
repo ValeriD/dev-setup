@@ -38,7 +38,7 @@ export function externalSource(src) {
 }
 
 /** Fetch an entry's plugin into `dest`; returns {name, pin}. */
-function fetchPlugin(entry, dest, gitBase) {
+function fetchPlugin(entry, dest, gitBase, fetchOpts) {
   const s = entry.source;
   const cleanups = [];
   try {
@@ -46,13 +46,13 @@ function fetchPlugin(entry, dest, gitBase) {
     let pin;
     let name;
     if (s.github) {
-      const co = fetchBySha(repoUrl(s.github, gitBase), s.sha);
+      const co = fetchBySha(repoUrl(s.github, gitBase), s.sha, fetchOpts);
       cleanups.push(co.cleanup);
       srcDir = pathInCheckout(co.dir, s.path);
       pin = { github: s.github, path: s.path, sha: s.sha };
       name = s.path === '.' ? s.github.split('/')[1] : basename(s.path);
     } else {
-      const mk = fetchBySha(repoUrl(s.marketplace, gitBase), s.sha);
+      const mk = fetchBySha(repoUrl(s.marketplace, gitBase), s.sha, fetchOpts);
       cleanups.push(mk.cleanup);
       const catalog = readJson(join(mk.dir, '.claude-plugin/marketplace.json'), `.claude-plugin/marketplace.json of ${s.marketplace}@${s.sha}`);
       const found = (catalog.plugins ?? []).find((p) => p.name === s.plugin);
@@ -63,7 +63,7 @@ function fetchPlugin(entry, dest, gitBase) {
         pin = { marketplace: s.marketplace, plugin: s.plugin, sha: s.sha };
       } else {
         const ext = externalSource(found.source);
-        const co = fetchBySha(repoUrl(ext.repo, gitBase), ext.sha);
+        const co = fetchBySha(repoUrl(ext.repo, gitBase), ext.sha, fetchOpts);
         cleanups.push(co.cleanup);
         srcDir = pathInCheckout(co.dir, ext.path);
         pin = { marketplace: s.marketplace, marketplaceSha: s.sha, plugin: s.plugin, github: ext.repo, path: ext.path, sha: ext.sha };
@@ -80,9 +80,9 @@ function fetchPlugin(entry, dest, gitBase) {
 }
 
 /** Copy one hook script out of its pinned commit; returns its installed filename. */
-function fetchHook(entry, hooksDir, index, gitBase) {
+function fetchHook(entry, hooksDir, index, gitBase, fetchOpts) {
   const s = entry.source;
-  const co = fetchBySha(repoUrl(s.github, gitBase), s.sha);
+  const co = fetchBySha(repoUrl(s.github, gitBase), s.sha, fetchOpts);
   try {
     const src = pathInCheckout(co.dir, s.path);
     if (!statSync(src).isFile()) throw new Error(`hook source "${s.path}" must be a file`);
@@ -104,7 +104,8 @@ function fetchHook(entry, hooksDir, index, gitBase) {
  * @param {object[]} entries the layer's extensions (any kind; only plugin/hook are used)
  * @param {{layer: string, marketplaces: string, hooks: string, containerMarketplaces?: string, containerHooks?: string, gitBase: string}} o
  */
-export function installClaude(entries, { layer, marketplaces, hooks, containerMarketplaces = marketplaces, containerHooks = hooks, gitBase }) {
+export function installClaude(entries, { layer, marketplaces, hooks, containerMarketplaces = marketplaces, containerHooks = hooks, gitBase, cacheDir, gitPat }) {
+  const fetchOpts = { cacheDir, gitPat };
   const mktName = `dev-setup-${layer}`;
   const mktDir = join(marketplaces, layer);
   const hooksDir = join(hooks, layer);
@@ -126,14 +127,14 @@ export function installClaude(entries, { layer, marketplaces, hooks, containerMa
     if (entry.kind !== 'plugin' && entry.kind !== 'hook') return;
     try {
       if (entry.kind === 'plugin') {
-        const { name, pin } = fetchPlugin(entry, pluginsDir, gitBase);
+        const { name, pin } = fetchPlugin(entry, pluginsDir, gitBase, fetchOpts);
         if (pins[name]) throw new Error(`plugin name "${name}" is already declared in this layer`);
         pins[name] = pin;
         catalog.push({ name, source: `./plugins/${name}` });
         enabledPlugins[`${name}@${mktName}`] = true;
         plugins.push({ name, sha: pin.sha });
       } else {
-        const fileName = fetchHook(entry, hooksDir, i, gitBase);
+        const fileName = fetchHook(entry, hooksDir, i, gitBase, fetchOpts);
         const command = join(containerHooksDir, fileName);
         const group = { hooks: [{ type: 'command', command }] };
         if (entry.matcher) group.matcher = entry.matcher;

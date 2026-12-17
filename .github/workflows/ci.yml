@@ -41,10 +41,15 @@ jobs:
       publish_variants: ${{ steps.diff.outputs.publish_variants }}
       template_variants: ${{ steps.diff.outputs.template_variants }}
       publish_sidecars: ${{ steps.diff.outputs.publish_sidecars }}
+      test_kits: ${{ steps.diff.outputs.test_kits }}
+      publish_kits: ${{ steps.diff.outputs.publish_kits }}
       has_test_variants: ${{ steps.diff.outputs.has_test_variants }}
       has_publish_variants: ${{ steps.diff.outputs.has_publish_variants }}
       has_template_variants: ${{ steps.diff.outputs.has_template_variants }}
       has_publish_sidecars: ${{ steps.diff.outputs.has_publish_sidecars }}
+      has_test_kits: ${{ steps.diff.outputs.has_test_kits }}
+      has_publish_kits: ${{ steps.diff.outputs.has_publish_kits }}
+      publish_extension_builder: ${{ steps.diff.outputs.publish_extension_builder }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -304,16 +309,212 @@ jobs:
             --certificate-oidc-issuer https://token.actions.githubusercontent.com
           gh attestation verify "oci://${IMAGE}@${DIGEST}" --repo "$REPO"
 
+  # Builds each changed FROM scratch Kit overlay and validates the ADR-0009 overlay contract.
+  build-kits:
+    needs: changes
+    if: needs.changes.outputs.has_test_kits == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        kit: ${{ fromJson(needs.changes.outputs.test_kits) }}
+    env:
+      LOCAL_IMAGE: dev-setup-kit-${{ matrix.kit }}:ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build Kit overlay and verify overlay contract
+        run: |
+          docker build \
+            --platform "$PLATFORM" \
+            -f "kits/${{ matrix.kit }}/Dockerfile" \
+            -t "$LOCAL_IMAGE" \
+            "kits/${{ matrix.kit }}"
+          sh scripts/check-kit-overlay.sh "$LOCAL_IMAGE" "${{ matrix.kit }}"
+
+  publish-kits:
+    needs: [changes, pins, build-kits]
+    if: >-
+      !cancelled() && needs.changes.outputs.has_publish_kits == 'true'
+      && needs.pins.result == 'success' && needs.build-kits.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        kit: ${{ fromJson(needs.changes.outputs.publish_kits) }}
+    env:
+      IMAGE: ${{ env.IMAGE_PREFIX }}/kits/${{ matrix.kit }}
+      KIT_PLATFORMS: linux/amd64,linux/arm64
+    permissions:
+      contents: read
+      packages: write
+      id-token: write     # cosign keyless and attestations
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+
+      - name: Build, verify, and push multi-arch Kit overlay
+        id: build
+        run: |
+          version=$(jq -r '.version' "kits/${{ matrix.kit }}/kit.json")
+          [ -n "$version" ] && [ "$version" != "null" ] || { echo "missing version in kits/${{ matrix.kit }}/kit.json"; exit 1; }
+          docker build --platform "$PLATFORM" -f "kits/${{ matrix.kit }}/Dockerfile" -t "kit-check:ci" "kits/${{ matrix.kit }}"
+          sh scripts/check-kit-overlay.sh "kit-check:ci" "${{ matrix.kit }}"
+          docker buildx create --name kit-builder --driver docker-container --use
+          docker buildx build \
+            --platform "$KIT_PLATFORMS" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            -f "kits/${{ matrix.kit }}/Dockerfile" \
+            -t "${IMAGE}:${version}" \
+            -t "${IMAGE}:latest" \
+            --push \
+            "kits/${{ matrix.kit }}"
+          d=$(docker buildx imagetools inspect "${IMAGE}:${version}" --format '{{.Manifest.Digest}}')
+          [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bad digest: $d"; exit 1; }
+          echo "digest=$d" >> "$GITHUB_OUTPUT"
+
+      - name: Sign (cosign keyless)
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "${IMAGE}@${DIGEST}"
+
+      - name: Generate SBOM
+        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        with:
+          image: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+          format: spdx-json
+          output-file: sbom.spdx.json
+          upload-artifact: false
+
+      - name: Attest provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+      - name: Attest SBOM
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          sbom-path: sbom.spdx.json
+          push-to-registry: true
+
+      - name: Verify what was just pushed
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          cosign verify "${IMAGE}@${DIGEST}" \
+            --certificate-identity-regexp "^https://github\.com/${REPO}/\.github/workflows/ci\.yml@refs/heads/main$" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          gh attestation verify "oci://${IMAGE}@${DIGEST}" --repo "$REPO"
+
+  publish-extension-builder:
+    needs: [changes, pins]
+    if: >-
+      !cancelled() && needs.changes.outputs.publish_extension_builder == 'true'
+      && needs.pins.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      IMAGE: ${{ env.IMAGE_PREFIX }}/extension-builder
+      BUILDER_PLATFORMS: linux/amd64,linux/arm64
+    permissions:
+      contents: read
+      packages: write
+      id-token: write     # cosign keyless and attestations
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+
+      - name: Build and push multi-arch extension-builder
+        id: build
+        run: |
+          docker buildx create --name ext-builder --driver docker-container --use
+          docker buildx build \
+            --platform "$BUILDER_PLATFORMS" \
+            --build-arg "REVISION=${GITHUB_SHA}" \
+            -f extension-builder/Dockerfile \
+            -t "${IMAGE}:sha-${GITHUB_SHA::12}" \
+            -t "${IMAGE}:latest" \
+            --push \
+            .
+          d=$(docker buildx imagetools inspect "${IMAGE}:sha-${GITHUB_SHA::12}" --format '{{.Manifest.Digest}}')
+          [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bad digest: $d"; exit 1; }
+          echo "digest=$d" >> "$GITHUB_OUTPUT"
+
+      - name: Sign (cosign keyless)
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "${IMAGE}@${DIGEST}"
+
+      - name: Generate SBOM
+        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        with:
+          image: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+          format: spdx-json
+          output-file: sbom.spdx.json
+          upload-artifact: false
+
+      - name: Attest provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+      - name: Attest SBOM
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          sbom-path: sbom.spdx.json
+          push-to-registry: true
+
+      - name: Verify what was just pushed
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          cosign verify "${IMAGE}@${DIGEST}" \
+            --certificate-identity-regexp "^https://github\.com/${REPO}/\.github/workflows/ci\.yml@refs/heads/main$" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          gh attestation verify "oci://${IMAGE}@${DIGEST}" --repo "$REPO"
+
   # Publishes each changed Variant's Template in isolation so publishing one
   # Variant's Template never republishes another with :latest. Signs nothing.
   template:
-    needs: [changes, pins, acceptance, publish, publish-sidecars]
+    needs: [changes, pins, acceptance, publish, publish-sidecars, publish-extension-builder]
     if: >-
       !cancelled() && needs.changes.outputs.has_template_variants == 'true'
       && needs.pins.result == 'success'
       && needs.acceptance.result == 'success'
       && (needs.publish.result == 'success' || needs.publish.result == 'skipped')
       && (needs.publish-sidecars.result == 'success' || needs.publish-sidecars.result == 'skipped')
+      && (needs.publish-extension-builder.result == 'success' || needs.publish-extension-builder.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:
@@ -323,6 +524,7 @@ jobs:
     env:
       IMAGE: ${{ env.IMAGE_PREFIX }}/${{ matrix.variant }}
       EGRESS_PROXY_IMAGE: ${{ env.IMAGE_PREFIX }}/egress-proxy
+      EXTENSION_BUILDER_IMAGE: ${{ env.IMAGE_PREFIX }}/extension-builder
     permissions:
       contents: read
       packages: write
@@ -362,6 +564,7 @@ jobs:
           VARIANT: ${{ matrix.variant }}
           DIGEST: ${{ steps.image.outputs.digest }}
           PROXY_PUBLISHED: ${{ contains(fromJson(needs.changes.outputs.publish_sidecars), 'egress-proxy') }}
+          BUILDER_PUBLISHED: ${{ needs.changes.outputs.publish_extension_builder }}
           REPO: ${{ github.repository }}
         run: |
           stage_dir=$(mktemp -d)
@@ -384,7 +587,21 @@ jobs:
               '.options.egressProxyImage.default = $ref' "$f" > "$f.tmp"
             mv "$f.tmp" "$f"
           fi
-          jq '{version, image: .options.image.default, egressProxyImage: .options.egressProxyImage.default}' "$f"
+          if jq -e '.options.extensionBuilderImage' "$f" >/dev/null; then
+            eb_tag="latest"
+            if [ "$BUILDER_PUBLISHED" = true ]; then
+              eb_tag="sha-${GITHUB_SHA::12}"
+            fi
+            eb_d=$(docker buildx imagetools inspect "${EXTENSION_BUILDER_IMAGE}:${eb_tag}" --format '{{.Manifest.Digest}}')
+            [[ "$eb_d" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bad extension-builder digest: $eb_d"; exit 1; }
+            cosign verify "${EXTENSION_BUILDER_IMAGE}@${eb_d}" \
+              --certificate-identity-regexp "^https://github\.com/${REPO}/\.github/workflows/ci\.yml@refs/heads/main$" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com
+            jq --arg ref "${EXTENSION_BUILDER_IMAGE}@${eb_d}" \
+              '.options.extensionBuilderImage.default = $ref' "$f" > "$f.tmp"
+            mv "$f.tmp" "$f"
+          fi
+          jq '{version, image: .options.image.default, egressProxyImage: .options.egressProxyImage.default, extensionBuilderImage: .options.extensionBuilderImage.default}' "$f"
           echo "dir=${stage_dir}" >> "$GITHUB_OUTPUT"
 
       - uses: devcontainers/action@bef2cf2d1a019b00b45e184f83035e01bd1972f3 # v1.4.4

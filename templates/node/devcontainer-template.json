@@ -15,6 +15,11 @@
       "description": "Egress Proxy sidecar image reference. Release CI rewrites this default to the published image digest.",
       "default": "ghcr.io/valerid/dev-setup/egress-proxy:latest"
     },
+    "extensionBuilderImage": {
+      "type": "string",
+      "description": "Build-time extension renderer image reference. Release CI rewrites this default to the published image digest.",
+      "default": "ghcr.io/valerid/dev-setup/extension-builder:latest"
+    },
     "patEnvVar": {
       "type": "string",
       "description": "Name of the HOST env var holding a fine-grained PAT scoped to this one repository. Passed exclusively to egress-proxy, never to dev.",

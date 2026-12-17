@@ -2,9 +2,9 @@
   "$schema": "../kit.schema.json",
   "name": "cloudflare",
   "type": "cli",
-  "version": "4.14.0",
+  "version": "4.171.0",
   "description": "Pinned Cloudflare wrangler CLI overlay + proxy-injected CLOUDFLARE_API_TOKEN + Cloudflare MCP server",
-  "overlay": "ghcr.io/valerid/dev-setup/kits/cloudflare:4.14.0@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "overlay": "ghcr.io/valerid/dev-setup/kits/cloudflare:4.171.0@sha256:0000000000000000000000000000000000000000000000000000000000000000",
   "requiresVariant": [
     "node"
   ],

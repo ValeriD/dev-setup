@@ -1,4 +1,4 @@
-# 2-container hardened sandbox (ADR-0006):
+# 2-container hardened sandbox (ADR-0006, ADR-0009):
 # - dev sits exclusively on internal sandbox-net with zero root caps and zero real secrets.
 # - egress-proxy is the sole bridge to egress-net and injects real Named Secrets on approved routes.
 
@@ -19,13 +19,15 @@ services:
       - sandbox-net
       - egress-net
     volumes:
-      - ./generated/egress-proxy.json:/etc/egress-proxy/config.json:ro
+      - ./egress-proxy.json:/etc/egress-proxy/config.json:ro
     environment:
       # Real secret values live ONLY in egress-proxy (expanded from host env at compose up).
       DEV_SETUP_GITHUB_PAT: ${${templateOption:patEnvVar}:-}
 
   dev:
-    image: ${templateOption:image}
+    build:
+      context: .
+      dockerfile: Dockerfile
     user: node
     init: true
     command: sleep infinity
@@ -57,12 +59,6 @@ services:
       - ../.git/config:/workspace/.git/config:ro
       - ../.devcontainer:/workspace/.devcontainer:ro
       - ../.vscode:/workspace/.vscode:ro
-      # Host-rendered extensions (skills, Claude settings/plugins/hooks, Codex config, secrets list).
-      - ./generated/claude:/etc/claude-code:ro
-      - ./generated/codex:/etc/codex:ro
-      - ./generated/marketplaces:/opt/dev-setup/marketplaces:ro
-      - ./generated/hooks:/opt/dev-setup/hooks:ro
-      - ./generated/secrets:/etc/dev-setup/secrets:ro
       - claude-login:/home/node/.claude
       - codex-login:/home/node/.codex
 

@@ -2,7 +2,7 @@
 // rootless devcontainer hardening (Ticket 02: static security & shell-syntax guards).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -23,10 +23,16 @@ test('templates/node renders Compose hardening, Base allowlist sync, and repo-sc
     assert.equal(res.code, 0, JSON.stringify(res.doc));
 
     const compose = readFileSync(join(dir, '.devcontainer/docker-compose.yml'), 'utf8');
+    const dockerfile = readFileSync(join(dir, '.devcontainer/Dockerfile'), 'utf8');
     const dc = readFileSync(join(dir, '.devcontainer/devcontainer.json'), 'utf8');
-    const proxyCfgText = readFileSync(join(dir, '.devcontainer/generated/egress-proxy.json'), 'utf8');
+    const proxyCfgText = readFileSync(join(dir, '.devcontainer/egress-proxy.json'), 'utf8');
+    const resolvedExt = JSON.parse(readFileSync(join(dir, '.devcontainer/extensions.resolved.json'), 'utf8'));
 
     assert.doesNotMatch(proxyCfgText, /\$\{templateOption:/, 'egress-proxy.json has unrendered placeholder');
+    assert.doesNotMatch(dockerfile, /\$\{templateOption:/, 'Dockerfile has unrendered placeholder');
+    assert.match(dockerfile, /^# syntax=docker\/dockerfile:1\.7\n/);
+    assert.match(dockerfile, new RegExp(`FROM ${IMAGE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+    assert.deepEqual(resolvedExt, { agents: ['claude', 'codex'], gatewayUrl: 'http://mcp-gateway:8090', extensions: [] });
 
     // devcontainer.json targets Compose service `dev` with no real secrets.
     assert.match(dc, /"dockerComposeFile"\s*:\s*"docker-compose\.yml"/);
@@ -57,32 +63,10 @@ test('templates/node renders Compose hardening, Base allowlist sync, and repo-sc
     for (const overlay of ['.git/hooks', '.git/config', '.devcontainer', '.vscode']) {
       assert.ok(devSection.includes(`../${overlay}:/workspace/${overlay}:ro`), `missing RO overlay for ${overlay}`);
     }
-    for (const mount of [
-      './generated/claude:/etc/claude-code:ro',
-      './generated/codex:/etc/codex:ro',
-      './generated/marketplaces:/opt/dev-setup/marketplaces:ro',
-      './generated/hooks:/opt/dev-setup/hooks:ro',
-      './generated/secrets:/etc/dev-setup/secrets:ro',
-    ]) {
-      assert.ok(devSection.includes(mount), `missing RO extension mount: ${mount}`);
-    }
+    assert.match(devSection, /build:\s*\n\s+context:\s*\.\s*\n\s+dockerfile:\s*Dockerfile/);
+    assert.doesNotMatch(compose, /\.\/generated\//, 'ADR-0009 template must not mount ./generated/');
     assert.doesNotMatch(compose, /docker\.sock/);
-
-    // Starter generated/ extension tree is world-readable and stays synced with base/ policy files.
-    assert.equal(statSync(join(dir, '.devcontainer/generated')).mode & 0o777, 0o755);
-    assert.equal(statSync(join(dir, '.devcontainer/generated/claude/managed-settings.json')).mode & 0o777, 0o644);
-    assert.equal(statSync(join(dir, '.devcontainer/generated/codex/config.toml')).mode & 0o777, 0o644);
-    assert.equal(statSync(join(dir, '.devcontainer/generated/marketplaces/host/.claude-plugin/marketplace.json')).mode & 0o777, 0o644);
-    const starterClaude = JSON.parse(readFileSync(join(dir, '.devcontainer/generated/claude/managed-settings.json'), 'utf8'));
-    const baseClaude = JSON.parse(readFileSync(join(REPO, 'kits/claude/managed-settings.json'), 'utf8'));
-    for (const [k, v] of Object.entries(baseClaude)) {
-      assert.deepEqual(starterClaude[k], v, `starter claude managed-settings.json drifted from kits/claude/ on key "${k}"`);
-    }
-    assert.equal(
-      readFileSync(join(dir, '.devcontainer/generated/codex/config.toml'), 'utf8'),
-      readFileSync(join(REPO, 'kits/codex/config.toml'), 'utf8'),
-      'starter codex/config.toml drifted from kits/codex/config.toml',
-    );
+    assert.ok(!existsSync(join(dir, '.devcontainer/generated')), 'ADR-0009 template must not emit .devcontainer/generated/');
 
     // Starter egress-proxy.json stays synced with Base + Agent Kits (claude, codex) allowDomains and scopes GitHub inject route.
     const proxyCfg = JSON.parse(proxyCfgText);

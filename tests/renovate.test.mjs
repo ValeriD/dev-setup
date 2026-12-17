@@ -14,21 +14,50 @@ const manager = (dep) => config.customManagers.find((m) => m.depNameTemplate ===
 const run = (m, text) => m.matchStrings.flatMap((s) => [...text.matchAll(new RegExp(s, 'g'))].map((x) => x.groups));
 const patternMatches = (m, file) => m.managerFilePatterns.some((p) => new RegExp(p.slice(1, -1)).test(file));
 
-test('regex managers match Dockerfile ARG pins across all variants and mcp-gateway', () => {
-  const docker = read('variants/node/Dockerfile');
-  for (const [dep, arg] of [['pnpm', 'PNPM_VERSION'], ['@anthropic-ai/claude-code', 'CLAUDE_CODE_VERSION'], ['@openai/codex', 'CODEX_VERSION']]) {
-    const m = config.customManagers.find((x) => x.depNameTemplate === dep && patternMatches(x, 'variants/node/Dockerfile'));
-    assert.ok(m, dep);
-    assert.ok(patternMatches(m, 'variants/python/Dockerfile'), `${dep} should match multi-variant Dockerfiles`);
-    const [hit] = run(m, docker);
-    assert.ok(hit, dep);
+test('regex managers match Dockerfile ARG pins across variants, Agent Kit overlays, and mcp-gateway', () => {
+  const nodeDocker = read('variants/node/Dockerfile');
+  const pnpmMgr = config.customManagers.find((x) => x.depNameTemplate === 'pnpm' && patternMatches(x, 'variants/node/Dockerfile'));
+  assert.ok(pnpmMgr, 'pnpm manager should cover variants/node/Dockerfile');
+  assert.ok(patternMatches(pnpmMgr, 'variants/python/Dockerfile'), 'pnpm should match multi-variant Dockerfiles');
+  assert.ok(patternMatches(pnpmMgr, 'mcp-gateway/Dockerfile'), 'pnpm manager should cover mcp-gateway/Dockerfile');
+  assert.ok(patternMatches(pnpmMgr, 'kits/cloudflare/Dockerfile'), 'pnpm manager should cover kits/cloudflare/Dockerfile');
+  assert.ok(patternMatches(pnpmMgr, 'extension-builder/Dockerfile'), 'pnpm manager should cover extension-builder/Dockerfile');
+  for (const file of ['variants/node/Dockerfile', 'mcp-gateway/Dockerfile', 'kits/cloudflare/Dockerfile', 'extension-builder/Dockerfile']) {
+    const content = read(file);
+    const [hit] = run(pnpmMgr, content);
+    assert.ok(hit, file);
     assert.match(hit.currentValue, /^\d+\.\d+\.\d+$/);
-    assert.ok(docker.includes(`ARG ${arg}=${hit.currentValue}`));
+    assert.ok(content.includes(`ARG PNPM_VERSION=${hit.currentValue}`));
   }
-  const pnpmMgr = config.customManagers.find((x) => x.depNameTemplate === 'pnpm' && patternMatches(x, 'mcp-gateway/Dockerfile'));
-  assert.ok(pnpmMgr, 'pnpm manager should cover mcp-gateway/Dockerfile');
-  const [gwHit] = run(pnpmMgr, read('mcp-gateway/Dockerfile'));
-  assert.match(gwHit.currentValue, /^\d+\.\d+\.\d+$/);
+
+  for (const [dep, kitName] of [
+    ['@anthropic-ai/claude-code', 'claude'],
+    ['@openai/codex', 'codex'],
+    ['wrangler', 'cloudflare'],
+  ]) {
+    const kitDockerfile = `kits/${kitName}/Dockerfile`;
+    const kitJson = `kits/${kitName}/kit.json`;
+    const m = config.customManagers.find((x) => x.depNameTemplate === dep && patternMatches(x, kitDockerfile));
+    assert.ok(m, dep);
+    assert.ok(patternMatches(m, kitJson), `${dep} should match ${kitJson}`);
+    const [dfHit] = run(m, read(kitDockerfile));
+    const [jsonHit] = run(m, read(kitJson));
+    assert.ok(dfHit && jsonHit, dep);
+    assert.match(dfHit.currentValue, /^\d+\.\d+\.\d+$/);
+    assert.equal(dfHit.currentValue, jsonHit.currentValue, `${kitDockerfile} and ${kitJson} versions must match`);
+  }
+
+  const overlayMgr = config.customManagers.find((x) => x.datasourceTemplate === 'docker' && patternMatches(x, 'kits/claude/kit.json'));
+  assert.ok(overlayMgr, 'Kit overlay docker digest manager should cover kits/*/kit.json');
+  assert.ok(!patternMatches(overlayMgr, 'kits/_template/agent/kit.json'), 'overlay manager should ignore _template');
+  for (const kitName of ['claude', 'codex', 'cloudflare']) {
+    const [hit] = run(overlayMgr, read(`kits/${kitName}/kit.json`));
+    assert.ok(hit, `overlay digest hit for ${kitName}`);
+    assert.equal(hit.depName, `ghcr.io/valerid/dev-setup/kits/${kitName}`);
+    assert.match(hit.currentDigest, /^sha256:[0-9a-f]{64}$/);
+  }
+
+  assert.doesNotMatch(nodeDocker, /CLAUDE_CODE_VERSION|CODEX_VERSION|AGENT_KITS/, 'variants/node/Dockerfile must stay pure (no baked-in Agents)');
 });
 
 test('docker:pinDigests is enabled for Dockerfile base images', () => {

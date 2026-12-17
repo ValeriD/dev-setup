@@ -70,7 +70,18 @@ export function composeFiles(dcValue) {
   return Array.isArray(dcValue?.dockerComposeFile) ? dcValue.dockerComposeFile.filter((f) => typeof f === 'string') : [];
 }
 
-/** Resolve the dev container's image from devcontainer.json (`image` or `dockerComposeFile` + `service`). */
+/** Extract the final `FROM <image>` reference from a Dockerfile (skipping `scratch`). */
+export function readDockerfileFinalFrom(file) {
+  if (!existsSync(file)) return undefined;
+  let lastFrom;
+  for (const raw of readFileSync(file, 'utf8').split(/\r?\n/)) {
+    const m = raw.match(/^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)/i);
+    if (m && m[1].toLowerCase() !== 'scratch') lastFrom = m[1];
+  }
+  return lastFrom;
+}
+
+/** Resolve the dev container's image from devcontainer.json (`image` or `dockerComposeFile` + `service`, falling back to `.devcontainer/Dockerfile`). */
 export function resolveDevcontainerImage(project, dcValue) {
   if (typeof dcValue?.image === 'string') return { image: dcValue.image, source: '.devcontainer/devcontainer.json' };
   const files = composeFiles(dcValue);
@@ -79,6 +90,8 @@ export function resolveDevcontainerImage(project, dcValue) {
       const img = readComposeServiceImage(join(project, '.devcontainer', rel), dcValue.service);
       if (img !== undefined) return { image: img, source: `.devcontainer/${rel}` };
     }
+    const dockerfileImg = readDockerfileFinalFrom(join(project, '.devcontainer/Dockerfile'));
+    if (dockerfileImg !== undefined) return { image: dockerfileImg, source: '.devcontainer/Dockerfile' };
     return { image: undefined, source: `.devcontainer/${files[0]}` };
   }
   return { image: undefined, source: '.devcontainer/devcontainer.json' };

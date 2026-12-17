@@ -6,31 +6,51 @@
   "minimumReleaseAge": "7 days",
   "customManagers": [
     {
-      "description": "Claude Code version pinned in Dockerfile ARG and kits/claude/kit.json",
+      "description": "Claude Code version pinned in kits/claude/Dockerfile and kits/claude/kit.json",
       "customType": "regex",
-      "managerFilePatterns": ["/^variants/[^/]+/Dockerfile$/", "/^kits/claude/kit\\.json$/"],
+      "managerFilePatterns": ["/^kits/claude/Dockerfile$/", "/^kits/claude/kit\\.json$/"],
       "matchStrings": [
-        "ARG CLAUDE_CODE_VERSION=(?<currentValue>\\S+)",
+        "ARG VERSION=(?<currentValue>\\S+)",
         "\"version\"\\s*:\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
       ],
       "datasourceTemplate": "npm",
       "depNameTemplate": "@anthropic-ai/claude-code"
     },
     {
-      "description": "Codex version pinned in Dockerfile ARG and kits/codex/kit.json",
+      "description": "Codex version pinned in kits/codex/Dockerfile and kits/codex/kit.json",
       "customType": "regex",
-      "managerFilePatterns": ["/^variants/[^/]+/Dockerfile$/", "/^kits/codex/kit\\.json$/"],
+      "managerFilePatterns": ["/^kits/codex/Dockerfile$/", "/^kits/codex/kit\\.json$/"],
       "matchStrings": [
-        "ARG CODEX_VERSION=(?<currentValue>\\S+)",
+        "ARG VERSION=(?<currentValue>\\S+)",
         "\"version\"\\s*:\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
       ],
       "datasourceTemplate": "npm",
       "depNameTemplate": "@openai/codex"
     },
     {
+      "description": "Wrangler version pinned in kits/cloudflare/Dockerfile and kits/cloudflare/kit.json",
+      "customType": "regex",
+      "managerFilePatterns": ["/^kits/cloudflare/Dockerfile$/", "/^kits/cloudflare/kit\\.json$/"],
+      "matchStrings": [
+        "ARG VERSION=(?<currentValue>\\S+)",
+        "\"version\"\\s*:\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
+      "datasourceTemplate": "npm",
+      "depNameTemplate": "wrangler"
+    },
+    {
+      "description": "Kit overlay image digests in kits/*/kit.json",
+      "customType": "regex",
+      "managerFilePatterns": ["/^kits/(?!_)[^/]+/kit\\.json$/"],
+      "matchStrings": [
+        "\"overlay\"\\s*:\\s*\"(?<depName>ghcr\\.io/valerid/dev-setup/kits/[a-z0-9-]+):(?<currentValue>[^@\\s\"]+)@(?<currentDigest>sha256:[0-9a-f]{64})\""
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
       "description": "pnpm version pinned as a Dockerfile ARG",
       "customType": "regex",
-      "managerFilePatterns": ["/^variants/[^/]+/Dockerfile$/", "/^mcp-gateway/Dockerfile$/"],
+      "managerFilePatterns": ["/^variants/[^/]+/Dockerfile$/", "/^mcp-gateway/Dockerfile$/", "/^kits/cloudflare/Dockerfile$/", "/^extension-builder/Dockerfile$/"],
       "matchStrings": ["ARG PNPM_VERSION=(?<currentValue>\\S+)"],
       "datasourceTemplate": "npm",
       "depNameTemplate": "pnpm"

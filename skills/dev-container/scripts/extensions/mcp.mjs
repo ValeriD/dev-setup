@@ -16,7 +16,7 @@ const isMcp = (e) => e.kind === 'mcp' || e.kind === 'mcp-remote';
 
 /** Internal HTTP/SSE endpoint exposed by the mcp-gateway sidecar for a stdio server (ADR-0007). */
 export const gatewayMcpUrl = (name, gatewayUrl = DEFAULT_MCP_GATEWAY_URL) =>
-  `${String(gatewayUrl).replace(/\/+$/, '')}/mcp/${encodeURIComponent(name)}`;
+  `${String(gatewayUrl).replace(/\/+$/, '').replace(/\/mcp$/, '')}/mcp/${encodeURIComponent(name)}`;
 
 /** True when at least one stdio MCP server (`kind: "mcp"`) requires the mcp-gateway sidecar. */
 export const hasStdioMcp = (extensions) => extensions.some((e) => e.kind === 'mcp');
@@ -100,8 +100,8 @@ export function writeMcpConfig(extensions, { claudeMcp, codexConfig, gatewayUrl 
   if (mcp.length === 0) return { servers: [], gatewayServers: [] }; // touch nothing: no MCP, no config, no exclusive control
   const claude = renderClaudeMcp(extensions, gatewayUrl);
   const codex = renderCodexMcp(extensions, gatewayUrl);
-  if (Object.keys(claude.mcpServers).length) writeAtomic(claudeMcp, `${JSON.stringify(claude, null, 2)}\n`);
-  if (Object.keys(codex).length || (existsSync(codexConfig) && readFileSync(codexConfig, 'utf8').includes(BLOCK_BEGIN))) {
+  if (claudeMcp && Object.keys(claude.mcpServers).length) writeAtomic(claudeMcp, `${JSON.stringify(claude, null, 2)}\n`);
+  if (codexConfig && (Object.keys(codex).length || (existsSync(codexConfig) && readFileSync(codexConfig, 'utf8').includes(BLOCK_BEGIN)))) {
     writeAtomic(codexConfig, withCodexMcpBlock(existsSync(codexConfig) ? readFileSync(codexConfig, 'utf8') : '', codex));
   }
   const gw = renderMcpGatewayConfig(extensions);

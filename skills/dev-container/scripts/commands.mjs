@@ -45,8 +45,8 @@ const USAGE = `usage: dev-container.mjs <command> [args]
   render-template VARIANT DIR --image REF@sha256:... [--option NAME=VALUE]... [--replace]
                                                 --replace deletes an existing .devcontainer/ first (migrate)
   assemble VARIANT DIR --image REF@sha256:... [--kits LIST] [--agent-kits LIST] [--param KEY=VALUE]...
-           [--egress-proxy-image REF] [--mcp-gateway-image REF] [--github-repo OWNER/REPO] [--pat-env-var NAME]
-           [--git-base URL] [--gateway-url URL]
+           [--egress-proxy-image REF] [--mcp-gateway-image REF] [--extension-builder-image REF]
+           [--github-repo OWNER/REPO] [--pat-env-var NAME] [--gateway-url URL]
                                                 compose Variant + Kits + project extensions.json into .devcontainer/
   render-extensions DIR [--variant NAME] [--agent-kits LIST] [--git-base URL] [--gateway-url URL]
                                                 validate manifests, fetch pinned extensions on the host, and render
@@ -92,6 +92,7 @@ const COMMANDS = {
       param: { type: 'string', multiple: true },
       'egress-proxy-image': { type: 'string' },
       'mcp-gateway-image': { type: 'string' },
+      'extension-builder-image': { type: 'string' },
       'github-repo': { type: 'string' },
       'pat-env-var': { type: 'string' },
       'git-base': { type: 'string' },
@@ -220,9 +221,9 @@ function assemble([variant, dir], opts, { repo }) {
       params,
       egressProxyImage: opts['egress-proxy-image'],
       mcpGatewayImage: opts['mcp-gateway-image'],
+      extensionBuilderImage: opts['extension-builder-image'],
       githubRepo: opts['github-repo'],
       patEnvVar: opts['pat-env-var'],
-      gitBase: opts['git-base'],
       gatewayUrl: opts['gateway-url'],
     });
     return { doc };

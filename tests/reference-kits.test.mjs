@@ -83,6 +83,12 @@ test('kits/cloudflare/kit.json validates as a typed cli Kit with requiresVariant
   assert.deepEqual(mcp.agents, ['claude', 'codex']);
   assert.equal(mcp.source.npm, '@cloudflare/mcp-server-cloudflare');
   assert.match(mcp.source.version, EXACT_SEMVER, '@cloudflare/mcp-server-cloudflare version must be an exact pinned semver');
+
+  assert.ok(!existsSync(join(REPO, 'kits/cloudflare/feature')), 'kits/cloudflare/feature/ must be removed');
+  const cfDockerfile = readFileSync(join(REPO, 'kits/cloudflare/Dockerfile'), 'utf8');
+  assert.ok(cfDockerfile.includes(`ARG VERSION=${kit.version}`), 'kits/cloudflare/Dockerfile ARG VERSION must match kit.json');
+  assert.match(cfDockerfile, /--config\.node-linker=hoisted/);
+  assert.match(cfDockerfile, /^FROM scratch$/m);
 });
 
 test('assembleProject with real kits/playwright and kits/cloudflare auto-detects version, tracks overlays, isolates secrets without widening allowDomains, wires mcp-gateway, and removes cleanly', () => {
@@ -160,7 +166,7 @@ test('assembleProject with real kits/playwright and kits/cloudflare auto-detects
     assert.equal(devcontainer.remoteEnv.CLOUDFLARE_API_TOKEN, undefined);
 
     // egress-proxy.json: secrets[] adds injectRoute but does NOT auto-open allowDomains for upstream
-    const proxyCfg = JSON.parse(readFileSync(join(dcDir, 'generated/egress-proxy.json'), 'utf8'));
+    const proxyCfg = JSON.parse(readFileSync(join(dcDir, 'egress-proxy.json'), 'utf8'));
     assert.ok(!proxyCfg.allowDomains.includes('api.cloudflare.com'), 'secrets[].upstream must not be auto-added to allowDomains');
     assert.ok(
       proxyCfg.injectRoutes.some(
@@ -174,7 +180,7 @@ test('assembleProject with real kits/playwright and kits/cloudflare auto-detects
     );
 
     // mcp-gateway.json passes strict mcp-gateway config validator and forwards non-secret proxy/WS env vars
-    const gwRaw = JSON.parse(readFileSync(join(dcDir, 'generated/mcp-gateway.json'), 'utf8'));
+    const gwRaw = JSON.parse(readFileSync(join(dcDir, 'mcp-gateway.json'), 'utf8'));
     const gwValidated = validateGatewayConfig(gwRaw);
     assert.equal(gwValidated.servers.length, 2);
     const pwGw = gwValidated.servers.find((s) => s.name === 'playwright');
@@ -184,13 +190,17 @@ test('assembleProject with real kits/playwright and kits/cloudflare auto-detects
     assert.equal(cfGw?.source.npm, '@cloudflare/mcp-server-cloudflare');
     assert.deepEqual(cfGw?.env, ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_API_BASE_URL']);
 
-    // Claude & Codex configs route both MCP servers via http://mcp-gateway:8090/mcp/<name>
-    const claudeMcp = JSON.parse(readFileSync(join(dcDir, 'generated/claude/managed-mcp.json'), 'utf8'));
-    assert.equal(claudeMcp.mcpServers.playwright?.url, 'http://mcp-gateway:8090/mcp/playwright');
-    assert.equal(claudeMcp.mcpServers.cloudflare?.url, 'http://mcp-gateway:8090/mcp/cloudflare');
-    const codexToml = readFileSync(join(dcDir, 'generated/codex/config.toml'), 'utf8');
-    assert.match(codexToml, /http:\/\/mcp-gateway:8090\/mcp\/playwright/);
-    assert.match(codexToml, /http:\/\/mcp-gateway:8090\/mcp\/cloudflare/);
+    // extensions.resolved.json carries both MCP servers for build-time rendering; zero ./generated/ directory
+    assert.ok(!existsSync(join(dcDir, 'generated')), 'ADR-0009 assemble must not emit .devcontainer/generated/');
+    const resolvedExt = JSON.parse(readFileSync(join(dcDir, 'extensions.resolved.json'), 'utf8'));
+    assert.deepEqual(resolvedExt.agents, ['claude', 'codex']);
+    assert.equal(resolvedExt.gatewayUrl, 'http://mcp-gateway:8090');
+    assert.deepEqual(
+      resolvedExt.extensions.filter((e) => e.kind === 'mcp').map((e) => e.name).sort(),
+      ['cloudflare', 'playwright'],
+    );
+    const dockerfile = readFileSync(join(dcDir, 'Dockerfile'), 'utf8');
+    assert.match(dockerfile, /COPY --from=ghcr\.io\/valerid\/dev-setup\/kits\/cloudflare:/);
 
     // Removing both kits restores exact baseline (zero leftover features, sidecar, routes, or mcp-gateway.json)
     const removed = assembleProject({ ...common, kits: [] });

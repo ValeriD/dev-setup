@@ -1,12 +1,13 @@
 #!/bin/sh
-# Determines which Variant images, sidecar images, and Templates need testing
-# or publishing for the current GitHub Actions event.
+# Determines which Variant images, overlay Kits, sidecars, extension-builder,
+# and Templates need testing or publishing for the current GitHub Actions event.
 # Outputs JSON matrix arrays and boolean guards to stdout (and $GITHUB_OUTPUT).
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=${REPO_ROOT:-$(CDPATH= cd -- "${SCRIPT_DIR}/.." && pwd)}
 VARIANTS_DIR=${VARIANTS_DIR:-${REPO_ROOT}/variants}
+KITS_DIR=${KITS_DIR:-${REPO_ROOT}/kits}
 
 EVENT_NAME=${EVENT_NAME:-}
 REF=${REF:-}
@@ -77,6 +78,20 @@ if [ -n "$all_variants" ]; then
   all_variants=$(printf '%s\n' $all_variants | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')
 fi
 
+# Discover overlay Kits dynamically from <KITS_DIR>/*/Dockerfile (skipping _-prefixed dirs)
+all_kits=""
+for df in "${KITS_DIR}"/*/Dockerfile; do
+  [ -f "$df" ] || continue
+  k=$(basename "$(dirname "$df")")
+  case "$k" in
+    _*) continue ;;
+  esac
+  all_kits=$(add_unique "$k" "$all_kits")
+done
+if [ -n "$all_kits" ]; then
+  all_kits=$(printf '%s\n' $all_kits | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')
+fi
+
 # Discover sidecars dynamically from <REPO_ROOT>/{egress-proxy,mcp-gateway}/Dockerfile
 all_sidecars=""
 for s in egress-proxy mcp-gateway; do
@@ -84,6 +99,11 @@ for s in egress-proxy mcp-gateway; do
     all_sidecars=$(add_unique "$s" "$all_sidecars")
   fi
 done
+
+has_ext_builder=false
+if [ -f "${REPO_ROOT}/extension-builder/Dockerfile" ]; then
+  has_ext_builder=true
+fi
 
 everything=false
 files=""
@@ -128,13 +148,19 @@ esac
 img_variants=""
 tpl_variants=""
 tst_variants=""
+changed_kits=""
+tst_kits=""
 changed_sidecars=""
+changed_ext_builder=false
 
 if [ "$everything" = true ]; then
   img_variants=$all_variants
   tpl_variants=$all_variants
   tst_variants=$all_variants
+  changed_kits=$all_kits
+  tst_kits=$all_kits
   changed_sidecars=$all_sidecars
+  changed_ext_builder=$has_ext_builder
 else
   all_img=false
   all_tpl=false
@@ -146,7 +172,7 @@ else
   for f in $files; do
     [ -n "$f" ] || continue
     case "$f" in
-      base/*|extensions/*|kits/*|.dockerignore)
+      base/*|extensions/*|.dockerignore)
         all_img=true
         all_tst=true
         ;;
@@ -158,6 +184,21 @@ else
           tpl_variants=$(add_unique "$v" "$tpl_variants")
           tst_variants=$(add_unique "$v" "$tst_variants")
         fi
+        ;;
+      kits/*)
+        rest=${f#kits/}
+        k=${rest%%/*}
+        if in_list "$k" "$all_kits"; then
+          changed_kits=$(add_unique "$k" "$changed_kits")
+          tst_kits=$(add_unique "$k" "$tst_kits")
+        fi
+        ;;
+      extension-builder/*|skills/dev-container/scripts/extensions/*)
+        if [ "$has_ext_builder" = true ]; then
+          changed_ext_builder=true
+          all_tpl=true
+        fi
+        all_tst=true
         ;;
       templates/*)
         rest=${f#templates/}
@@ -176,6 +217,10 @@ else
         if [ "$s" = "egress-proxy" ]; then
           all_tpl=true
         fi
+        all_tst=true
+        ;;
+      scripts/check-kit-overlay.sh)
+        tst_kits=$all_kits
         all_tst=true
         ;;
       scripts/*|tests/*|skills/dev-container/*|.github/*|renovate.json|package.json)
@@ -199,6 +244,7 @@ else
 fi
 
 test_variants=$(filter_order "$all_variants" "$tst_variants")
+test_kits=$(filter_order "$all_kits" "$tst_kits")
 
 on_main=false
 if [ "$EVENT_NAME" != "pull_request" ] && [ "$REF" = "refs/heads/main" ]; then
@@ -208,10 +254,14 @@ fi
 publish_variants=""
 template_variants=""
 publish_sidecars=""
+publish_kits=""
+publish_extension_builder=false
 if [ "$on_main" = true ]; then
   publish_variants=$(filter_order "$all_variants" "$img_variants")
   template_variants=$(filter_order "$all_variants" "$tpl_variants")
   publish_sidecars=$(filter_order "$all_sidecars" "$changed_sidecars")
+  publish_kits=$(filter_order "$all_kits" "$changed_kits")
+  publish_extension_builder=$changed_ext_builder
 fi
 
 out=$(cat <<EOF
@@ -219,10 +269,15 @@ test_variants=$(to_json_array "$test_variants")
 publish_variants=$(to_json_array "$publish_variants")
 template_variants=$(to_json_array "$template_variants")
 publish_sidecars=$(to_json_array "$publish_sidecars")
+test_kits=$(to_json_array "$test_kits")
+publish_kits=$(to_json_array "$publish_kits")
 has_test_variants=$(has_items "$test_variants")
 has_publish_variants=$(has_items "$publish_variants")
 has_template_variants=$(has_items "$template_variants")
 has_publish_sidecars=$(has_items "$publish_sidecars")
+has_test_kits=$(has_items "$test_kits")
+has_publish_kits=$(has_items "$publish_kits")
+publish_extension_builder=${publish_extension_builder}
 EOF
 )
 

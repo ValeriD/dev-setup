@@ -28,10 +28,15 @@ function runChanges(env) {
     publish_variants: JSON.parse(out.publish_variants),
     template_variants: JSON.parse(out.template_variants),
     publish_sidecars: JSON.parse(out.publish_sidecars),
+    test_kits: JSON.parse(out.test_kits),
+    publish_kits: JSON.parse(out.publish_kits),
     has_test_variants: out.has_test_variants,
     has_publish_variants: out.has_publish_variants,
     has_template_variants: out.has_template_variants,
     has_publish_sidecars: out.has_publish_sidecars,
+    has_test_kits: out.has_test_kits,
+    has_publish_kits: out.has_publish_kits,
+    publish_extension_builder: out.publish_extension_builder,
   };
 }
 
@@ -59,10 +64,15 @@ test('docs-only change triggers no matrix jobs', () => {
     publish_variants: [],
     template_variants: [],
     publish_sidecars: [],
+    test_kits: [],
+    publish_kits: [],
     has_test_variants: 'false',
     has_publish_variants: 'false',
     has_template_variants: 'false',
     has_publish_sidecars: 'false',
+    has_test_kits: 'false',
+    has_publish_kits: 'false',
+    publish_extension_builder: 'false',
   });
 });
 
@@ -102,9 +112,9 @@ test('per-variant template-only change on main publishes only that template, not
   });
 });
 
-test('shared inputs (base/, kits/, .dockerignore, extensions/) trigger all variants', () => {
+test('shared inputs (base/, .dockerignore, extensions/) trigger all variants; single kit change only builds/publishes that kit', () => {
   withVariants(['node', 'python'], (variantsDir) => {
-    for (const file of ['base/install.sh', 'kits/claude/kit.json', '.dockerignore', 'extensions/base.json']) {
+    for (const file of ['base/install.sh', '.dockerignore', 'extensions/base.json']) {
       const r = runChanges({
         EVENT_NAME: 'push',
         REF: 'refs/heads/main',
@@ -116,6 +126,29 @@ test('shared inputs (base/, kits/, .dockerignore, extensions/) trigger all varia
       assert.deepEqual(r.template_variants, ['node', 'python'], file);
       assert.deepEqual(r.publish_sidecars, [], file);
     }
+
+    const kitChange = runChanges({
+      EVENT_NAME: 'push',
+      REF: 'refs/heads/main',
+      VARIANTS_DIR: variantsDir,
+      CHANGED_FILES: 'kits/claude/Dockerfile',
+    });
+    assert.deepEqual(kitChange.test_kits, ['claude']);
+    assert.deepEqual(kitChange.publish_kits, ['claude']);
+    assert.equal(kitChange.has_test_kits, 'true');
+    assert.equal(kitChange.has_publish_kits, 'true');
+    assert.deepEqual(kitChange.publish_variants, [], 'changing one Kit must not trigger Variant rebuilds');
+    assert.deepEqual(kitChange.test_variants, []);
+
+    const extBuilderChange = runChanges({
+      EVENT_NAME: 'push',
+      REF: 'refs/heads/main',
+      VARIANTS_DIR: variantsDir,
+      CHANGED_FILES: 'skills/dev-container/scripts/extensions/fetch.mjs',
+    });
+    assert.equal(extBuilderChange.publish_extension_builder, 'true');
+    assert.deepEqual(extBuilderChange.template_variants, ['node', 'python']);
+    assert.deepEqual(extBuilderChange.publish_variants, []);
   });
 });
 
@@ -196,9 +229,12 @@ test('schedule, workflow_dispatch, and missing/all-zero base treat everything as
       assert.equal(r.has_publish_sidecars, 'true');
     }
   });
-  // Default VARIANTS_DIR discovers real repo variants (at least node).
+  // Default VARIANTS_DIR discovers real repo variants (at least node) and overlay kits (skipping _template).
   const repoRun = runChanges({ EVENT_NAME: 'schedule', REF: 'refs/heads/main' });
   assert.ok(repoRun.test_variants.includes('node'));
+  assert.deepEqual(repoRun.test_kits, ['claude', 'cloudflare', 'codex']);
+  assert.deepEqual(repoRun.publish_kits, ['claude', 'cloudflare', 'codex']);
+  assert.equal(repoRun.publish_extension_builder, 'true');
 });
 
 test('writes outputs to GITHUB_OUTPUT when set', () => {

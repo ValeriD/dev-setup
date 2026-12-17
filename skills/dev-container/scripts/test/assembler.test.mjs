@@ -16,6 +16,8 @@ import {
   listKits,
   loadKit,
   mergeAssembly,
+  renderComposeYaml,
+  renderDevDockerfile,
   resolveKitParams,
   validateKit,
 } from '../assembler.mjs';
@@ -614,15 +616,25 @@ test('assembleProject omits mcp-gateway when zero stdio MCPs exist, adds Kits cl
   assert.deepEqual(baseRes.gatewayServers, []);
 
   const dcDir = join(proj, '.devcontainer');
+  assert.ok(existsSync(join(dcDir, 'Dockerfile')));
   assert.ok(existsSync(join(dcDir, 'docker-compose.yml')));
   assert.ok(existsSync(join(dcDir, 'devcontainer.json')));
-  assert.ok(existsSync(join(dcDir, 'generated/egress-proxy.json')));
-  assert.ok(!existsSync(join(dcDir, 'generated/mcp-gateway.json')), 'mcp-gateway.json must be omitted when zero stdio MCPs exist');
+  assert.ok(existsSync(join(dcDir, 'extensions.resolved.json')));
+  assert.ok(existsSync(join(dcDir, 'egress-proxy.json')));
+  assert.ok(!existsSync(join(dcDir, 'mcp-gateway.json')), 'mcp-gateway.json must be omitted when zero stdio MCPs exist');
+  assert.ok(!existsSync(join(dcDir, 'generated')), 'ADR-0009 assemble must not emit .devcontainer/generated/');
+  assert.ok(!existsSync(join(dcDir, 'features')), 'ADR-0009 assemble must not emit .devcontainer/features/');
 
   const baseCompose = readFileSync(join(dcDir, 'docker-compose.yml'), 'utf8');
   assert.doesNotMatch(baseCompose, /mcp-gateway/, 'docker-compose.yml must omit mcp-gateway service when zero stdio MCPs exist');
+  assert.doesNotMatch(baseCompose, /\.\/generated\//, 'docker-compose.yml must not reference ./generated/');
+  assert.doesNotMatch(baseCompose, /git_pat/, 'public-only assembly must omit build.secrets and top-level secrets');
   assert.match(baseCompose, /sandbox-net:/);
   assert.match(baseCompose, /internal: true/);
+
+  const baseDockerfile = readFileSync(join(dcDir, 'Dockerfile'), 'utf8');
+  assert.match(baseDockerfile, /^# syntax=docker\/dockerfile:1\.7\n/);
+  assert.doesNotMatch(baseDockerfile, /git_pat/, 'public-only Dockerfile must omit --mount=type=secret,id=git_pat');
 
   const baselineSnapshot = snapshotTree(dcDir);
 
@@ -652,23 +664,24 @@ test('assembleProject omits mcp-gateway when zero stdio MCPs exist, adds Kits cl
   assert.equal(kitsDevcontainer.features, undefined);
   assert.equal(kitsDevcontainer.remoteEnv.CLOUDFLARE_API_TOKEN, undefined, 'INV-3: real secret must never be in devcontainer.json remoteEnv');
 
-  const kitsProxy = JSON.parse(readFileSync(join(dcDir, 'generated/egress-proxy.json'), 'utf8'));
+  const kitsProxy = JSON.parse(readFileSync(join(dcDir, 'egress-proxy.json'), 'utf8'));
   assert.ok(!kitsProxy.allowDomains.includes('api.cloudflare.com'), 'secrets[].upstream must not be auto-added to allowDomains');
   assert.ok(kitsProxy.injectRoutes.some((r) => r.id === 'github'));
   assert.ok(kitsProxy.injectRoutes.some((r) => r.id === 'cloudflare' && r.auth.tokenEnv === 'CLOUDFLARE_API_TOKEN'));
 
-  assert.ok(existsSync(join(dcDir, 'generated/mcp-gateway.json')));
-  const gwCfg = JSON.parse(readFileSync(join(dcDir, 'generated/mcp-gateway.json'), 'utf8'));
+  assert.ok(existsSync(join(dcDir, 'mcp-gateway.json')));
+  const gwCfg = JSON.parse(readFileSync(join(dcDir, 'mcp-gateway.json'), 'utf8'));
   assert.deepEqual(gwCfg.servers, [{ name: 'playwright', source: { npm: '@playwright/mcp', version: '0.0.28' } }]);
-  assert.ok(existsSync(join(dcDir, 'generated/claude/.claude/skills/cf-workers/SKILL.md')));
-  assert.ok(existsSync(join(dcDir, 'generated/codex/skills/cf-workers/SKILL.md')));
+  const resolvedExt = JSON.parse(readFileSync(join(dcDir, 'extensions.resolved.json'), 'utf8'));
+  assert.ok(resolvedExt.extensions.some((e) => e.kind === 'skill' && e.name === 'cf-workers'));
 
   // Phase C: Remove playwright and cloudflare -> exact clean diff back to baseline!
   const removed = assembleProject({ ...common, kits: [] });
   assert.equal(removed.ok, true);
   assert.equal(removed.hasGateway, false);
-  assert.ok(!existsSync(join(dcDir, 'generated/mcp-gateway.json')), 'stale mcp-gateway.json must be removed');
-  assert.ok(!existsSync(join(dcDir, 'generated/claude/.claude/skills/cf-workers')), 'stale kit skill must be removed');
+  assert.ok(!existsSync(join(dcDir, 'mcp-gateway.json')), 'stale mcp-gateway.json must be removed');
+  const resolvedAfterRemove = JSON.parse(readFileSync(join(dcDir, 'extensions.resolved.json'), 'utf8'));
+  assert.ok(!resolvedAfterRemove.extensions.some((e) => e.name === 'cf-workers'), 'stale kit skill must be removed');
 
   const afterRemoveSnapshot = snapshotTree(dcDir);
   assert.deepEqual(afterRemoveSnapshot, baselineSnapshot, 'removing Kits must leave zero leftover sidecars, egress domains, secret routes, env vars, features, or extensions');
@@ -705,9 +718,13 @@ test('dev-container assemble CLI subcommand works end-to-end and fails closed on
   assert.match(compose, /claude-login:/);
   assert.doesNotMatch(compose, /codex-login:/, 'claude-only assembly must omit codex-login volume');
 
-  const proxy = JSON.parse(readFileSync(join(proj, '.devcontainer/generated/egress-proxy.json'), 'utf8'));
+  const proxy = JSON.parse(readFileSync(join(proj, '.devcontainer/egress-proxy.json'), 'utf8'));
   assert.ok(proxy.allowDomains.includes('anthropic.com'));
   assert.ok(!proxy.allowDomains.includes('openai.com'));
+
+  const dockerfile = readFileSync(join(proj, '.devcontainer/Dockerfile'), 'utf8');
+  assert.match(dockerfile, /kits\/claude:/);
+  assert.doesNotMatch(dockerfile, /kits\/codex:/, 'claude-only Dockerfile must omit codex overlay');
 
   // Unknown kit fails closed with non-zero exit code
   const bad = await run([
@@ -719,4 +736,94 @@ test('dev-container assemble CLI subcommand works end-to-end and fails closed on
   assert.equal(bad.code, 1);
   assert.equal(bad.doc.ok, false);
   assert.ok(bad.doc.problems?.some((p) => /unknown kit "nonexistent-kit"/i.test(p)), JSON.stringify(bad.doc));
+});
+
+// ---------- 6. ADR-0009 Dockerfile rendering, conditional git_pat, legacy cleanup, zero host git ----------
+
+test('renderDevDockerfile and compose-render emit conditional git_pat secrets and assembleProject runs with zero host git', () => {
+  const extBuilderImg = `ghcr.io/valerid/dev-setup/extension-builder@sha256:${'d'.repeat(64)}`;
+  const claudeOverlay = `ghcr.io/valerid/dev-setup/kits/claude:2.1.310@sha256:${'e'.repeat(64)}`;
+  const cfOverlay = `ghcr.io/valerid/dev-setup/kits/cloudflare:4.171.0@sha256:${'f'.repeat(64)}`;
+
+  const basePlan = {
+    variant: 'node',
+    variantUser: 'node',
+    devImage: DEV_IMAGE,
+    egressProxyImage: PROXY_IMAGE,
+    extensionBuilderImage: extBuilderImg,
+    patEnvVar: 'CUSTOM_PAT',
+    activeAgents: ['claude'],
+    overlays: [
+      { name: 'claude', type: 'agent', image: claudeOverlay, policyPath: '/etc/dev-setup/kits/claude/managed-settings.json' },
+      { name: 'cloudflare', type: 'cli', image: cfOverlay },
+    ],
+    sidecars: [],
+    injectRoutes: [],
+    egressProxyEnv: {},
+    devEnv: { HTTPS_PROXY: 'http://egress-proxy:3128' },
+    loginVolumes: [{ name: 'claude-login', containerPath: '/home/node/.claude' }],
+    allowDomains: [],
+    hasGateway: false,
+    hasPrivateExtensions: false,
+  };
+
+  const publicDf = renderDevDockerfile(basePlan);
+  const publicCompose = renderComposeYaml(basePlan);
+  assert.match(publicDf, /^# syntax=docker\/dockerfile:1\.7\n/);
+  assert.ok(publicDf.indexOf(`FROM ${extBuilderImg} AS ext-builder`) < publicDf.indexOf(`FROM ${DEV_IMAGE}`));
+  assert.ok(publicDf.includes(`COPY --from=${claudeOverlay} /etc/dev-setup/kits/ /etc/dev-setup/kits/`));
+  assert.ok(!publicDf.includes(`COPY --from=${cfOverlay} /etc/dev-setup/kits/`), 'only agent overlays copy /etc/dev-setup/kits/');
+  assert.ok(publicDf.includes(`COPY --from=${claudeOverlay} / /`));
+  assert.ok(publicDf.includes(`COPY --from=${cfOverlay} / /`));
+  assert.ok(publicDf.includes('COPY --from=ext-builder /out/ /'));
+  assert.ok(publicDf.includes('RUN mkdir -p /home/node/.claude && chown node:node /home/node/.claude'));
+  assert.doesNotMatch(publicDf, /git_pat/);
+  assert.doesNotMatch(publicCompose, /git_pat/);
+
+  const privatePlan = { ...basePlan, hasPrivateExtensions: true, loginVolumes: [] };
+  const privateDf = renderDevDockerfile(privatePlan);
+  const privateCompose = renderComposeYaml(privatePlan);
+  assert.match(privateDf, /--mount=type=secret,id=git_pat,required=false/);
+  assert.match(privateDf, /--git-pat-file \/run\/secrets\/git_pat/);
+  assert.doesNotMatch(privateDf, /mkdir -p/, 'empty loginVolumes omits mkdir/chown RUN line');
+  assert.match(privateCompose, /secrets:\s*\n\s+- git_pat/);
+  assert.match(privateCompose, /\nsecrets:\s*\n\s+git_pat:\s*\n\s+environment: CUSTOM_PAT/);
+
+  // assembleProject cleans legacy generated/ and features/ and never invokes host git even for unreachable repos
+  const proj = mkdtempSync(join(root, 'private-nogit-'));
+  mkdirSync(join(proj, '.devcontainer/generated/claude'), { recursive: true });
+  mkdirSync(join(proj, '.devcontainer/features/cloudflare'), { recursive: true });
+  writeFileSync(join(proj, '.devcontainer/generated/claude/stale.txt'), 'stale');
+  writeFileSync(join(proj, '.devcontainer/features/cloudflare/stale.txt'), 'stale');
+  writeFileSync(
+    join(proj, '.devcontainer/extensions.json'),
+    JSON.stringify({
+      extensions: [
+        {
+          kind: 'skill',
+          name: 'corp-skill',
+          agents: ['claude'],
+          private: true,
+          source: { github: 'unreachable-org/private-skills', path: 'skills/corp', sha: 'a'.repeat(40) },
+        },
+      ],
+    }),
+  );
+
+  const assembled = assembleProject({
+    repo: REPO,
+    variant: 'node',
+    projectDir: proj,
+    image: DEV_IMAGE,
+    egressProxyImage: PROXY_IMAGE,
+    extensionBuilderImage: extBuilderImg,
+    agentKits: ['claude'],
+    patEnvVar: 'MY_GH_PAT',
+  });
+  assert.equal(assembled.ok, true);
+  assert.equal(assembled.hasPrivateExtensions, true);
+  assert.ok(!existsSync(join(proj, '.devcontainer/generated')), 'legacy generated/ must be removed');
+  assert.ok(!existsSync(join(proj, '.devcontainer/features')), 'legacy features/ must be removed');
+  assert.match(readFileSync(join(proj, '.devcontainer/Dockerfile'), 'utf8'), /--mount=type=secret,id=git_pat,required=false/);
+  assert.match(readFileSync(join(proj, '.devcontainer/docker-compose.yml'), 'utf8'), /environment: MY_GH_PAT/);
 });
