@@ -33,6 +33,8 @@ function snapshotTree(dir, prefix = '') {
   return out;
 }
 
+const EXT_BUILDER_IMAGE = `ghcr.io/valerid/dev-setup/extension-builder@sha256:${'d'.repeat(64)}`;
+
 test('kits/playwright/kit.json validates as a typed service Kit with exact pins and sandbox-net hardening', () => {
   const kit = loadKit(REPO, 'playwright');
   assert.equal(kit.name, 'playwright');
@@ -106,6 +108,7 @@ test('assembleProject with real kits/playwright and kits/cloudflare auto-detects
       image: DEV_IMAGE,
       egressProxyImage: PROXY_IMAGE,
       mcpGatewayImage: GATEWAY_IMAGE,
+      extensionBuilderImage: EXT_BUILDER_IMAGE,
       githubRepo: 'ValeriD/demo-app',
     };
 
@@ -223,6 +226,7 @@ test('kits/playwright fails closed when @playwright/test is floating or missing 
       image: DEV_IMAGE,
       egressProxyImage: PROXY_IMAGE,
       mcpGatewayImage: GATEWAY_IMAGE,
+      extensionBuilderImage: EXT_BUILDER_IMAGE,
       kits: ['playwright'],
     };
 
@@ -252,6 +256,7 @@ test('dev-container assemble CLI wires real playwright + cloudflare Kits end-to-
         '--image', DEV_IMAGE,
         '--egress-proxy-image', PROXY_IMAGE,
         '--mcp-gateway-image', GATEWAY_IMAGE,
+        '--extension-builder-image', EXT_BUILDER_IMAGE,
         '--kits', 'playwright,cloudflare',
         '--github-repo', 'ValeriD/demo-app',
       ],

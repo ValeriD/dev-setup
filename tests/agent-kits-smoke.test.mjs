@@ -13,8 +13,12 @@ import { run as runSkill } from '../skills/dev-container/scripts/commands.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DUMMY_DIGEST = 'sha256:' + 'a'.repeat(64);
-const DEV_IMAGE = process.env.DEV_SETUP_CLAUDE_ONLY_IMAGE || 'dev-setup-node:claude-only-smoke';
+const DEV_IMAGE = process.env.DEV_SETUP_TEST_IMAGE || 'dev-setup-node:pure-smoke';
 const PROXY_IMAGE = process.env.DEV_SETUP_EGRESS_PROXY_IMAGE || 'dev-setup-egress-proxy:smoke';
+const EXT_BUILDER_IMAGE = process.env.DEV_SETUP_EXT_BUILDER_IMAGE || 'dev-setup-extension-builder:smoke';
+const CLAUDE_KIT_IMAGE = process.env.DEV_SETUP_CLAUDE_KIT_IMAGE || 'dev-setup-kit-claude:smoke';
+const DUMMY_PROXY_DIGEST = `ghcr.io/valerid/dev-setup/egress-proxy@sha256:${'b'.repeat(64)}`;
+const DUMMY_BUILDER_DIGEST = `ghcr.io/valerid/dev-setup/extension-builder@sha256:${'d'.repeat(64)}`;
 const PROJECT_NAME = `devsetup-agentkits-${process.pid}`;
 
 function sh(cmd, args, opts = {}) {
@@ -58,14 +62,15 @@ before(async () => {
   if (!process.env.DEV_SETUP_EGRESS_PROXY_IMAGE) {
     must('docker', ['build', '-t', PROXY_IMAGE, join(REPO, 'egress-proxy')]);
   }
-  if (!process.env.DEV_SETUP_CLAUDE_ONLY_IMAGE) {
-    must('docker', [
-      'build',
-      '--build-arg', 'AGENT_KITS=claude',
-      '-t', DEV_IMAGE,
-      '-f', join(REPO, 'variants/node/Dockerfile'),
-      REPO,
-    ]);
+  if (!process.env.DEV_SETUP_TEST_IMAGE) {
+    must('docker', ['build', '-t', DEV_IMAGE, '-f', join(REPO, 'variants/node/Dockerfile'), REPO]);
+  }
+  if (!process.env.DEV_SETUP_EXT_BUILDER_IMAGE) {
+    must('docker', ['build', '-t', EXT_BUILDER_IMAGE, '-f', join(REPO, 'extension-builder/Dockerfile'), REPO]);
+  }
+  if (!process.env.DEV_SETUP_CLAUDE_KIT_IMAGE) {
+    must('docker', ['build', '-t', CLAUDE_KIT_IMAGE, join(REPO, 'kits/claude')]);
+    must('sh', [join(REPO, 'scripts/check-kit-overlay.sh'), CLAUDE_KIT_IMAGE, 'claude']);
   }
 
   projectDir = mkdtempSync(join(tmpdir(), 'dev-setup-claude-only-'));
@@ -73,34 +78,36 @@ before(async () => {
   mkdirSync(join(projectDir, '.git/hooks'), { recursive: true });
   mkdirSync(join(projectDir, '.vscode'), { recursive: true });
 
-  const tpl = await runSkill(
+  const assembled = await runSkill(
     [
-      'render-template', 'node', projectDir,
+      'assemble', 'node', projectDir,
       '--image', `ghcr.io/valerid/dev-setup/node@${DUMMY_DIGEST}`,
-      '--option', `egressProxyImage=${PROXY_IMAGE}`,
-      '--option', 'githubRepo=ValeriD/demo-repo',
+      '--egress-proxy-image', DUMMY_PROXY_DIGEST,
+      '--extension-builder-image', DUMMY_BUILDER_DIGEST,
+      '--agent-kits', 'claude',
+      '--github-repo', 'ValeriD/demo-repo',
     ],
     { repo: REPO },
   );
-  assert.equal(tpl.code, 0, JSON.stringify(tpl.doc));
+  assert.equal(assembled.code, 0, JSON.stringify(assembled.doc));
 
-  // Render extensions for Claude-only project (no Codex egress domains).
-  const rendered = await runSkill(
-    ['render-extensions', projectDir, '--agent-kits', 'claude'],
-    { repo: REPO },
+  const claudeKit = JSON.parse(readFileSync(join(REPO, 'kits/claude/kit.json'), 'utf8'));
+  const dockerfilePath = join(projectDir, '.devcontainer/Dockerfile');
+  writeFileSync(
+    dockerfilePath,
+    readFileSync(dockerfilePath, 'utf8')
+      .replaceAll(`ghcr.io/valerid/dev-setup/node@${DUMMY_DIGEST}`, DEV_IMAGE)
+      .replaceAll(DUMMY_BUILDER_DIGEST, EXT_BUILDER_IMAGE)
+      .replaceAll(claudeKit.overlay, CLAUDE_KIT_IMAGE),
   );
-  assert.equal(rendered.code, 0, JSON.stringify(rendered.doc));
 
   composeFile = join(projectDir, '.devcontainer/docker-compose.yml');
-  const codexLine = /(?:generated\/codex:\/etc\/codex:ro|codex-login:\/home\/node\/\.codex|^\s*codex-login:\s*$)/;
-  const composeText = readFileSync(composeFile, 'utf8')
-    .replace(`ghcr.io/valerid/dev-setup/node@${DUMMY_DIGEST}`, DEV_IMAGE)
-    .split('\n')
-    .filter((line) => !codexLine.test(line))
-    .join('\n');
-  writeFileSync(composeFile, composeText);
+  writeFileSync(
+    composeFile,
+    readFileSync(composeFile, 'utf8').replaceAll(DUMMY_PROXY_DIGEST, PROXY_IMAGE),
+  );
 
-  const up = compose(['up', '-d', '--wait']);
+  const up = compose(['up', '-d', '--build', '--wait']);
   if (up.code !== 0) {
     const logs = compose(['logs', 'egress-proxy']);
     assert.equal(up.code, 0, `compose up failed\nstdout: ${up.out}\nstderr: ${up.err}\negress-proxy logs:\n${logs.out}${logs.err}`);
@@ -175,4 +182,22 @@ test('slim base hardening holds: non-root node user, zero setuid/setgid binaries
     devOk('git config --global --get url.http://egress-proxy:8080/github/.insteadOf').trim(),
     'https://github.com/',
   );
+});
+
+test('claude overlay runs on Node-free debian:bookworm-slim and bare variants/node ships zero Agents', () => {
+  assert.notEqual(sh('docker', ['run', '--rm', DEV_IMAGE, 'sh', '-c', 'command -v claude || command -v codex']).code, 0);
+  const probeDir = mkdtempSync(join(tmpdir(), 'dev-setup-nonode-'));
+  const probeTag = `dev-setup-claude-nonode:${process.pid}`;
+  try {
+    writeFileSync(
+      join(probeDir, 'Dockerfile'),
+      `FROM debian:bookworm-slim\nCOPY --from=${CLAUDE_KIT_IMAGE} / /\n`,
+    );
+    must('docker', ['build', '-t', probeTag, probeDir]);
+    const out = must('docker', ['run', '--rm', probeTag, 'claude', '--version']);
+    assert.match(out, /\d+\.\d+\.\d+/);
+  } finally {
+    sh('docker', ['rmi', '-f', probeTag]);
+    rmSync(probeDir, { recursive: true, force: true });
+  }
 });

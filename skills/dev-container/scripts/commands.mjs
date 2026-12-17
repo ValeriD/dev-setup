@@ -4,18 +4,16 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { ManifestError, normalizeWorldReadable, renderHostExtensions, schema } from './extensions/index.mjs';
-import { assembleProject, DEFAULT_AGENT_KITS, loadKit } from './assembler.mjs';
+import { ManifestError, normalizeWorldReadable, schema } from './extensions/index.mjs';
+import { assembleProject } from './assembler.mjs';
 import { COSIGN_IMAGE, DEVCONTAINER_CLI } from './docker.mjs';
 import { UsageError } from './errors.mjs';
-import { pinnedImage } from './image-layers.mjs';
 import { inspect } from './inspect.mjs';
-import { readJson } from './manifests.mjs';
 import { planDisallow, planRemove, planRemovePreset, planRemoveSecret, presets } from './plans.mjs';
 import {
-  defaultVscodeSettings, firstLockfile, frozenInstall, importLockfile, listVariants, LOCKFILES,
+  defaultVscodeSettings, firstLockfile, frozenInstall, importLockfile, LOCKFILES,
   PLACEHOLDER, projectFacts, requireVariant, resolveTarget, templateManifest, up, validate,
-  variantOfImage, variants, VSCODE_SETTINGS, vscodeSettings,
+  variants, VSCODE_SETTINGS, vscodeSettings,
 } from './project.mjs';
 import { DIGEST_REF, IMAGE_LABELS, imageChanges, imageDigest, imageLabels, SIGNER, verifyImage } from './registry.mjs';
 import { status } from './status.mjs';
@@ -48,9 +46,6 @@ const USAGE = `usage: dev-container.mjs <command> [args]
            [--egress-proxy-image REF] [--mcp-gateway-image REF] [--extension-builder-image REF]
            [--github-repo OWNER/REPO] [--pat-env-var NAME] [--gateway-url URL]
                                                 compose Variant + Kits + project extensions.json into .devcontainer/
-  render-extensions DIR [--variant NAME] [--agent-kits LIST] [--git-base URL] [--gateway-url URL]
-                                                validate manifests, fetch pinned extensions on the host, and render
-                                                .devcontainer/generated/ for read-only mounting into the sandbox
   validate DIR                                  check .devcontainer/devcontainer.json and extensions.json
                                                 (incl. a remoteEnv \${localEnv:…} entry for every named secret)
   presets [--name NAME]                         list Presets (presets/*.json) with descriptions and problems
@@ -95,12 +90,10 @@ const COMMANDS = {
       'extension-builder-image': { type: 'string' },
       'github-repo': { type: 'string' },
       'pat-env-var': { type: 'string' },
-      'git-base': { type: 'string' },
       'gateway-url': { type: 'string' },
     },
     fn: assemble,
   },
-  'render-extensions': { positionals: 1, options: { variant: { type: 'string' }, 'agent-kits': { type: 'string' }, 'git-base': { type: 'string' }, 'gateway-url': { type: 'string' } }, fn: renderExtensions },
   validate: { positionals: 1, options: {}, fn: validate },
   presets: { positionals: 0, options: { name: { type: 'string' } }, fn: presets },
   'plan-remove-preset': { positionals: 2, options: {}, fn: planRemovePreset },
@@ -230,71 +223,6 @@ function assemble([variant, dir], opts, { repo }) {
   } catch (err) {
     if (err instanceof ManifestError) {
       return { doc: { ok: false, dir: resolve(dir), variant, problems: err.problems }, code: 1 };
-    }
-    throw err;
-  }
-}
-
-function loadAgentKitEgress(repo, agentKitsOpt) {
-  const names = agentKitsOpt === undefined ? DEFAULT_AGENT_KITS : parseCsvList(agentKitsOpt);
-  const egress = [];
-  for (const name of names) {
-    let kit;
-    try {
-      kit = loadKit(repo, name);
-    } catch (err) {
-      throw new UsageError(`unknown agent kit: ${JSON.stringify(name)} (${err.message})`);
-    }
-    egress.push(...(kit.egress ?? []));
-  }
-  return { agentKits: names, extraEgress: [...new Set(egress)] };
-}
-
-function renderExtensions([dir], { variant: explicitVariant, 'agent-kits': agentKitsOpt, 'git-base': gitBase, 'gateway-url': gatewayUrl }, { repo }) {
-  const project = resolve(dir);
-  if (!existsSync(project) || !statSync(project).isDirectory()) throw new Error(`${project} is not a directory`);
-  const projectManifest = join(project, '.devcontainer/extensions.json');
-  if (!existsSync(projectManifest)) {
-    return { doc: { ok: false, dir: project, error: `${projectManifest} (Extension Manifest) is missing` } };
-  }
-
-  let variant = explicitVariant ?? variantOfImage(repo, pinnedImage(project));
-  if (!variant) {
-    throw new UsageError(`cannot determine Variant for ${project}; pass --variant <name> (known: ${listVariants(repo).map((v) => v.name).join(', ')})`);
-  }
-  requireVariant(repo, variant);
-  const { agentKits, extraEgress } = loadAgentKitEgress(repo, agentKitsOpt);
-
-  const outDir = join(project, '.devcontainer/generated');
-  const existingProxyFile = join(outDir, 'egress-proxy.json');
-  let egressProxyBase;
-  if (existsSync(existingProxyFile)) {
-    const read = readJson(existingProxyFile);
-    if (read.error) return { doc: { ok: false, dir: project, variant, error: `${existingProxyFile}: ${read.error}` } };
-    egressProxyBase = read.value;
-  }
-
-  const manifests = [
-    join(repo, 'extensions/base.json'),
-    join(repo, 'variants', variant, 'extensions.json'),
-    projectManifest,
-  ];
-  try {
-    const result = renderHostExtensions({
-      manifests,
-      outDir,
-      claudePolicy: join(repo, 'kits/claude/managed-settings.json'),
-      codexConfigBase: join(repo, 'kits/codex/config.toml'),
-      egressProxyBase,
-      agents: agentKits,
-      extraEgress,
-      ...(gatewayUrl ? { gatewayUrl } : {}),
-      ...(gitBase ? { gitBase } : {}),
-    });
-    return { doc: { ok: true, dir: project, variant, agentKits, outDir, ...result } };
-  } catch (err) {
-    if (err instanceof ManifestError) {
-      return { doc: { ok: false, dir: project, variant, problems: err.problems } };
     }
     throw err;
   }

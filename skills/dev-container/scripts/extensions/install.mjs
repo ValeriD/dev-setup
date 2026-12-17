@@ -1,4 +1,4 @@
-// Host-side layer merge and `.devcontainer/generated/` rendering (ADR-0006, ADR-0007).
+// Layer merge and build-time extension rendering for `extension-builder` (ADR-0006, ADR-0007, ADR-0009).
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { basename, join, dirname } from 'node:path';
 import { AGENTS, assertValidManifest, describeEntry, ManifestError } from './validate.mjs';

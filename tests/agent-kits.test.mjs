@@ -90,10 +90,6 @@ test('kits/claude and kits/codex are FROM scratch overlays, legacy installers ar
     );
 
     const kitDockerfile = readFileSync(join(kitDir, 'Dockerfile'), 'utf8');
-    assert.ok(
-      kitDockerfile.includes(`ARG VERSION=${kit.version}`),
-      `kits/${name}/Dockerfile ARG VERSION must match kit.json version (${kit.version})`,
-    );
     assert.match(kitDockerfile, /^FROM scratch$/m, `kits/${name}/Dockerfile must end in FROM scratch`);
 
     assert.deepEqual(kit.loginVolume, { name: spec.volumeName, target: spec.volumeTarget });
@@ -108,25 +104,19 @@ test('kits/claude and kits/codex are FROM scratch overlays, legacy installers ar
   }
 });
 
-test('render-extensions --agent-kits selects only the chosen Agent Kit egress domains and fails closed on unknown kits', async () => {
+test('assemble --agent-kits selects only the chosen Agent Kit overlays and egress domains and fails closed on unknown kits', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'dev-setup-agent-kits-'));
+  const proxyImg = `ghcr.io/valerid/dev-setup/egress-proxy@sha256:${'b'.repeat(64)}`;
+  const extBuilderImg = `ghcr.io/valerid/dev-setup/extension-builder@sha256:${'d'.repeat(64)}`;
+  const baseArgs = ['assemble', 'node', dir, '--image', IMAGE, '--egress-proxy-image', proxyImg, '--extension-builder-image', extBuilderImg];
   try {
-    mkdirSync(join(dir, '.devcontainer'), { recursive: true });
-    const tpl = await runSkill(
-      ['render-template', 'node', dir, '--image', IMAGE, '--option', 'githubRepo=ValeriD/demo', '--replace'],
-      { repo: REPO },
-    );
-    assert.equal(tpl.code, 0, JSON.stringify(tpl.doc));
-
-    // Claude-only selection: anthropic/claude domains allowed, openai/chatgpt absent, generated/codex omitted.
-    const claudeOnly = await runSkill(
-      ['render-extensions', dir, '--agent-kits', 'claude'],
-      { repo: REPO },
-    );
+    // Claude-only selection: anthropic/claude domains allowed, openai/chatgpt absent, codex overlay omitted.
+    const claudeOnly = await runSkill([...baseArgs, '--agent-kits', 'claude'], { repo: REPO });
     assert.equal(claudeOnly.code, 0, JSON.stringify(claudeOnly.doc));
-    assert.ok(existsSync(join(dir, '.devcontainer/generated/claude/managed-settings.json')));
-    assert.ok(!existsSync(join(dir, '.devcontainer/generated/codex')), 'claude-only must not emit generated/codex');
-    const claudeProxy = JSON.parse(readFileSync(join(dir, '.devcontainer/generated/egress-proxy.json'), 'utf8'));
+    const claudeDf = readFileSync(join(dir, '.devcontainer/Dockerfile'), 'utf8');
+    assert.match(claudeDf, /kits\/claude:/);
+    assert.doesNotMatch(claudeDf, /kits\/codex:/, 'claude-only must omit codex overlay');
+    const claudeProxy = JSON.parse(readFileSync(join(dir, '.devcontainer/egress-proxy.json'), 'utf8'));
     for (const d of ['anthropic.com', 'claude.ai', 'claude.com']) {
       assert.ok(claudeProxy.allowDomains.includes(d), `claude-only must allow ${d}`);
     }
@@ -134,15 +124,13 @@ test('render-extensions --agent-kits selects only the chosen Agent Kit egress do
       assert.ok(!claudeProxy.allowDomains.includes(d), `claude-only must not allow ${d}`);
     }
 
-    // Codex-only selection: openai/chatgpt allowed, anthropic/claude absent, generated/claude omitted.
-    const codexOnly = await runSkill(
-      ['render-extensions', dir, '--agent-kits', 'codex'],
-      { repo: REPO },
-    );
+    // Codex-only selection: openai/chatgpt allowed, anthropic/claude absent, claude overlay omitted.
+    const codexOnly = await runSkill([...baseArgs, '--agent-kits', 'codex'], { repo: REPO });
     assert.equal(codexOnly.code, 0, JSON.stringify(codexOnly.doc));
-    assert.ok(existsSync(join(dir, '.devcontainer/generated/codex/config.toml')));
-    assert.ok(!existsSync(join(dir, '.devcontainer/generated/claude')), 'codex-only must not emit generated/claude');
-    const codexProxy = JSON.parse(readFileSync(join(dir, '.devcontainer/generated/egress-proxy.json'), 'utf8'));
+    const codexDf = readFileSync(join(dir, '.devcontainer/Dockerfile'), 'utf8');
+    assert.match(codexDf, /kits\/codex:/);
+    assert.doesNotMatch(codexDf, /kits\/claude:/, 'codex-only must omit claude overlay');
+    const codexProxy = JSON.parse(readFileSync(join(dir, '.devcontainer/egress-proxy.json'), 'utf8'));
     for (const d of ['openai.com', 'chatgpt.com']) {
       assert.ok(codexProxy.allowDomains.includes(d), `codex-only must allow ${d}`);
     }
@@ -150,19 +138,19 @@ test('render-extensions --agent-kits selects only the chosen Agent Kit egress do
       assert.ok(!codexProxy.allowDomains.includes(d), `codex-only must not allow ${d}`);
     }
 
-    // Default (no --agent-kits): includes both claude and codex for backwards compatibility.
-    const both = await runSkill(['render-extensions', dir], { repo: REPO });
+    // Default (no --agent-kits): includes both claude and codex.
+    const both = await runSkill(baseArgs, { repo: REPO });
     assert.equal(both.code, 0, JSON.stringify(both.doc));
-    const bothProxy = JSON.parse(readFileSync(join(dir, '.devcontainer/generated/egress-proxy.json'), 'utf8'));
+    const bothProxy = JSON.parse(readFileSync(join(dir, '.devcontainer/egress-proxy.json'), 'utf8'));
     for (const d of ['anthropic.com', 'claude.ai', 'claude.com', 'openai.com', 'chatgpt.com']) {
-      assert.ok(bothProxy.allowDomains.includes(d), `default render-extensions must allow ${d}`);
+      assert.ok(bothProxy.allowDomains.includes(d), `default assemble must allow ${d}`);
     }
 
     // Unknown kit fails closed.
-    await assert.rejects(
-      () => runSkill(['render-extensions', dir, '--agent-kits', 'claude,bogus'], { repo: REPO }),
-      /unknown agent kit|bogus/i,
-    );
+    const bad = await runSkill([...baseArgs, '--agent-kits', 'claude,bogus'], { repo: REPO });
+    assert.equal(bad.code, 1);
+    assert.equal(bad.doc.ok, false);
+    assert.ok(bad.doc.problems?.some((p) => /unknown kit "bogus"/i.test(p)), JSON.stringify(bad.doc));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -25,7 +25,7 @@ FROM node:24-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054f
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git ca-certificates \
  && rm -rf /var/lib/apt/lists/* \
- && find / -xdev -type f \( -perm -4000 -o -perm -2000 \) -exec chmod ug-s {} + 2>/dev/null || true
+ && (find / -xdev -type f \( -perm -4000 -o -perm -2000 \) -exec chmod ug-s {} + 2>/dev/null || true)
 
 COPY --from=deps /deps/node_modules /opt/skills/dev-container/scripts/node_modules
 COPY --chmod=0444 skills/dev-container/scripts/extensions/ /opt/skills/dev-container/scripts/extensions/

@@ -30,8 +30,11 @@ test('templates/node renders Compose hardening, Base allowlist sync, and repo-sc
 
     assert.doesNotMatch(proxyCfgText, /\$\{templateOption:/, 'egress-proxy.json has unrendered placeholder');
     assert.doesNotMatch(dockerfile, /\$\{templateOption:/, 'Dockerfile has unrendered placeholder');
+    assert.doesNotMatch(dockerfile, /@sha256:0{64}/, 'template Dockerfile must not hard-code all-zero digests');
     assert.match(dockerfile, /^# syntax=docker\/dockerfile:1\.7\n/);
     assert.match(dockerfile, new RegExp(`FROM ${IMAGE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+    assert.match(dockerfile, /COPY --from=ghcr\.io\/valerid\/dev-setup\/kits\/claude:latest/);
+    assert.match(dockerfile, /COPY --from=ghcr\.io\/valerid\/dev-setup\/kits\/codex:latest/);
     assert.deepEqual(resolvedExt, { agents: ['claude', 'codex'], gatewayUrl: 'http://mcp-gateway:8090', extensions: [] });
 
     // devcontainer.json targets Compose service `dev` with no real secrets.

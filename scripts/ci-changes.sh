@@ -152,6 +152,7 @@ changed_kits=""
 tst_kits=""
 changed_sidecars=""
 changed_ext_builder=false
+test_ext_builder=false
 
 if [ "$everything" = true ]; then
   img_variants=$all_variants
@@ -161,6 +162,7 @@ if [ "$everything" = true ]; then
   tst_kits=$all_kits
   changed_sidecars=$all_sidecars
   changed_ext_builder=$has_ext_builder
+  test_ext_builder=$has_ext_builder
 else
   all_img=false
   all_tpl=false
@@ -191,11 +193,16 @@ else
         if in_list "$k" "$all_kits"; then
           changed_kits=$(add_unique "$k" "$changed_kits")
           tst_kits=$(add_unique "$k" "$tst_kits")
+          if [ "$k" = "claude" ] || [ "$k" = "codex" ]; then
+            all_tpl=true
+          fi
         fi
+        all_tst=true
         ;;
-      extension-builder/*|skills/dev-container/scripts/extensions/*)
+      extension-builder/*|skills/dev-container/scripts/extensions/*|skills/dev-container/scripts/package.json|skills/dev-container/scripts/pnpm-lock.yaml|skills/dev-container/scripts/pnpm-workspace.yaml)
         if [ "$has_ext_builder" = true ]; then
           changed_ext_builder=true
+          test_ext_builder=true
           all_tpl=true
         fi
         all_tst=true
@@ -277,6 +284,7 @@ has_template_variants=$(has_items "$template_variants")
 has_publish_sidecars=$(has_items "$publish_sidecars")
 has_test_kits=$(has_items "$test_kits")
 has_publish_kits=$(has_items "$publish_kits")
+test_extension_builder=${test_ext_builder}
 publish_extension_builder=${publish_extension_builder}
 EOF
 )

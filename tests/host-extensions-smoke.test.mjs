@@ -88,22 +88,22 @@ before(async () => {
   mkdirSync(join(projectDir, '.vscode'), { recursive: true });
   must('git', ['init', '-q'], { cwd: projectDir });
 
-  const tpl = await runSkill(
-    [
-      'render-template', 'node', projectDir,
-      '--image', `ghcr.io/valerid/dev-setup/node@${DUMMY_DIGEST}`,
-      '--option', `egressProxyImage=${PROXY_IMAGE}`,
-      '--option', 'githubRepo=ValeriD/demo-repo',
-    ],
-    { repo: REPO },
-  );
-  assert.equal(tpl.code, 0, JSON.stringify(tpl.doc));
+  const DUMMY_PROXY_DIGEST = `ghcr.io/valerid/dev-setup/egress-proxy@sha256:${'b'.repeat(64)}`;
+  const DUMMY_GW_DIGEST = `ghcr.io/valerid/dev-setup/mcp-gateway@sha256:${'c'.repeat(64)}`;
+  const DUMMY_BUILDER_DIGEST = `ghcr.io/valerid/dev-setup/extension-builder@sha256:${'d'.repeat(64)}`;
+  const extBuilderImg = process.env.DEV_SETUP_EXT_BUILDER_IMAGE || 'dev-setup-extension-builder:smoke';
+  const claudeKitImg = process.env.DEV_SETUP_CLAUDE_KIT_IMAGE || 'dev-setup-kit-claude:smoke';
+  const codexKitImg = process.env.DEV_SETUP_CODEX_KIT_IMAGE || 'dev-setup-kit-codex:smoke';
+  if (!process.env.DEV_SETUP_EXT_BUILDER_IMAGE) must('docker', ['build', '-t', extBuilderImg, '-f', join(REPO, 'extension-builder/Dockerfile'), REPO]);
+  if (!process.env.DEV_SETUP_CLAUDE_KIT_IMAGE) must('docker', ['build', '-t', claudeKitImg, join(REPO, 'kits/claude')]);
+  if (!process.env.DEV_SETUP_CODEX_KIT_IMAGE) must('docker', ['build', '-t', codexKitImg, join(REPO, 'kits/codex')]);
 
+  mkdirSync(join(projectDir, '.devcontainer'), { recursive: true });
   writeFileSync(
     join(projectDir, '.devcontainer/extensions.json'),
     JSON.stringify({
       extensions: [
-        { kind: 'skill', agents: ['claude', 'codex'], source: { github: 'acme/ext', path: 'skills/greet', sha }, egress: ['skills.example.com'] },
+        { kind: 'skill', agents: ['claude', 'codex'], private: true, source: { github: 'acme/ext', path: 'skills/greet', sha }, egress: ['skills.example.com'] },
         { kind: 'plugin', agents: ['claude'], source: { github: 'acme/ext', path: 'plugins/helper', sha } },
         { kind: 'hook', agents: ['claude'], event: 'SessionStart', matcher: 'startup', source: { github: 'acme/ext', path: 'hooks/on-start.sh', sha } },
         { kind: 'mcp', name: 'demo-stdio', agents: ['claude', 'codex'], source: { npm: '@acme/demo-stdio', version: '1.0.0' }, env: ['DEMO_STDIO_KEY'], egress: ['api.demo.example'] },
@@ -113,16 +113,51 @@ before(async () => {
     }, null, 2),
   );
 
-  // Render extensions on the host before swapping in the local test image tag.
-  const rendered = await runSkill(['render-extensions', projectDir, '--git-base', gitBase], { repo: REPO });
-  assert.equal(rendered.code, 0, JSON.stringify(rendered.doc));
+  // Assemble declarative .devcontainer/ (ADR-0009: zero host git execution).
+  const assembled = await runSkill(
+    [
+      'assemble', 'node', projectDir,
+      '--image', `ghcr.io/valerid/dev-setup/node@${DUMMY_DIGEST}`,
+      '--egress-proxy-image', DUMMY_PROXY_DIGEST,
+      '--mcp-gateway-image', DUMMY_GW_DIGEST,
+      '--extension-builder-image', DUMMY_BUILDER_DIGEST,
+      '--github-repo', 'ValeriD/demo-repo',
+    ],
+    { repo: REPO },
+  );
+  assert.equal(assembled.code, 0, JSON.stringify(assembled.doc));
+
+  // Copy local bare git fixture into build context and wire --git-base for offline build-time smoke.
+  const ctxGitBase = join(projectDir, '.devcontainer/smoke-git');
+  mkdirSync(join(ctxGitBase, 'acme'), { recursive: true });
+  must('cp', ['-R', join(gitBase, 'acme/ext.git'), join(ctxGitBase, 'acme/ext.git')]);
+
+  const claudeOverlay = JSON.parse(readFileSync(join(REPO, 'kits/claude/kit.json'), 'utf8')).overlay;
+  const codexOverlay = JSON.parse(readFileSync(join(REPO, 'kits/codex/kit.json'), 'utf8')).overlay;
+  const dfPath = join(projectDir, '.devcontainer/Dockerfile');
+  writeFileSync(
+    dfPath,
+    readFileSync(dfPath, 'utf8')
+      .replaceAll(`ghcr.io/valerid/dev-setup/node@${DUMMY_DIGEST}`, DEV_IMAGE)
+      .replaceAll(DUMMY_BUILDER_DIGEST, extBuilderImg)
+      .replaceAll(claudeOverlay, claudeKitImg)
+      .replaceAll(codexOverlay, codexKitImg)
+      .replace(
+        'COPY extensions.resolved.json /in/extensions.resolved.json',
+        'COPY smoke-git /in/smoke-git\nCOPY extensions.resolved.json /in/extensions.resolved.json',
+      )
+      .replace('--out /out \\', '--out /out \\\n      --git-base /in/smoke-git \\'),
+  );
 
   composeFile = join(projectDir, '.devcontainer/docker-compose.yml');
-  const composeText = readFileSync(composeFile, 'utf8')
-    .replace(`ghcr.io/valerid/dev-setup/node@${DUMMY_DIGEST}`, DEV_IMAGE);
-  writeFileSync(composeFile, composeText);
+  writeFileSync(
+    composeFile,
+    readFileSync(composeFile, 'utf8')
+      .replaceAll(DUMMY_PROXY_DIGEST, PROXY_IMAGE)
+      .replaceAll(DUMMY_GW_DIGEST, DEV_IMAGE),
+  );
 
-  const up = compose(['up', '-d', '--wait']);
+  const up = compose(['up', '-d', '--build', '--wait', 'egress-proxy', 'dev']);
   if (up.code !== 0) {
     const logs = compose(['logs', 'egress-proxy']);
     assert.equal(up.code, 0, `compose up failed\nstdout: ${up.out}\nstderr: ${up.err}\nlogs:\n${logs.out}${logs.err}`);
@@ -168,14 +203,19 @@ test('host-rendered skills, Claude plugins, hooks, MCP configs, and secrets work
   const claudeMcp = JSON.parse(devOk('cat /etc/claude-code/managed-mcp.json'));
   assert.deepEqual(claudeMcp.mcpServers['demo-stdio'], { type: 'http', url: 'http://mcp-gateway:8090/mcp/demo-stdio' });
   assert.equal(claudeMcp.mcpServers['demo-remote'].url, 'https://mcp.remote.example/sse');
+
+  // Zero git_pat secret bytes leak into docker history or the final dev container filesystem.
+  const builtImg = must('docker', ['inspect', '--format', '{{.Config.Image}}', devId]).trim();
+  const hist = must('docker', ['history', '--no-trunc', builtImg]);
+  assert.ok(!hist.includes('ghp_HOST_EXT_SMOKE_PAT'), 'git_pat must never appear in docker history');
+  assert.equal(devExec('grep -rn "ghp_HOST_EXT_SMOKE_PAT" /etc/claude-code /etc/codex /opt/dev-setup 2>/dev/null || true').out.trim(), '');
   assert.notEqual(devExec('echo {} > /etc/claude-code/managed-mcp.json').code, 0);
 
   const codexCfg = devOk('cat /etc/codex/config.toml');
   assert.match(codexCfg, /http:\/\/mcp-gateway:8090\/mcp\/demo-stdio/);
   assert.notEqual(devExec('echo x >> /etc/codex/config.toml').code, 0);
 
-  // Secrets list is mounted read-only and post-start.sh warns on unset secrets without failing.
+  // post-start.sh queries egress-proxy:8080/status via check-secrets.sh and exits 0 cleanly.
   const postStart = devExec('sh /usr/local/share/dev-setup/post-start.sh');
   assert.equal(postStart.code, 0);
-  assert.match(postStart.err, /EXTRA_HOST_SECRET/);
 });

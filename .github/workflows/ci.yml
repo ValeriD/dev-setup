@@ -49,6 +49,7 @@ jobs:
       has_publish_sidecars: ${{ steps.diff.outputs.has_publish_sidecars }}
       has_test_kits: ${{ steps.diff.outputs.has_test_kits }}
       has_publish_kits: ${{ steps.diff.outputs.has_publish_kits }}
+      test_extension_builder: ${{ steps.diff.outputs.test_extension_builder }}
       publish_extension_builder: ${{ steps.diff.outputs.publish_extension_builder }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -423,11 +424,34 @@ jobs:
             --certificate-oidc-issuer https://token.actions.githubusercontent.com
           gh attestation verify "oci://${IMAGE}@${DIGEST}" --repo "$REPO"
 
+  build-extension-builder:
+    needs: changes
+    if: needs.changes.outputs.test_extension_builder == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      LOCAL_IMAGE: dev-setup-extension-builder:ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build extension-builder and smoke-check CLI entrypoint
+        run: |
+          docker build \
+            --platform "$PLATFORM" \
+            --build-arg "REVISION=${GITHUB_SHA}" \
+            -f extension-builder/Dockerfile \
+            -t "$LOCAL_IMAGE" \
+            .
+          # Entrypoint must start and reject missing required flags cleanly (exit 1, not syntax/module error).
+          out=$(docker run --rm "$LOCAL_IMAGE" 2>&1 || true)
+          printf '%s\n' "$out" | grep -q "missing required flag"
+
   publish-extension-builder:
-    needs: [changes, pins]
+    needs: [changes, pins, build-extension-builder]
     if: >-
       !cancelled() && needs.changes.outputs.publish_extension_builder == 'true'
-      && needs.pins.result == 'success'
+      && needs.pins.result == 'success' && needs.build-extension-builder.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -507,13 +531,14 @@ jobs:
   # Publishes each changed Variant's Template in isolation so publishing one
   # Variant's Template never republishes another with :latest. Signs nothing.
   template:
-    needs: [changes, pins, acceptance, publish, publish-sidecars, publish-extension-builder]
+    needs: [changes, pins, acceptance, publish, publish-sidecars, publish-kits, publish-extension-builder]
     if: >-
       !cancelled() && needs.changes.outputs.has_template_variants == 'true'
       && needs.pins.result == 'success'
       && needs.acceptance.result == 'success'
       && (needs.publish.result == 'success' || needs.publish.result == 'skipped')
       && (needs.publish-sidecars.result == 'success' || needs.publish-sidecars.result == 'skipped')
+      && (needs.publish-kits.result == 'success' || needs.publish-kits.result == 'skipped')
       && (needs.publish-extension-builder.result == 'success' || needs.publish-extension-builder.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -601,7 +626,23 @@ jobs:
               '.options.extensionBuilderImage.default = $ref' "$f" > "$f.tmp"
             mv "$f.tmp" "$f"
           fi
-          jq '{version, image: .options.image.default, egressProxyImage: .options.egressProxyImage.default, extensionBuilderImage: .options.extensionBuilderImage.default}' "$f"
+          for kit_pair in "claude:claudeKitImage" "codex:codexKitImage"; do
+            kit_name="${kit_pair%%:*}"
+            opt_name="${kit_pair#*:}"
+            if jq -e ".options.${opt_name}" "$f" >/dev/null; then
+              kit_img="${IMAGE_PREFIX}/kits/${kit_name}"
+              kit_ver=$(jq -r '.version' "kits/${kit_name}/kit.json")
+              kit_d=$(docker buildx imagetools inspect "${kit_img}:${kit_ver}" --format '{{.Manifest.Digest}}')
+              [[ "$kit_d" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bad ${kit_name} kit digest: $kit_d"; exit 1; }
+              cosign verify "${kit_img}@${kit_d}" \
+                --certificate-identity-regexp "^https://github\.com/${REPO}/\.github/workflows/ci\.yml@refs/heads/main$" \
+                --certificate-oidc-issuer https://token.actions.githubusercontent.com
+              jq --arg k "$opt_name" --arg ref "${kit_img}:${kit_ver}@${kit_d}" \
+                '.options[$k].default = $ref' "$f" > "$f.tmp"
+              mv "$f.tmp" "$f"
+            fi
+          done
+          jq '{version, image: .options.image.default, egressProxyImage: .options.egressProxyImage.default, extensionBuilderImage: .options.extensionBuilderImage.default, claudeKitImage: .options.claudeKitImage.default, codexKitImage: .options.codexKitImage.default}' "$f"
           echo "dir=${stage_dir}" >> "$GITHUB_OUTPUT"
 
       - uses: devcontainers/action@bef2cf2d1a019b00b45e184f83035e01bd1972f3 # v1.4.4

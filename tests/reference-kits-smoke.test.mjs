@@ -147,6 +147,7 @@ srv.listen(3000, '0.0.0.0', () => console.log('mock-pw-ws ready'));
   must('chmod', ['a+r', mockCfScript, mockPwScript]);
 
   // Assemble the real .devcontainer/ using kits/playwright and kits/cloudflare.
+  const DUMMY_BUILDER_DIGEST = `ghcr.io/valerid/dev-setup/extension-builder@sha256:${'d'.repeat(64)}`;
   const assembled = assembleProject({
     repo: REPO,
     variant: 'node',
@@ -154,25 +155,49 @@ srv.listen(3000, '0.0.0.0', () => console.log('mock-pw-ws ready'));
     image: DUMMY_DEV_DIGEST,
     egressProxyImage: DUMMY_PROXY_DIGEST,
     mcpGatewayImage: DUMMY_GW_DIGEST,
+    extensionBuilderImage: DUMMY_BUILDER_DIGEST,
     githubRepo: 'ValeriD/refkits-smoke',
     kits: ['playwright', 'cloudflare'],
   });
   assert.equal(assembled.ok, true);
 
   // Redirect the assembled cloudflare injectRoute upstream to our local TLS mock-cf.test:8443.
-  const proxyCfgPath = join(projectDir, '.devcontainer/generated/egress-proxy.json');
+  const proxyCfgPath = join(projectDir, '.devcontainer/egress-proxy.json');
   const proxyCfg = JSON.parse(readFileSync(proxyCfgPath, 'utf8'));
   const cfRoute = proxyCfg.injectRoutes.find((r) => r.id === 'cloudflare');
   assert.ok(cfRoute, 'assembled egress-proxy.json must contain cloudflare injectRoute');
   cfRoute.upstream = 'https://mock-cf.test:8443';
   writeFileSync(proxyCfgPath, `${JSON.stringify(proxyCfg, null, 2)}\n`);
 
+  // Build local Kit overlays and extension-builder and point Dockerfile at local smoke tags.
+  const extBuilderImg = process.env.DEV_SETUP_EXT_BUILDER_IMAGE || 'dev-setup-extension-builder:smoke';
+  const claudeKitImg = process.env.DEV_SETUP_CLAUDE_KIT_IMAGE || 'dev-setup-kit-claude:smoke';
+  const codexKitImg = process.env.DEV_SETUP_CODEX_KIT_IMAGE || 'dev-setup-kit-codex:smoke';
+  const cfKitImg = process.env.DEV_SETUP_CF_KIT_IMAGE || 'dev-setup-kit-cloudflare:smoke';
+  if (!process.env.DEV_SETUP_EXT_BUILDER_IMAGE) must('docker', ['build', '-t', extBuilderImg, '-f', join(REPO, 'extension-builder/Dockerfile'), REPO]);
+  if (!process.env.DEV_SETUP_CLAUDE_KIT_IMAGE) must('docker', ['build', '-t', claudeKitImg, join(REPO, 'kits/claude')]);
+  if (!process.env.DEV_SETUP_CODEX_KIT_IMAGE) must('docker', ['build', '-t', codexKitImg, join(REPO, 'kits/codex')]);
+  if (!process.env.DEV_SETUP_CF_KIT_IMAGE) must('docker', ['build', '-t', cfKitImg, join(REPO, 'kits/cloudflare')]);
+
+  const claudeOverlay = JSON.parse(readFileSync(join(REPO, 'kits/claude/kit.json'), 'utf8')).overlay;
+  const codexOverlay = JSON.parse(readFileSync(join(REPO, 'kits/codex/kit.json'), 'utf8')).overlay;
+  const cfOverlay = JSON.parse(readFileSync(join(REPO, 'kits/cloudflare/kit.json'), 'utf8')).overlay;
+  const dfPath = join(projectDir, '.devcontainer/Dockerfile');
+  writeFileSync(
+    dfPath,
+    readFileSync(dfPath, 'utf8')
+      .replaceAll(DUMMY_DEV_DIGEST, DEV_IMAGE)
+      .replaceAll(DUMMY_BUILDER_DIGEST, extBuilderImg)
+      .replaceAll(claudeOverlay, claudeKitImg)
+      .replaceAll(codexOverlay, codexKitImg)
+      .replaceAll(cfOverlay, cfKitImg),
+  );
+
   // Point assembled compose images at local smoke tags and remove mcp-gateway (tested in mcp-gateway-smoke.test.mjs).
   composeFile = join(projectDir, '.devcontainer/docker-compose.yml');
   const composeText = readFileSync(composeFile, 'utf8')
-    .replace(DUMMY_DEV_DIGEST, DEV_IMAGE)
-    .replace(DUMMY_PROXY_DIGEST, PROXY_IMAGE)
-    .replace(DUMMY_GW_DIGEST, DEV_IMAGE);
+    .replaceAll(DUMMY_PROXY_DIGEST, PROXY_IMAGE)
+    .replaceAll(DUMMY_GW_DIGEST, DEV_IMAGE);
   writeFileSync(composeFile, composeText);
 
   const playwrightOverride = process.env.DEV_SETUP_PLAYWRIGHT_IMAGE
@@ -209,7 +234,7 @@ ${playwrightOverride}
 `,
   );
 
-  const up = compose(['up', '-d', '--wait', 'mock-cf', 'egress-proxy', 'playwright', 'dev']);
+  const up = compose(['up', '-d', '--build', '--wait', 'mock-cf', 'egress-proxy', 'playwright', 'dev']);
   if (up.code !== 0) {
     const logs = compose(['logs']);
     assert.equal(up.code, 0, `compose up failed\nstdout: ${up.out}\nstderr: ${up.err}\nlogs:\n${logs.out}${logs.err}`);

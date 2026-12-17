@@ -604,9 +604,9 @@ test('assembleProject omits mcp-gateway when zero stdio MCPs exist, adds Kits cl
     image: DEV_IMAGE,
     egressProxyImage: PROXY_IMAGE,
     mcpGatewayImage: GATEWAY_IMAGE,
+    extensionBuilderImage: `ghcr.io/valerid/dev-setup/extension-builder@sha256:${'d'.repeat(64)}`,
     githubRepo: 'ValeriD/demo-app',
     patEnvVar: 'DEV_SETUP_GITHUB_PAT',
-    gitBase,
   };
 
   // Phase A: Baseline (default claude + codex, zero optional Kits, zero stdio MCPs)
@@ -695,6 +695,14 @@ test('assembleProject omits mcp-gateway when zero stdio MCPs exist, adds Kits cl
     () => assembleProject({ ...common, mcpGatewayImage: 'ghcr.io/valerid/dev-setup/mcp-gateway:latest', kits: ['playwright'] }),
     /mcp-gateway-image.*digest-pinned/i,
   );
+  assert.throws(
+    () => assembleProject({ ...common, extensionBuilderImage: undefined, kits: [] }),
+    /extension-builder-image.*digest-pinned/i,
+  );
+  assert.throws(
+    () => assembleProject({ ...common, extensionBuilderImage: `ghcr.io/valerid/dev-setup/extension-builder@sha256:${'0'.repeat(64)}`, kits: [] }),
+    /extension-builder-image.*digest-pinned/i,
+  );
 });
 
 // ---------- 5. CLI dispatch via commands.mjs ----------
@@ -705,6 +713,7 @@ test('dev-container assemble CLI subcommand works end-to-end and fails closed on
     'assemble', 'node', proj,
     '--image', DEV_IMAGE,
     '--egress-proxy-image', PROXY_IMAGE,
+    '--extension-builder-image', `ghcr.io/valerid/dev-setup/extension-builder@sha256:${'d'.repeat(64)}`,
     '--agent-kits', 'claude',
     '--github-repo', 'ValeriD/cli-demo',
   ], { repo: REPO });
@@ -731,6 +740,7 @@ test('dev-container assemble CLI subcommand works end-to-end and fails closed on
     'assemble', 'node', proj,
     '--image', DEV_IMAGE,
     '--egress-proxy-image', PROXY_IMAGE,
+    '--extension-builder-image', `ghcr.io/valerid/dev-setup/extension-builder@sha256:${'d'.repeat(64)}`,
     '--kits', 'nonexistent-kit',
   ], { repo: REPO });
   assert.equal(bad.code, 1);

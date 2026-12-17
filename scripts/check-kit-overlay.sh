@@ -123,6 +123,7 @@ docker export "$cid" | tar -tv | awk -v kit="$kit" '
     if (path == "") next
 
     if (is_docker_stub(mode, size, path, target)) next
+    seen[path] = 1
 
     # 1. Check setuid / setgid bits
     if (mode ~ /[sS]/) {
@@ -152,6 +153,10 @@ docker export "$cid" | tar -tv | awk -v kit="$kit" '
         if (norm == "" || !is_allowed_path(norm)) {
           printf "check-kit-overlay.sh: absolute symlink escapes allowed prefixes: %s -> %s\n", path, target > "/dev/stderr"
           bad++
+        } else {
+          links[++nlinks] = path
+          link_raw[nlinks] = target
+          link_norm[nlinks] = norm
         }
       } else {
         base = parent_dir(path)
@@ -159,12 +164,22 @@ docker export "$cid" | tar -tv | awk -v kit="$kit" '
         if (norm == "" || !is_allowed_path(norm)) {
           printf "check-kit-overlay.sh: relative symlink escapes allowed prefixes: %s -> %s\n", path, target > "/dev/stderr"
           bad++
+        } else {
+          links[++nlinks] = path
+          link_raw[nlinks] = target
+          link_norm[nlinks] = norm
         }
       }
     }
   }
 
   END {
+    for (i = 1; i <= nlinks; i++) {
+      if (!(link_norm[i] in seen)) {
+        printf "check-kit-overlay.sh: broken symlink: %s -> %s (resolved: /%s)\n", links[i], link_raw[i], link_norm[i] > "/dev/stderr"
+        bad++
+      }
+    }
     if (bad > 0) exit 1
     if (files == 0) {
       printf "check-kit-overlay.sh: overlay image contains no files under allowed prefixes for kit %s\n", kit > "/dev/stderr"

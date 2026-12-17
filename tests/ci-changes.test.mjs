@@ -36,6 +36,7 @@ function runChanges(env) {
     has_publish_sidecars: out.has_publish_sidecars,
     has_test_kits: out.has_test_kits,
     has_publish_kits: out.has_publish_kits,
+    test_extension_builder: out.test_extension_builder,
     publish_extension_builder: out.publish_extension_builder,
   };
 }
@@ -72,6 +73,7 @@ test('docs-only change triggers no matrix jobs', () => {
     has_publish_sidecars: 'false',
     has_test_kits: 'false',
     has_publish_kits: 'false',
+    test_extension_builder: 'false',
     publish_extension_builder: 'false',
   });
 });
@@ -138,17 +140,37 @@ test('shared inputs (base/, .dockerignore, extensions/) trigger all variants; si
     assert.equal(kitChange.has_test_kits, 'true');
     assert.equal(kitChange.has_publish_kits, 'true');
     assert.deepEqual(kitChange.publish_variants, [], 'changing one Kit must not trigger Variant rebuilds');
-    assert.deepEqual(kitChange.test_variants, []);
+    assert.deepEqual(kitChange.test_variants, ['node', 'python'], 'kit changes must still run tests');
+    assert.deepEqual(kitChange.template_variants, ['node', 'python'], 'claude/codex kit changes republish templates');
+
+    const schemaKitChange = runChanges({
+      EVENT_NAME: 'pull_request',
+      REF: 'refs/heads/main',
+      VARIANTS_DIR: variantsDir,
+      CHANGED_FILES: 'kits/playwright/kit.json',
+    });
+    assert.deepEqual(schemaKitChange.test_variants, ['node', 'python'], 'service kit / schema changes must run tests');
+    assert.deepEqual(schemaKitChange.publish_kits, []);
 
     const extBuilderChange = runChanges({
+      EVENT_NAME: 'pull_request',
+      REF: 'refs/heads/main',
+      VARIANTS_DIR: variantsDir,
+      CHANGED_FILES: 'skills/dev-container/scripts/pnpm-lock.yaml',
+    });
+    assert.equal(extBuilderChange.test_extension_builder, 'true', 'extension-builder lockfile changes must gate PRs');
+    assert.equal(extBuilderChange.publish_extension_builder, 'false', 'PRs never publish extension-builder');
+
+    const extBuilderMain = runChanges({
       EVENT_NAME: 'push',
       REF: 'refs/heads/main',
       VARIANTS_DIR: variantsDir,
       CHANGED_FILES: 'skills/dev-container/scripts/extensions/fetch.mjs',
     });
-    assert.equal(extBuilderChange.publish_extension_builder, 'true');
-    assert.deepEqual(extBuilderChange.template_variants, ['node', 'python']);
-    assert.deepEqual(extBuilderChange.publish_variants, []);
+    assert.equal(extBuilderMain.test_extension_builder, 'true');
+    assert.equal(extBuilderMain.publish_extension_builder, 'true');
+    assert.deepEqual(extBuilderMain.template_variants, ['node', 'python']);
+    assert.deepEqual(extBuilderMain.publish_variants, []);
   });
 });
 

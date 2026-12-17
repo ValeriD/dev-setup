@@ -20,9 +20,19 @@
       "description": "Build-time extension renderer image reference. Release CI rewrites this default to the published image digest.",
       "default": "ghcr.io/valerid/dev-setup/extension-builder:latest"
     },
+    "claudeKitImage": {
+      "type": "string",
+      "description": "Claude Agent Kit scratch overlay image reference. Release CI rewrites this default to the published image digest.",
+      "default": "ghcr.io/valerid/dev-setup/kits/claude:latest"
+    },
+    "codexKitImage": {
+      "type": "string",
+      "description": "Codex Agent Kit scratch overlay image reference. Release CI rewrites this default to the published image digest.",
+      "default": "ghcr.io/valerid/dev-setup/kits/codex:latest"
+    },
     "patEnvVar": {
       "type": "string",
-      "description": "Name of the HOST env var holding a fine-grained PAT scoped to this one repository. Passed exclusively to egress-proxy, never to dev.",
+      "description": "Name of the HOST env var holding a fine-grained PAT scoped to this one repository. Passed to egress-proxy and conditionally as a BuildKit build secret when private extensions are declared, never into dev runtime env.",
       "default": "DEV_SETUP_GITHUB_PAT"
     },
     "githubRepo": {

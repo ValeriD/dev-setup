@@ -19,10 +19,7 @@ import {
   renderComposeYaml,
   renderDevcontainerJson,
 } from './compose-render.mjs';
-import {
-  DEFAULT_EXTENSION_BUILDER_IMAGE,
-  renderDevDockerfile,
-} from './dockerfile-render.mjs';
+import { renderDevDockerfile } from './dockerfile-render.mjs';
 import {
   DEFAULT_AGENT_KITS,
   DEFAULT_MCP_GATEWAY_IMAGE,
@@ -38,7 +35,6 @@ import { DIGEST_REF } from './registry.mjs';
 
 export {
   DEFAULT_AGENT_KITS,
-  DEFAULT_EXTENSION_BUILDER_IMAGE,
   DEFAULT_MCP_GATEWAY_IMAGE,
   expandKitSecrets,
   getKitSchema,
@@ -51,6 +47,15 @@ export {
   resolveKitParams,
   validateKit,
 };
+
+const ZERO_DIGEST_RE = /@sha256:0{64}$/;
+
+function requireDigestRef(value, flagName, suffix = '') {
+  if (typeof value !== 'string' || !DIGEST_REF.test(value) || ZERO_DIGEST_RE.test(value)) {
+    throw new ManifestError([`${flagName} must be digest-pinned (…@sha256:<64 hex>, non-zero)${suffix}, got ${JSON.stringify(value)}`]);
+  }
+  return value;
+}
 
 /**
  * Assemble a Consuming Project's `.devcontainer/` from Base + Variant + selected Kits +
@@ -77,9 +82,7 @@ export function assembleProject({
   if (!existsSync(project) || !statSync(project).isDirectory()) {
     throw new ManifestError([`${project} is not a directory`]);
   }
-  if (typeof image !== 'string' || !DIGEST_REF.test(image)) {
-    throw new ManifestError([`--image must be digest-pinned (…@sha256:<64 hex>), got ${JSON.stringify(image)}`]);
-  }
+  requireDigestRef(image, '--image');
 
   const variantDir = join(repo, 'variants', variant);
   if (!existsSync(join(variantDir, 'variant.json'))) {
@@ -97,22 +100,18 @@ export function assembleProject({
     const m = readFileSync(tplDcPath, 'utf8').match(/"remoteUser"\s*:\s*"([^"]+)"/);
     if (m) variantUser = m[1];
   }
-  const resolvedProxyImage = egressProxyImage ?? tplOptions.egressProxyImage?.default;
-  if (typeof resolvedProxyImage !== 'string' || !DIGEST_REF.test(resolvedProxyImage)) {
-    throw new ManifestError([`--egress-proxy-image must be digest-pinned (…@sha256:<64 hex>), got ${JSON.stringify(resolvedProxyImage)}`]);
-  }
+  const resolvedProxyImage = requireDigestRef(
+    egressProxyImage ?? tplOptions.egressProxyImage?.default,
+    '--egress-proxy-image',
+  );
   const resolvedGatewayImage = mcpGatewayImage ?? tplOptions.mcpGatewayImage?.default;
-  if (resolvedGatewayImage !== undefined && (typeof resolvedGatewayImage !== 'string' || !DIGEST_REF.test(resolvedGatewayImage))) {
-    throw new ManifestError([`--mcp-gateway-image must be digest-pinned (…@sha256:<64 hex>), got ${JSON.stringify(resolvedGatewayImage)}`]);
+  if (resolvedGatewayImage !== undefined) {
+    requireDigestRef(resolvedGatewayImage, '--mcp-gateway-image');
   }
-  const resolvedExtBuilderImage =
-    extensionBuilderImage ??
-    (typeof tplOptions.extensionBuilderImage?.default === 'string' && DIGEST_REF.test(tplOptions.extensionBuilderImage.default)
-      ? tplOptions.extensionBuilderImage.default
-      : DEFAULT_EXTENSION_BUILDER_IMAGE);
-  if (typeof resolvedExtBuilderImage !== 'string' || !DIGEST_REF.test(resolvedExtBuilderImage)) {
-    throw new ManifestError([`--extension-builder-image must be digest-pinned (…@sha256:<64 hex>), got ${JSON.stringify(resolvedExtBuilderImage)}`]);
-  }
+  const resolvedExtBuilderImage = requireDigestRef(
+    extensionBuilderImage ?? tplOptions.extensionBuilderImage?.default,
+    '--extension-builder-image',
+  );
   const resolvedPatEnvVar = patEnvVar ?? tplOptions.patEnvVar?.default ?? 'DEV_SETUP_GITHUB_PAT';
   const resolvedGithubRepo = githubRepo ?? tplOptions.githubRepo?.default ?? 'owner/repo';
 
@@ -185,8 +184,8 @@ export function assembleProject({
     activeAgents,
   });
 
-  if (plan.hasGateway && (typeof plan.mcpGatewayImage !== 'string' || !DIGEST_REF.test(plan.mcpGatewayImage))) {
-    throw new ManifestError([`--mcp-gateway-image must be digest-pinned (…@sha256:<64 hex>) when stdio MCP servers are declared, got ${JSON.stringify(plan.mcpGatewayImage)}`]);
+  if (plan.hasGateway) {
+    requireDigestRef(plan.mcpGatewayImage, '--mcp-gateway-image', ' when stdio MCP servers are declared');
   }
 
   // Prepare .devcontainer/ and atomically write declarative ADR-0009 files

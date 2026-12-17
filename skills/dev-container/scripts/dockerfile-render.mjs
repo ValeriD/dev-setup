@@ -9,12 +9,12 @@
 //      `/out/` from `ext-builder`, ensures login volume mount points exist
 //      with Variant-user ownership, and drops back to `USER <variantUser>`.
 
-export const DEFAULT_EXTENSION_BUILDER_IMAGE =
-  'ghcr.io/valerid/dev-setup/extension-builder@sha256:0000000000000000000000000000000000000000000000000000000000000000';
-
 /** Render deterministic `.devcontainer/Dockerfile` from an assembly plan. */
 export function renderDevDockerfile(plan) {
-  const extensionBuilderImage = plan.extensionBuilderImage ?? DEFAULT_EXTENSION_BUILDER_IMAGE;
+  const extensionBuilderImage = plan.extensionBuilderImage;
+  if (!extensionBuilderImage) {
+    throw new Error('renderDevDockerfile: plan.extensionBuilderImage is required');
+  }
   const overlays = plan.overlays ?? [];
   const agentOverlays = overlays.filter((o) => o.type === 'agent');
   const loginVolumes = plan.loginVolumes ?? [];
