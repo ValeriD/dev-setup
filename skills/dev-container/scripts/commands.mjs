@@ -4,7 +4,7 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { ManifestError, normalizeWorldReadable, schema } from './extensions/index.mjs';
+import { ManifestError, normalizeWorldReadable, schema } from './addons/index.mjs';
 import { assembleProject } from './assembler.mjs';
 import { COSIGN_IMAGE, DEVCONTAINER_CLI } from './docker.mjs';
 import { UsageError } from './errors.mjs';
@@ -12,8 +12,8 @@ import { inspect } from './inspect.mjs';
 import { planDisallow, planRemove, planRemovePreset, planRemoveSecret, presets } from './plans.mjs';
 import {
   defaultVscodeSettings, firstLockfile, frozenInstall, importLockfile, LOCKFILES,
-  PLACEHOLDER, projectFacts, requireVariant, resolveTarget, templateManifest, up, validate,
-  variants, VSCODE_SETTINGS, vscodeSettings,
+  PLACEHOLDER, projectFacts, requireToolchain, resolveTarget, templateManifest, up, validate,
+  toolchains, VSCODE_SETTINGS, vscodeSettings,
 } from './project.mjs';
 import { DIGEST_REF, IMAGE_LABELS, imageChanges, imageDigest, imageLabels, SIGNER, verifyImage } from './registry.mjs';
 import { status } from './status.mjs';
@@ -34,36 +34,35 @@ export {
 
 const USAGE = `usage: dev-container.mjs <command> [args]
   check                                         verify the skill link and checkout
-  variants [--dir DIR]                          list Variants; with --dir, propose one
+  toolchains [--dir DIR]                        list Toolchains; with --dir, propose one
   resolve-target TARGET [--projects-root DIR]   URL, local folder or new name -> project path and facts
-  image-digest VARIANT [--ref IMAGE]            registry digest of the Variant image, UNVERIFIED: never write it to a project
-  verify-image VARIANT [--ref IMAGE] [--current IMAGE]
+  image-digest TOOLCHAIN [--ref IMAGE]          registry digest of the Toolchain image, UNVERIFIED: never write it to a project
+  verify-image TOOLCHAIN [--ref IMAGE] [--current IMAGE]
                                                 resolve, verify signature + provenance, read labels; with
                                                 --current, the version and git-log changes since that image
-  render-template VARIANT DIR --image REF@sha256:... [--option NAME=VALUE]... [--replace]
+  render-template TOOLCHAIN DIR --image REF@sha256:... [--option NAME=VALUE]... [--replace]
                                                 --replace deletes an existing .devcontainer/ first (migrate)
-  assemble VARIANT DIR --image REF@sha256:... [--kits LIST] [--agent-kits LIST] [--param KEY=VALUE]...
-           [--egress-proxy-image REF] [--mcp-gateway-image REF] [--extension-builder-image REF]
+  assemble TOOLCHAIN DIR --image REF@sha256:... [--kits LIST] [--param KEY=VALUE]...
+           [--egress-proxy-image REF] [--mcp-gateway-image REF] [--addon-builder-image REF]
            [--github-repo OWNER/REPO] [--pat-env-var NAME] [--gateway-url URL]
-                                                compose Variant + Kits + project extensions.json into .devcontainer/
-  validate DIR                                  check .devcontainer/devcontainer.json and extensions.json
-                                                (incl. a remoteEnv \${localEnv:…} entry for every named secret)
+                                                compose Toolchain + Kits + project addons.json into .devcontainer/
+  validate DIR                                  check .devcontainer/devcontainer.json and addons.json
   presets [--name NAME]                         list Presets (presets/*.json) with descriptions and problems
   plan-remove-preset DIR NAME                   which entries removing a Preset drops, and their egress (read-only)
   inspect SOURCE [--ref REF] [--path PATH] [--plugin NAME] [--kind KIND] [--agents claude,codex]
           [--name NAME] [--event EVENT] [--matcher M] [--env NAME]... [--bearer-token-env NAME] [--project DIR]
-                                                resolve a Pinned Ref, fetch read-only, list what the extension
+                                                resolve a Pinned Ref, fetch read-only, list what the Agent Add-on
                                                 contains and propose its entry; SOURCE is owner/repo,
                                                 https://github.com/owner/repo, npm:PACKAGE[@RANGE] or an https MCP URL
-  plan-remove DIR INDEX                         what removing extensions[INDEX] drops: the entry, its own egress, its
+  plan-remove DIR INDEX                         what removing addons[INDEX] drops: the entry, its own egress, its
                                                 secrets and whether each remoteEnv line goes (read-only)
   plan-disallow DIR DOMAIN                      remove DOMAIN from the top-level egress, or refuse naming what needs it
-                                                (Base and Variant read from the pinned image) (read-only)
-  plan-remove-secret DIR NAME                   remove a container-wide Named Secret and its remoteEnv line, or refuse
+                                                (Base and Toolchain read from the pinned image) (read-only)
+  plan-remove-secret DIR NAME                   remove a declared Secret, or refuse
                                                 naming the MCP entries that declare it (read-only, names only)
-  status DIR [--skip-image-check] [--domain D]  Variant and image (newer verified image?), Preset drift and resync entries,
-                                                Pinned Ref ages, egress and Named Secrets of all three layers (Base and
-                                                Variant read from the pinned image, never run or pulled), unset host env
+  status DIR [--skip-image-check] [--domain D]  Toolchain and image (newer verified image?), Preset drift and resync entries,
+                                                Pinned Ref ages, egress and Secrets of all layers (Base and
+                                                Toolchain read from the pinned image, never run or pulled), unset host env
                                                 names, pending recreate; --domain: whether D is already allowed (read-only)
   vscode-settings [--settings FILE]             check the host VS Code settings ADR 0003 relies on
   up DIR [--recreate]                           start (or recreate) the project's container
@@ -73,7 +72,7 @@ const USAGE = `usage: dev-container.mjs <command> [args]
 
 const COMMANDS = {
   check: { positionals: 0, options: {}, fn: (_, __, ctx) => ({ doc: { ok: true, repo: ctx.repo } }) },
-  variants: { positionals: 0, options: { dir: { type: 'string' } }, fn: variants },
+  toolchains: { positionals: 0, options: { dir: { type: 'string' } }, fn: toolchains },
   'resolve-target': { positionals: 1, options: { 'projects-root': { type: 'string' } }, fn: resolveTarget },
   'image-digest': { positionals: 1, options: { ref: { type: 'string' } }, fn: imageDigest },
   'verify-image': { positionals: 1, options: { ref: { type: 'string' }, current: { type: 'string' } }, fn: verifyImage },
@@ -83,11 +82,10 @@ const COMMANDS = {
     options: {
       image: { type: 'string' },
       kits: { type: 'string' },
-      'agent-kits': { type: 'string' },
       param: { type: 'string', multiple: true },
       'egress-proxy-image': { type: 'string' },
       'mcp-gateway-image': { type: 'string' },
-      'extension-builder-image': { type: 'string' },
+      'addon-builder-image': { type: 'string' },
       'github-repo': { type: 'string' },
       'pat-env-var': { type: 'string' },
       'gateway-url': { type: 'string' },
@@ -142,8 +140,8 @@ function filesUnder(dir, prefix = '') {
     d.isDirectory() ? filesUnder(join(dir, d.name), join(prefix, d.name)) : [join(prefix, d.name)]);
 }
 
-function renderTemplate([variant, dir], { image, option = [], replace }, { repo }) {
-  requireVariant(repo, variant);
+function renderTemplate([toolchain, dir], { image, option = [], replace }, { repo }) {
+  requireToolchain(repo, toolchain);
   if (!image) throw new UsageError('render-template: --image is required');
   if (!DIGEST_REF.test(image)) throw new UsageError(`--image must be digest-pinned (…@sha256:<64 hex>), got ${image}`);
   const project = resolve(dir);
@@ -153,7 +151,7 @@ function renderTemplate([variant, dir], { image, option = [], replace }, { repo 
     throw new Error(`${project}/.devcontainer/devcontainer.json already exists; replacing an existing dev container is the migrate operation (--replace)`);
   }
 
-  const declared = templateManifest(repo, variant).options ?? {};
+  const declared = templateManifest(repo, toolchain).options ?? {};
   const values = Object.fromEntries(Object.entries(declared).map(([k, o]) => [k, o.default]));
   for (const o of option) {
     const eq = o.indexOf('=');
@@ -163,16 +161,16 @@ function renderTemplate([variant, dir], { image, option = [], replace }, { repo 
   }
   values.image = image;
 
-  const src = join(repo, 'templates', variant, '.devcontainer');
+  const src = join(repo, 'templates', toolchain, '.devcontainer');
   const out = filesUnder(src).map((rel) => {
     const text = readFileSync(join(src, rel), 'utf8').replace(PLACEHOLDER, (m, k) => {
-      if (!(k in values)) throw new Error(`templates/${variant}/.devcontainer/${rel} uses unknown option ${m}`);
+      if (!(k in values)) throw new Error(`templates/${toolchain}/.devcontainer/${rel} uses unknown option ${m}`);
       return String(values[k]);
     });
     return { rel, text };
   });
-  if (!out.some((f) => f.rel === 'extensions.json')) {
-    out.push({ rel: 'extensions.json', text: JSON.stringify({ $schema: schema.$id, extensions: [] }, null, 2) + '\n' });
+  if (!out.some((f) => f.rel === 'addons.json')) {
+    out.push({ rel: 'addons.json', text: JSON.stringify({ $schema: schema.$id, addons: [] }, null, 2) + '\n' });
   }
   let replaced = [];
   if (replace && existsSync(devcontainerDir)) {
@@ -190,11 +188,11 @@ function renderTemplate([variant, dir], { image, option = [], replace }, { repo 
     writeFileSync(target, f.text);
   }
   normalizeWorldReadable(devcontainerDir);
-  return { doc: { ok: true, dir: project, variant, options: values, files: out.map((f) => join('.devcontainer', f.rel)), replaced } };
+  return { doc: { ok: true, dir: project, toolchain, options: values, files: out.map((f) => join('.devcontainer', f.rel)), replaced } };
 }
 
-function assemble([variant, dir], opts, { repo, kitsDir }) {
-  requireVariant(repo, variant);
+function assemble([toolchain, dir], opts, { repo, kitsDir }) {
+  requireToolchain(repo, toolchain);
   if (!opts.image) throw new UsageError('assemble: --image is required');
   const params = {};
   for (const p of opts.param ?? []) {
@@ -206,15 +204,14 @@ function assemble([variant, dir], opts, { repo, kitsDir }) {
     const doc = assembleProject({
       repo,
       ...(kitsDir ? { kitsDir } : {}),
-      variant,
+      toolchain,
       projectDir: dir,
       image: opts.image,
       kits: opts.kits !== undefined ? parseCsvList(opts.kits) : [],
-      agentKits: opts['agent-kits'] !== undefined ? parseCsvList(opts['agent-kits']) : undefined,
       params,
       egressProxyImage: opts['egress-proxy-image'],
       mcpGatewayImage: opts['mcp-gateway-image'],
-      extensionBuilderImage: opts['extension-builder-image'],
+      addonBuilderImage: opts['addon-builder-image'],
       githubRepo: opts['github-repo'],
       patEnvVar: opts['pat-env-var'],
       gatewayUrl: opts['gateway-url'],
@@ -222,7 +219,7 @@ function assemble([variant, dir], opts, { repo, kitsDir }) {
     return { doc };
   } catch (err) {
     if (err instanceof ManifestError) {
-      return { doc: { ok: false, dir: resolve(dir), variant, problems: err.problems }, code: 1 };
+      return { doc: { ok: false, dir: resolve(dir), toolchain, problems: err.problems }, code: 1 };
     }
     throw err;
   }

@@ -10,20 +10,20 @@ Every `kit.json` requires `"name"`, `"type"`, `"version"` (exact semver), and `"
 
 | Type | Required fields | Optional fields | Purpose |
 |---|---|---|---|
-| `agent` | `overlay`, `loginVolume`, `policyPath` | `devEnv`, `egress`, `secrets`, `extensions`, `notes` | AI Agent CLI + wrapper + default policy + OAuth login volume (e.g. `claude`, `codex`) |
-| `cli` | `overlay` | `requiresVariant`, `devEnv`, `egress`, `secrets`, `extensions`, `notes` | Standalone or Variant-scoped CLI tool overlay (e.g. `cloudflare`, `terraform`, `gh`) |
-| `service` | `sidecar` | `overlay`, `requiresVariant`, `params`, `devEnv`, `egress`, `secrets`, `extensions`, `notes` | Isolated Compose sidecar on `sandbox-net` (e.g. `playwright`, `postgres`, `redis`) |
+| `agent` | `image`, `loginVolume`, `policyPath` | `devEnv`, `egress`, `secrets`, `addons`, `notes` | AI Agent CLI + wrapper + default policy + OAuth login volume (e.g. `claude`, `codex`) |
+| `cli` | `image` | `requiresToolchain`, `devEnv`, `egress`, `secrets`, `addons`, `notes` | Standalone or Toolchain-scoped CLI tool Kit Image (e.g. `cloudflare`, `terraform`, `gh`) |
+| `service` | `sidecar` | `image`, `requiresToolchain`, `params`, `devEnv`, `egress`, `secrets`, `addons`, `notes` | Isolated Compose sidecar on `internal-net` (e.g. `playwright`, `postgres`, `redis`) |
 
 Field highlights:
-- **`overlay`**: Digest-pinned OCI overlay ref `ghcr.io/valerid/dev-setup/kits/<name>:<version>@sha256:<64 hex>`.
-- **`loginVolume`**: `{ "name": "<vol>", "target": ".<dir>" }` — mounted at `/home/<variantUser>/<target>`.
+- **`image`**: Digest-pinned OCI Kit Image ref `ghcr.io/valerid/dev-setup/kits/<name>:<version>@sha256:<64 hex>`.
+- **`loginVolume`**: `{ "name": "<vol>", "target": ".<dir>" }` — mounted at `/home/<toolchainUser>/<target>`.
 - **`policyPath`**: Absolute path strictly under `/etc/dev-setup/kits/<name>/`.
-- **`requiresVariant`**: Non-empty array of compatible Variant names (e.g. `["node"]` for JS-only CLIs). Assembly fails closed on mismatch.
-- **`sidecar`**: Must attach exclusively to `sandbox-net` (`INV-1`), drop `ALL` capabilities, set `no-new-privileges:true`, never mount `docker.sock` (`INV-6`), and pin its image by digest or concrete non-`:latest` tag.
+- **`requiresToolchain`**: Non-empty array of compatible Toolchain names (e.g. `["node"]` for JS-only CLIs). Assembly fails closed on mismatch.
+- **`sidecar`**: Must attach exclusively to `internal-net` (`INV-1`), drop `ALL` capabilities, set `no-new-privileges:true`, never mount `docker.sock` (`INV-6`), and pin its image by digest or concrete non-`:latest` tag.
 
 ## Unified Secret Wiring (`secrets[]`)
 
-Declare external proxy-injected Named Secrets **once** in `secrets[]` (local dev-only sidecar credentials belong in `devEnv` + `sidecar.environment`):
+Declare external proxy-injected Secrets **once** in `secrets[]` (non-sensitive local dev-only sidecar config belongs in `devEnv` + `sidecar.environment`):
 
 ```json
 "secrets": [
@@ -50,9 +50,9 @@ Rules:
 - `upstream` is **not** auto-added to `allowDomains`: the `:8080` inject listener dials `upstream` directly without opening an unauthenticated `:3128` `CONNECT` tunnel that would bypass `allowedPathRegex`. Declare direct hosts explicitly in `egress[]` only if needed.
 - Missing host secrets are reported by `egress-proxy` `GET :8080/status` (names only, zero values) and surfaced at container start by `base/mcp/check-secrets.sh`.
 
-## `FROM scratch` OCI Overlay Contract
+## `FROM scratch` OCI Kit Image Contract
 
-Every `agent` and `cli` Kit (and any `service` Kit with `overlay`) ships a multi-stage `Dockerfile` ending in `FROM scratch` with **additive-only** files strictly under three reserved prefixes:
+Every `agent` and `cli` Kit (and any `service` Kit with `image`) ships a multi-stage `Dockerfile` ending in `FROM scratch` with **additive-only** files strictly under three reserved prefixes:
 
 - `/usr/local/bin/<tool>` — executable binary or POSIX wrapper (`0755`, root-owned)
 - `/opt/dev-setup/kits/<name>/` — Kit-private libraries/bundles (`0755`/`0644`, root-owned)
@@ -61,8 +61,8 @@ Every `agent` and `cli` Kit (and any `service` Kit with `overlay`) ships a multi
 Requirements:
 - **Zero setuid/setgid bits:** normalize permissions and strip setuid/setgid (`chmod -R u=rwX,go=rX /rootfs && find /rootfs -type f \( -perm -4000 -o -perm -2000 \) -exec chmod a-s {} +`).
 - **Never overwrite OS files** (`/etc/passwd`, `/etc/profile`, shared system libs) and never ship absolute symlinks pointing outside the three allowed prefixes.
-- **Multi-arch & ABI:** publish multi-arch OCI manifests (`linux/amd64`, `linux/arm64`) with a glibc/Debian Bookworm+ (or static) ABI contract. `agent` Kits should prefer standalone native binaries so they run on non-Node Variants (`python`, `go`, `rust`).
-- **Self-contained JS/pnpm overlays:** JS-only `cli` Kits (e.g. `wrangler`) declare `"requiresVariant": ["node"]`, install with ADR-0001 `pnpm` policy and `--config.node-linker=hoisted` under `/opt/dev-setup/kits/<name>/` (no dangling store/absolute symlinks), and expose a tiny POSIX wrapper at `/usr/local/bin/<tool>`:
+- **Multi-arch & ABI:** publish multi-arch OCI manifests (`linux/amd64`, `linux/arm64`) with a glibc/Debian Bookworm+ (or static) ABI contract. `agent` Kits should prefer standalone native binaries so they run on non-Node Toolchains (`python`, `go`, `rust`).
+- **Self-contained JS/pnpm Kit Images:** JS-only `cli` Kits (e.g. `wrangler`) declare `"requiresToolchain": ["node"]`, install with ADR-0001 `pnpm` policy and `--config.node-linker=hoisted` under `/opt/dev-setup/kits/<name>/` (no dangling store/absolute symlinks), and expose a tiny POSIX wrapper at `/usr/local/bin/<tool>`:
   ```sh
   #!/bin/sh
   exec node /opt/dev-setup/kits/<name>/node_modules/.bin/<tool> "$@"
@@ -75,4 +75,4 @@ Copy a starter from [`kits/_template/`](./_template/):
 - [`kits/_template/cli/`](./_template/cli/) — `kit.json` + `Dockerfile`
 - [`kits/_template/service/`](./_template/service/) — `kit.json`
 
-On `main`, CI builds changed `kits/*/Dockerfile` overlays for `linux/amd64` and `linux/arm64`, verifies the overlay prefix/setuid/symlink contract, publishes `ghcr.io/valerid/dev-setup/kits/<name>:<version>`, signs the digest with keyless `cosign`, and attaches SBOM + SLSA provenance attestations.
+On `main`, CI builds changed `kits/*/Dockerfile` Kit Images for `linux/amd64` and `linux/arm64`, verifies the Kit Image prefix/setuid/symlink contract (`scripts/check-kit-image.sh`), publishes `ghcr.io/valerid/dev-setup/kits/<name>:<version>`, signs the digest with keyless `cosign`, and attaches SBOM + SLSA provenance attestations.

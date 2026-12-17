@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://raw.githubusercontent.com/ValeriD/dev-setup/main/kits/kit.schema.json",
   "title": "Dev Setup Kit Manifest (v2)",
-  "description": "Declares one typed composable Kit (agent, cli, or service): OCI overlay, optional Variant restriction, parameters, isolated sidecar on sandbox-net, dev environment variables, egress domains, unified proxy-injected secrets, login volume, and pinned Agent Extensions.",
+  "description": "Declares one typed composable Kit (agent, cli, or service): Kit Image, optional Toolchain restriction, parameters, isolated sidecar on internal-net, dev environment variables, egress domains, unified proxy-injected Secrets, login volume, and pinned Agent Add-ons.",
   "type": "object",
   "required": ["name", "type", "version", "description"],
   "additionalProperties": false,
@@ -15,7 +15,7 @@
     },
     "type": {
       "enum": ["agent", "cli", "service"],
-      "description": "Explicit Kit discriminator: 'agent' (AI Agent CLI + policy + loginVolume), 'cli' (tool overlay), or 'service' (sandbox-net sidecar)."
+      "description": "Explicit Kit discriminator: 'agent' (AI Agent CLI + policy + loginVolume), 'cli' (tool Kit Image), or 'service' (internal-net sidecar)."
     },
     "version": {
       "$ref": "#/definitions/exactVersion",
@@ -31,11 +31,11 @@
       "items": { "type": "string" },
       "description": "Free-form documentation notes."
     },
-    "overlay": {
+    "image": {
       "type": "string",
       "minLength": 1,
       "pattern": "^[^\\s]+$",
-      "description": "Published FROM scratch OCI overlay image ref (ghcr.io/valerid/dev-setup/kits/<name>:<ver>@sha256:...)."
+      "description": "Published FROM scratch Kit Image ref (ghcr.io/valerid/dev-setup/kits/<name>:<ver>@sha256:...)."
     },
     "loginVolume": {
       "type": "object",
@@ -48,7 +48,7 @@
         },
         "target": {
           "$ref": "#/definitions/relPath",
-          "description": "Relative path under the Variant user's home directory (/home/<variantUser>/<target>)."
+          "description": "Relative path under the Toolchain user's home directory (/home/<toolchainUser>/<target>)."
         }
       },
       "description": "Named Docker volume persisted across container recreates (Agent OAuth login volume)."
@@ -58,7 +58,7 @@
       "pattern": "^/etc/dev-setup/kits/[a-z0-9][a-z0-9-]*/[^\\0]+$",
       "description": "Absolute path to the Agent Kit's default policy template strictly under /etc/dev-setup/kits/<name>/."
     },
-    "requiresVariant": {
+    "requiresToolchain": {
       "type": "array",
       "minItems": 1,
       "uniqueItems": true,
@@ -66,7 +66,7 @@
         "type": "string",
         "pattern": "^[a-z0-9][a-z0-9-]*$"
       },
-      "description": "Optional list of compatible Variant names (e.g. ['node'] for JS-only CLIs). Assembler fails closed if selected Variant is not listed."
+      "description": "Optional list of compatible Toolchain names (e.g. ['node'] for JS-only CLIs). Assembler fails closed if selected Toolchain is not listed."
     },
     "params": {
       "type": "object",
@@ -93,7 +93,7 @@
     },
     "sidecar": {
       "$ref": "#/definitions/sidecar",
-      "description": "Isolated Compose sidecar service running exclusively on sandbox-net."
+      "description": "Isolated Compose sidecar service running exclusively on internal-net."
     },
     "devEnv": {
       "type": "object",
@@ -113,17 +113,17 @@
       "items": { "$ref": "#/definitions/secret" },
       "description": "Unified external Named Secret declarations for egress-proxy injection (auto-wired to egress-proxy, dev, mcp-gateway, and egress-proxy /status without auto-opening allowDomains)."
     },
-    "extensions": {
+    "addons": {
       "type": "array",
-      "items": { "$ref": "#/definitions/extensionEntry" },
-      "description": "Agent Extensions bundled with this Kit. Validated against skills/dev-container/scripts/extensions/extensions.schema.json (including Pinned Refs) after parameter substitution."
+      "items": { "$ref": "#/definitions/addonEntry" },
+      "description": "Agent Add-ons bundled with this Kit. Validated against skills/dev-container/scripts/addons/addons.schema.json (including Pinned Refs) after parameter substitution."
     }
   },
   "allOf": [
     {
       "if": { "properties": { "type": { "const": "agent" } }, "required": ["type"] },
       "then": {
-        "required": ["overlay", "loginVolume", "policyPath"],
+        "required": ["image", "loginVolume", "policyPath"],
         "additionalProperties": false,
         "properties": {
           "$schema": {},
@@ -132,20 +132,20 @@
           "version": {},
           "description": {},
           "notes": {},
-          "overlay": {},
+          "image": {},
           "loginVolume": {},
           "policyPath": {},
           "devEnv": {},
           "egress": {},
           "secrets": {},
-          "extensions": {}
+          "addons": {}
         }
       }
     },
     {
       "if": { "properties": { "type": { "const": "cli" } }, "required": ["type"] },
       "then": {
-        "required": ["overlay"],
+        "required": ["image"],
         "additionalProperties": false,
         "properties": {
           "$schema": {},
@@ -154,12 +154,12 @@
           "version": {},
           "description": {},
           "notes": {},
-          "overlay": {},
-          "requiresVariant": {},
+          "image": {},
+          "requiresToolchain": {},
           "devEnv": {},
           "egress": {},
           "secrets": {},
-          "extensions": {}
+          "addons": {}
         }
       }
     },
@@ -176,13 +176,13 @@
           "description": {},
           "notes": {},
           "sidecar": {},
-          "overlay": {},
-          "requiresVariant": {},
+          "image": {},
+          "requiresToolchain": {},
           "params": {},
           "devEnv": {},
           "egress": {},
           "secrets": {},
-          "extensions": {}
+          "addons": {}
         }
       }
     }
@@ -229,8 +229,8 @@
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
-          "items": { "const": "sandbox-net" },
-          "description": "INV-1: Kit sidecars sit exclusively on internal sandbox-net."
+          "items": { "const": "internal-net" },
+          "description": "INV-1: Kit sidecars sit exclusively on Internal Network (internal-net)."
         },
         "cap_drop": {
           "type": "array",
@@ -344,7 +344,7 @@
         }
       }
     },
-    "extensionEntry": {
+    "addonEntry": {
       "type": "object",
       "required": ["kind", "agents"],
       "properties": {

@@ -1,20 +1,20 @@
-// Host-side Compose sandbox assembly orchestrator (ADR-0006, ADR-0007, ADR-0008, ADR-0009).
+// Host-side Compose Dev Container assembly orchestrator (ADR-0006, ADR-0007, ADR-0008, ADR-0009).
 // Delegates Kit loading/merging to kit-loader.mjs, Compose/devcontainer rendering
 // to compose-render.mjs, and Dockerfile rendering to dockerfile-render.mjs.
-// Performs zero host `git` execution: all git-backed extensions are fetched and
-// rendered at `docker build` time by the `extension-builder` stage.
+// Performs zero host `git` execution: all git-backed Agent Add-ons are fetched and
+// rendered at `docker build` time by the `addon-builder` stage.
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
   DEFAULT_MCP_GATEWAY_URL,
   ManifestError,
   renderMcpGatewayConfig,
-  schema as extensionsSchema,
+  schema as addonsSchema,
   secretNames,
   skillName,
   validateManifest,
   writeAtomic,
-} from './extensions/index.mjs';
+} from './addons/index.mjs';
 import {
   renderComposeYaml,
   renderDevcontainerJson,
@@ -59,23 +59,22 @@ function requireDigestRef(value, flagName, suffix = '') {
 }
 
 /**
- * Assemble a Consuming Project's `.devcontainer/` from Base + Variant + selected Kits +
- * `.devcontainer/extensions.json`. Fails closed before mutating any file if validation,
+ * Assemble a Consuming Project's `.devcontainer/` from Base + Toolchain + selected Kits +
+ * `.devcontainer/addons.json`. Fails closed before mutating any file if validation,
  * parameter resolution, or collision checks fail. Never invokes `git` on the host.
  */
 export function assembleProject({
   repo,
   kitsDir,
-  variant,
+  toolchain,
   projectDir,
   image,
   egressProxyImage,
   mcpGatewayImage,
-  extensionBuilderImage,
+  addonBuilderImage,
   githubRepo,
   patEnvVar,
   kits = [],
-  agentKits,
   params = {},
   gatewayUrl = DEFAULT_MCP_GATEWAY_URL,
 }) {
@@ -85,21 +84,21 @@ export function assembleProject({
   }
   requireDigestRef(image, '--image');
 
-  const variantDir = join(repo, 'variants', variant);
-  if (!existsSync(join(variantDir, 'variant.json'))) {
-    throw new ManifestError([`unknown Variant "${variant}"`]);
+  const toolchainDir = join(repo, 'toolchains', toolchain);
+  if (!existsSync(join(toolchainDir, 'toolchain.json'))) {
+    throw new ManifestError([`unknown Toolchain "${toolchain}"`]);
   }
 
   // Read Template defaults for sidecar/builder images, patEnvVar, githubRepo, and remoteUser when not explicitly passed
-  const tplManifestPath = join(repo, 'templates', variant, 'devcontainer-template.json');
+  const tplManifestPath = join(repo, 'templates', toolchain, 'devcontainer-template.json');
   const tplOptions = existsSync(tplManifestPath)
     ? (JSON.parse(readFileSync(tplManifestPath, 'utf8')).options ?? {})
     : {};
-  const tplDcPath = join(repo, 'templates', variant, '.devcontainer/devcontainer.json');
-  let variantUser = 'node';
+  const tplDcPath = join(repo, 'templates', toolchain, '.devcontainer/devcontainer.json');
+  let toolchainUser = 'node';
   if (existsSync(tplDcPath)) {
     const m = readFileSync(tplDcPath, 'utf8').match(/"remoteUser"\s*:\s*"([^"]+)"/);
-    if (m) variantUser = m[1];
+    if (m) toolchainUser = m[1];
   }
   const resolvedProxyImage = requireDigestRef(
     egressProxyImage ?? tplOptions.egressProxyImage?.default,
@@ -109,30 +108,23 @@ export function assembleProject({
   if (resolvedGatewayImage !== undefined) {
     requireDigestRef(resolvedGatewayImage, '--mcp-gateway-image');
   }
-  const resolvedExtBuilderImage = requireDigestRef(
-    extensionBuilderImage ?? tplOptions.extensionBuilderImage?.default,
-    '--extension-builder-image',
+  const resolvedAddonBuilderImage = requireDigestRef(
+    addonBuilderImage ?? tplOptions.addonBuilderImage?.default,
+    '--addon-builder-image',
   );
   const resolvedPatEnvVar = patEnvVar ?? tplOptions.patEnvVar?.default ?? PAT_ENV;
   const resolvedGithubRepo = githubRepo ?? tplOptions.githubRepo?.default ?? 'owner/repo';
 
-  // Determine which Kits to load: combine agentKits + optional kits without duplicates.
-  // If no agent kit is explicitly named in `kits` and `agentKits` was not explicitly provided,
-  // default to DEFAULT_AGENT_KITS (claude, codex).
+  // Determine which Kits to load: unified `--kits` selection.
+  // If no Agent Kit is explicitly named in `kits`, default to DEFAULT_AGENT_KITS (claude, codex).
   const loadedRequested = [];
   const requestedNames = [];
   for (const k of kits) {
     if (!requestedNames.includes(k)) requestedNames.push(k);
   }
   const hasExplicitAgentInKits = requestedNames.some((n) => DEFAULT_AGENT_KITS.includes(n));
-  const agentList = agentKits !== undefined
-    ? agentKits
-    : hasExplicitAgentInKits
-      ? []
-      : DEFAULT_AGENT_KITS;
-
   const allKitNames = [];
-  for (const name of [...agentList, ...requestedNames]) {
+  for (const name of [...(hasExplicitAgentInKits ? [] : DEFAULT_AGENT_KITS), ...requestedNames]) {
     if (!allKitNames.includes(name)) allKitNames.push(name);
   }
 
@@ -151,16 +143,16 @@ export function assembleProject({
 
   const activeAgents = loadedRequested.filter((k) => k.type === 'agent').map((k) => k.name);
 
-  // Read Base, Variant, and Project manifests
-  const baseManifestPath = join(repo, 'extensions/base.json');
-  const variantManifestPath = join(repo, 'variants', variant, 'extensions.json');
-  const projectManifestPath = join(project, '.devcontainer/extensions.json');
+  // Read Base, Toolchain, and Project Add-on Manifests
+  const baseManifestPath = join(repo, 'addons/base.json');
+  const toolchainManifestPath = join(repo, 'toolchains', toolchain, 'addons.json');
+  const projectManifestPath = join(project, '.devcontainer/addons.json');
   const baseManifest = JSON.parse(readFileSync(baseManifestPath, 'utf8'));
-  const variantManifest = JSON.parse(readFileSync(variantManifestPath, 'utf8'));
+  const toolchainManifest = JSON.parse(readFileSync(toolchainManifestPath, 'utf8'));
   const projectManifestExists = existsSync(projectManifestPath);
   const projectManifest = projectManifestExists
     ? JSON.parse(readFileSync(projectManifestPath, 'utf8'))
-    : { $schema: extensionsSchema.$id, extensions: [] };
+    : { $schema: addonsSchema.$id, addons: [] };
 
   // Validate project manifest before merging
   const projProblems = validateManifest(projectManifest);
@@ -170,16 +162,16 @@ export function assembleProject({
 
   // Merge everything and fail closed BEFORE writing any file
   const plan = mergeAssembly({
-    variant,
-    variantUser,
+    toolchain,
+    toolchainUser,
     devImage: image,
     egressProxyImage: resolvedProxyImage,
     mcpGatewayImage: resolvedGatewayImage,
-    extensionBuilderImage: resolvedExtBuilderImage,
+    addonBuilderImage: resolvedAddonBuilderImage,
     githubRepo: resolvedGithubRepo,
     patEnvVar: resolvedPatEnvVar,
     baseManifest,
-    variantManifest,
+    toolchainManifest,
     kits: loadedRequested,
     projectManifest,
     activeAgents,
@@ -188,8 +180,8 @@ export function assembleProject({
   if (plan.hasGateway) {
     requireDigestRef(plan.mcpGatewayImage, '--mcp-gateway-image', ' when stdio MCP servers are declared');
   }
-  for (const overlay of plan.overlays) {
-    requireDigestRef(overlay.image, `kit "${overlay.name}" overlay`);
+  for (const kitImg of plan.kitImages) {
+    requireDigestRef(kitImg.image, `kit "${kitImg.name}" image`);
   }
 
   // Prepare .devcontainer/ and atomically write declarative ADR-0009 files
@@ -199,12 +191,12 @@ export function assembleProject({
     writeAtomic(projectManifestPath, `${JSON.stringify(projectManifest, null, 2)}\n`);
   }
 
-  const resolvedExtensionsDoc = {
+  const resolvedAddonsDoc = {
     agents: plan.activeAgents,
     gatewayUrl,
-    extensions: plan.mergedExtensions.extensions.map(({ layer: _layer, ...entry }) => entry),
+    addons: plan.mergedAddons.addons.map(({ layer: _layer, ...entry }) => entry),
   };
-  writeAtomic(join(dcDir, 'extensions.resolved.json'), `${JSON.stringify(resolvedExtensionsDoc, null, 2)}\n`);
+  writeAtomic(join(dcDir, 'addons.resolved.json'), `${JSON.stringify(resolvedAddonsDoc, null, 2)}\n`);
 
   const egressProxyDoc = {
     allowDomains: plan.allowDomains,
@@ -215,7 +207,7 @@ export function assembleProject({
   const mcpGatewayPath = join(dcDir, 'mcp-gateway.json');
   const gatewayServers = [];
   if (plan.hasGateway) {
-    const gatewayCfg = renderMcpGatewayConfig(plan.mergedExtensions.extensions);
+    const gatewayCfg = renderMcpGatewayConfig(plan.mergedAddons.addons);
     gatewayServers.push(...gatewayCfg.servers.map((s) => s.name).sort());
     writeAtomic(mcpGatewayPath, `${JSON.stringify(gatewayCfg, null, 2)}\n`);
   } else if (existsSync(mcpGatewayPath)) {
@@ -238,32 +230,32 @@ export function assembleProject({
     '.devcontainer/Dockerfile',
     '.devcontainer/docker-compose.yml',
     '.devcontainer/devcontainer.json',
-    '.devcontainer/extensions.json',
-    '.devcontainer/extensions.resolved.json',
+    '.devcontainer/addons.json',
+    '.devcontainer/addons.resolved.json',
     '.devcontainer/egress-proxy.json',
     ...(plan.hasGateway ? ['.devcontainer/mcp-gateway.json'] : []),
   ];
 
-  const mcp = plan.mergedExtensions.extensions
+  const mcp = plan.mergedAddons.addons
     .filter((e) => e.kind === 'mcp' || e.kind === 'mcp-remote')
     .map((e) => e.name);
-  const skills = plan.mergedExtensions.extensions
+  const skills = plan.mergedAddons.addons
     .filter((e) => e.kind === 'skill')
     .map((e) => skillName(e));
-  const secrets = secretNames(plan.mergedExtensions.extensions, plan.mergedExtensions.secrets);
+  const secrets = secretNames(plan.mergedAddons.addons, plan.mergedAddons.secrets);
 
   return {
     ok: true,
     dir: project,
-    variant,
+    toolchain,
     kits: allKitNames,
-    agentKits: plan.activeAgents,
+    agents: plan.activeAgents,
     params: resolvedParamsByKit,
     sidecars: plan.sidecars.map((s) => s.service),
-    overlays: plan.overlays,
+    kitImages: plan.kitImages,
     injectRoutes: plan.injectRoutes.map((r) => r.id),
     hasGateway: plan.hasGateway,
-    hasPrivateExtensions: plan.hasPrivateExtensions,
+    hasPrivateAddons: plan.hasPrivateAddons,
     gatewayServers,
     mcp,
     skills,

@@ -7,7 +7,7 @@
 // Secret's `remoteEnv` line goes only with its last declaration (an MCP entry, the top-level
 // `secrets`, or a Base or Variant layer). The agent makes the edits; nothing here writes.
 import { join, resolve } from 'node:path';
-import { CONTAINER_WIDE, describeEntry } from './extensions/index.mjs';
+import { CONTAINER_WIDE, describeEntry } from './addons/index.mjs';
 import { UsageError } from './errors.mjs';
 import { PROJECT, projectLayers } from './image-layers.mjs';
 import {
@@ -52,7 +52,7 @@ export function planRemovePreset([dir, name]) {
   if (read.error) return { doc: { ok: false, ...read } };
   const { file: mfFile, manifest } = read;
 
-  const entries = manifest.extensions;
+  const entries = manifest.addons;
   const tags = countTags(entries);
   if (!tags[name]) return { doc: { ok: false, error: `no entry in ${mfFile} is tagged "preset": "${name}"`, presets: tags } };
   const indexes = entries.flatMap((e, index) => (e.preset === name ? [index] : []));
@@ -77,7 +77,7 @@ export function planRemove([dir, index]) {
   const read = readProjectManifest(project);
   if (read.error) return { doc: { ok: false, ...read } };
   const { manifest } = read;
-  const entries = manifest.extensions;
+  const entries = manifest.addons;
   const i = Number(index);
   if (!/^\d+$/.test(index) || i >= entries.length) {
     throw new UsageError(`INDEX must be one of: ${entries.map((e, n) => `${n} = ${describeEntry(e, n)}`).join('; ') || '(the manifest has no entries)'}`);

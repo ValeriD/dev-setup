@@ -1,6 +1,6 @@
 # Onboard a project
 
-Wire one project to a Variant. Work through the steps in order; each ends on the condition in **bold**. Keep a running list of what changed for the summary.
+Wire one project to a Toolchain. Work through the steps in order; each ends on the condition in **bold**. Keep a running list of what changed for the summary.
 
 ## 1. Resolve the target
 
@@ -16,21 +16,21 @@ After a clone or `git init`, run `H resolve-target <path>` again: the facts from
 
 **Done when the project folder exists, is a git repository, and the repository question (new repos only) has an answer.** Keep the latest `resolve-target` JSON: later steps use `hasDocsAgents`, `hasPackageJson` and `lockfiles`.
 
-## 2. Pick the Variant
+## 2. Pick the Toolchain
 
-Run `H variants --dir <path>`.
+Run `H toolchains --dir <path>`.
 
 - `ambiguous` false: propose `proposal`, naming the files in `matches[].signals` that point to it. Continue unless the user picks another.
-- `ambiguous` true: no or several Variants match. Show every Variant with its `description` and ask which one.
+- `ambiguous` true: no or several Toolchains match. Show every Toolchain with its `description` and ask which one.
 
-**Done when one Variant name is chosen.**
+**Done when one Toolchain name is chosen.**
 
 ## 3. Render the Template
 
-1. `H verify-image <variant>` resolves the Variant's published image to a digest and verifies its signature and provenance. On `ok: false`, report `failed`, `error` and `detail`, and stop: nothing is rendered without a verified image. On success, `image` is the reference to use.
-2. `H render-template <variant> <path> --image <image>`. Add `--option patEnvVar=<NAME>` only if the user names a different host variable for their repository PAT.
+1. `H verify-image <toolchain>` resolves the Toolchain's published image to a digest and verifies its signature and provenance. On `ok: false`, report `failed`, `error` and `detail`, and stop: nothing is rendered without a verified image. On success, `image` is the reference to use.
+2. `H render-template <toolchain> <path> --image <image>`. Add `--option patEnvVar=<NAME>` only if the user names a different host variable for their repository PAT.
 
-This writes `.devcontainer/devcontainer.json` and an empty Extension Manifest `.devcontainer/extensions.json`.
+This writes `.devcontainer/devcontainer.json` and an empty Add-on Manifest `.devcontainer/addons.json`.
 
 **Done when `H validate <path>` returns `ok: true`.** If it reports problems, show them and stop.
 
@@ -64,7 +64,7 @@ On yes, run `H up <path>`. Then branch on the `lockfiles` from step 1:
 
 Print:
 
-- the project path, the Variant, and the verified image digest with its `revision`;
+- the project path, the Toolchain, and the verified image digest with its `revision`;
 - every file created or changed (including `package.json` and `pnpm-lock.yaml` from step 5), all uncommitted, for the user to review and commit;
 - the Presets adopted, with their entry counts;
 - the GitHub repository created, if any;

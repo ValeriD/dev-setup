@@ -1,6 +1,6 @@
 # Migrate an existing project
 
-Move a project that already has its own dev container, or an npm or yarn lockfile, onto a Variant, on a `chore/dev-container` branch. Several steps reuse [onboard.md](onboard.md); follow the named step there. Work through the steps in order; each ends on the condition in **bold**. Keep a running list of what changed for the summary.
+Move a project that already has its own dev container, or an npm or yarn lockfile, onto a Toolchain, on a `chore/dev-container` branch. Several steps reuse [onboard.md](onboard.md); follow the named step there. Work through the steps in order; each ends on the condition in **bold**. Keep a running list of what changed for the summary.
 
 ## 1. Resolve the target
 
@@ -16,14 +16,14 @@ Run `git -C <path> switch -c chore/dev-container`. This branch is the one git wr
 
 **Done when `git -C <path> branch --show-current` prints `chore/dev-container`.**
 
-## 3. Pick the Variant
+## 3. Pick the Toolchain
 
 Onboard step 2.
 
 ## 4. Replace the dev container
 
-1. `H image-digest <variant>`, and tell the user the digest is **unverified**, as in onboard step 3.
-2. `H render-template <variant> <path> --image <image> --replace` (plus `--option patEnvVar=<NAME>` as in onboard step 3). It deletes the old `.devcontainer/` and writes the Template's; `replaced` lists the deleted files. They stay in git history on the original branch.
+1. `H image-digest <toolchain>`, and tell the user the digest is **unverified**, as in onboard step 3.
+2. `H render-template <toolchain> <path> --image <image> --replace` (plus `--option patEnvVar=<NAME>` as in onboard step 3). It deletes the old `.devcontainer/` and writes the Template's; `replaced` lists the deleted files. They stay in git history on the original branch.
 3. If the project root also has a `.devcontainer.json`, tell the user it is now unused and ask before deleting it.
 
 **Done when `H validate <path>` returns `ok: true`.** If it reports problems, show them and stop.

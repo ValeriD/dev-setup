@@ -17,17 +17,17 @@ RUN --mount=type=bind,source=base/install.sh,target=/tmp/dev-setup-base-install.
 # Install scripts stay disabled globally.
 RUN npm install -g --ignore-scripts pnpm@${PNPM_VERSION}
 
-# Base material, Base+Variant manifests, extension/login mount points,
+# Base material, Base+Toolchain manifests, Add-on/login mount points,
 # permissions, and setuid/setgid stripping — all owned by base/install.sh.
 RUN --mount=type=bind,source=base,target=/tmp/dev-setup-ctx/base \
-    --mount=type=bind,source=extensions/base.json,target=/tmp/dev-setup-ctx/base.json \
-    --mount=type=bind,source=variants/node/extensions.json,target=/tmp/dev-setup-ctx/variant.json \
+    --mount=type=bind,source=addons/base.json,target=/tmp/dev-setup-ctx/base.json \
+    --mount=type=bind,source=toolchains/node/addons.json,target=/tmp/dev-setup-ctx/toolchain.json \
     sh /tmp/dev-setup-ctx/base/install.sh setup \
       --user node \
-      --variant node \
+      --toolchain node \
       --base-dir /tmp/dev-setup-ctx/base \
       --base-manifest /tmp/dev-setup-ctx/base.json \
-      --variant-manifest /tmp/dev-setup-ctx/variant.json
+      --toolchain-manifest /tmp/dev-setup-ctx/toolchain.json
 
 USER node
 WORKDIR /workspace

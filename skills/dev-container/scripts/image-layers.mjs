@@ -1,6 +1,6 @@
-// The Base and Variant Extension Layers a Consuming Project runs, read from the image its
+// The Base and Toolchain Add-on Layers a Consuming Project runs, read from the image its
 // devcontainer.json pins: the image ships them as /opt/dev-setup/manifests/base.json and
-// <variant>.json (variants/<name>/Dockerfile). Never from this checkout, which may differ
+// <toolchain>.json (toolchains/<name>/Dockerfile). Never from this checkout, which may differ
 // from what the image was built from.
 //
 // The image is never run and never pulled: `docker create --pull never` makes a container
@@ -9,13 +9,13 @@
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { validateManifest } from './extensions/index.mjs';
+import { validateManifest } from './addons/index.mjs';
 import { docker } from './docker.mjs';
 import { readJson, readJsonc, resolveDevcontainerImage } from './manifests.mjs';
 
 export const IMAGE_MANIFESTS = '/opt/dev-setup/manifests';
 const BASE = 'Base';
-const VARIANT = 'Variant';
+const TOOLCHAIN = 'Toolchain';
 export const PROJECT = 'Consuming Project';
 
 /** The `image` a project's devcontainer.json (or its Compose dev service) names, or null when it cannot be read. */
@@ -62,8 +62,8 @@ export function readImageLayers(image) {
     for (const f of ['base.json', ...files.filter((x) => x !== 'base.json')]) {
       const { value, error } = readJson(join(dir, f));
       const problems = error ? [error] : validateManifest(value);
-      if (problems.length) return unknown(`${IMAGE_MANIFESTS}/${f} in ${image} is not a valid Extension Manifest: ${problems.join('; ')}`);
-      layers.push(f === 'base.json' ? { layer: BASE, manifest: value } : { layer: VARIANT, variant: f.slice(0, -'.json'.length), manifest: value });
+      if (problems.length) return unknown(`${IMAGE_MANIFESTS}/${f} in ${image} is not a valid Add-on Manifest: ${problems.join('; ')}`);
+      layers.push(f === 'base.json' ? { layer: BASE, manifest: value } : { layer: TOOLCHAIN, toolchain: f.slice(0, -'.json'.length), manifest: value });
     }
     return { known: true, image, layers };
   } finally {

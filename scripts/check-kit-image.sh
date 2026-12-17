@@ -1,15 +1,15 @@
 #!/bin/sh
-# Verifies that a built FROM scratch Kit overlay OCI image conforms to ADR-0009:
+# Verifies that a built FROM scratch Kit Image conforms to ADR-0009:
 #   - Every file lives strictly under:
 #       /usr/local/bin/
 #       /opt/dev-setup/kits/<name>/
 #       /etc/dev-setup/kits/<name>/
 #     (or their parent directories).
 #   - Zero setuid or setgid mode bits.
-#   - Zero symlinks pointing outside the allowed prefixes.
+#   - Zero symlinks pointing outside the allowed prefixes or broken symlinks.
 #
-# Usage: scripts/check-kit-overlay.sh <image> <kit-name>
-#        scripts/check-kit-overlay.sh --tar-list <kit-name>   (reads `tar -tv` from stdin; Tier 1 tests)
+# Usage: scripts/check-kit-image.sh <image> <kit-name>
+#        scripts/check-kit-image.sh --tar-list <kit-name>   (reads `tar -tv` from stdin; Tier 1 tests)
 set -eu
 
 usage() {
@@ -22,7 +22,7 @@ mode=$1
 kit=$2
 
 if ! printf '%s\n' "$kit" | grep -Eq '^[a-z0-9][a-z0-9-]*$'; then
-  echo "check-kit-overlay.sh: invalid kit name '$kit'" >&2
+  echo "check-kit-image.sh: invalid kit name '$kit'" >&2
   exit 2
 fi
 
@@ -135,19 +135,19 @@ stream_tar_list | awk -v kit="$kit" '
 
     # 1. Check setuid / setgid bits
     if (mode ~ /[sS]/) {
-      printf "check-kit-overlay.sh: setuid/setgid bit not allowed: %s (%s)\n", path, mode > "/dev/stderr"
+      printf "check-kit-image.sh: setuid/setgid bit not allowed: %s (%s)\n", path, mode > "/dev/stderr"
       bad++
     }
 
     # 2. Check allowed prefixes
     if (ftype == "d") {
       if (!is_allowed_dir(path)) {
-        printf "check-kit-overlay.sh: directory outside allowed prefixes: %s\n", path > "/dev/stderr"
+        printf "check-kit-image.sh: directory outside allowed prefixes: %s\n", path > "/dev/stderr"
         bad++
       }
     } else {
       if (!is_allowed_path(path)) {
-        printf "check-kit-overlay.sh: file outside allowed prefixes: %s\n", path > "/dev/stderr"
+        printf "check-kit-image.sh: file outside allowed prefixes: %s\n", path > "/dev/stderr"
         bad++
       } else {
         files++
@@ -159,7 +159,7 @@ stream_tar_list | awk -v kit="$kit" '
       if (substr(target, 1, 1) == "/") {
         norm = normalize_path(substr(target, 2))
         if (norm == "" || !is_allowed_path(norm)) {
-          printf "check-kit-overlay.sh: absolute symlink escapes allowed prefixes: %s -> %s\n", path, target > "/dev/stderr"
+          printf "check-kit-image.sh: absolute symlink escapes allowed prefixes: %s -> %s\n", path, target > "/dev/stderr"
           bad++
         } else {
           links[++nlinks] = path
@@ -170,7 +170,7 @@ stream_tar_list | awk -v kit="$kit" '
         base = parent_dir(path)
         norm = normalize_path((base == "" ? "" : base "/") target)
         if (norm == "" || !is_allowed_path(norm)) {
-          printf "check-kit-overlay.sh: relative symlink escapes allowed prefixes: %s -> %s\n", path, target > "/dev/stderr"
+          printf "check-kit-image.sh: relative symlink escapes allowed prefixes: %s -> %s\n", path, target > "/dev/stderr"
           bad++
         } else {
           links[++nlinks] = path
@@ -184,15 +184,15 @@ stream_tar_list | awk -v kit="$kit" '
   END {
     for (i = 1; i <= nlinks; i++) {
       if (!(link_norm[i] in seen)) {
-        printf "check-kit-overlay.sh: broken symlink: %s -> %s (resolved: /%s)\n", links[i], link_raw[i], link_norm[i] > "/dev/stderr"
+        printf "check-kit-image.sh: broken symlink: %s -> %s (resolved: /%s)\n", links[i], link_raw[i], link_norm[i] > "/dev/stderr"
         bad++
       }
     }
     if (bad > 0) exit 1
     if (files == 0) {
-      printf "check-kit-overlay.sh: overlay image contains no files under allowed prefixes for kit %s\n", kit > "/dev/stderr"
+      printf "check-kit-image.sh: Kit Image contains no files under allowed prefixes for kit %s\n", kit > "/dev/stderr"
       exit 1
     }
-    printf "kit overlay ok: %s (%d entries)\n", kit, files
+    printf "kit image ok: %s (%d entries)\n", kit, files
   }
 '

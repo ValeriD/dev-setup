@@ -1,17 +1,17 @@
 #!/bin/sh
-# Variant-agnostic Base setup for hardened dev containers (POSIX sh, zero extra deps).
+# Toolchain-agnostic Base setup for hardened Dev Containers (POSIX sh, zero extra deps).
 #
 # Subcommands:
 #   packages
 #       Install Base OS packages (git, ca-certificates, curl).
-#   setup --user USER --variant NAME --base-dir DIR \
-#         --base-manifest FILE --variant-manifest FILE
-#       Install Base material, Base+Variant manifests, extension mount points,
-#       dev-user login mount points, permissions, and strip all setuid/setgid bits.
+#   setup --user USER --toolchain NAME --base-dir DIR \
+#         --base-manifest FILE --toolchain-manifest FILE
+#       Install Base material, Base+Toolchain Add-on Manifests, mount points,
+#       permissions, and strip all setuid/setgid bits.
 set -eu
 
 usage() {
-  echo "usage: $0 packages | setup --user USER --variant NAME --base-dir DIR --base-manifest FILE --variant-manifest FILE" >&2
+  echo "usage: $0 packages | setup --user USER --toolchain NAME --base-dir DIR --base-manifest FILE --toolchain-manifest FILE" >&2
   exit 2
 }
 
@@ -22,19 +22,19 @@ install_packages() {
 }
 
 install_setup() {
-  dev_user= variant= base_dir= base_manifest= variant_manifest=
+  dev_user= toolchain= base_dir= base_manifest= toolchain_manifest=
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --user) dev_user=$2; shift 2 ;;
-      --variant) variant=$2; shift 2 ;;
+      --toolchain) toolchain=$2; shift 2 ;;
       --base-dir) base_dir=$2; shift 2 ;;
       --base-manifest) base_manifest=$2; shift 2 ;;
-      --variant-manifest) variant_manifest=$2; shift 2 ;;
+      --toolchain-manifest) toolchain_manifest=$2; shift 2 ;;
       *) usage ;;
     esac
   done
-  [ -n "$dev_user" ] && [ -n "$variant" ] && [ -n "$base_dir" ] \
-    && [ -n "$base_manifest" ] && [ -n "$variant_manifest" ] || usage
+  [ -n "$dev_user" ] && [ -n "$toolchain" ] && [ -n "$base_dir" ] \
+    && [ -n "$base_manifest" ] && [ -n "$toolchain_manifest" ] || usage
 
   dev_home=$(awk -F: -v u="$dev_user" '$1 == u { print $6 }' /etc/passwd)
   [ -n "$dev_home" ] || { echo "base/install.sh: user '$dev_user' not found in /etc/passwd" >&2; exit 1; }
@@ -54,10 +54,10 @@ install_setup() {
     sed -i '1i . /etc/profile.d/dev-setup-scrub.sh' /etc/bash.bashrc
   fi
 
-  # Base and Variant Extension Manifests (read by host-side `image-layers.mjs`; extensions
-  # themselves are fetched and rendered on the host and mounted read-only into `dev`).
+  # Base and Toolchain Add-on Manifests (read by host-side `image-layers.mjs`; Add-ons
+  # themselves are fetched and rendered at build time by `addon-builder`).
   cp "$base_manifest" /opt/dev-setup/manifests/base.json
-  cp "$variant_manifest" "/opt/dev-setup/manifests/${variant}.json"
+  cp "$toolchain_manifest" "/opt/dev-setup/manifests/${toolchain}.json"
 
   # Normalize permissions in a single pass and strip all setuid/setgid bits.
   chmod 755 /usr/local/share/dev-setup/check-secrets.sh /usr/local/share/dev-setup/post-start.sh

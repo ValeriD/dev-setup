@@ -1,12 +1,12 @@
 #!/bin/sh
-# Determines which Variant images, overlay Kits, sidecars, extension-builder,
+# Determines which Toolchain images, Kit Images, sidecars, addon-builder,
 # and Templates need testing or publishing for the current GitHub Actions event.
 # Outputs JSON matrix arrays and boolean guards to stdout (and $GITHUB_OUTPUT).
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=${REPO_ROOT:-$(CDPATH= cd -- "${SCRIPT_DIR}/.." && pwd)}
-VARIANTS_DIR=${VARIANTS_DIR:-${REPO_ROOT}/variants}
+TOOLCHAINS_DIR=${TOOLCHAINS_DIR:-${REPO_ROOT}/toolchains}
 KITS_DIR=${KITS_DIR:-${REPO_ROOT}/kits}
 
 EVENT_NAME=${EVENT_NAME:-}
@@ -67,18 +67,18 @@ has_items() {
   fi
 }
 
-# Discover Variants dynamically from <VARIANTS_DIR>/*/Dockerfile
-all_variants=""
-for df in "${VARIANTS_DIR}"/*/Dockerfile; do
+# Discover Toolchains dynamically from <TOOLCHAINS_DIR>/*/Dockerfile
+all_toolchains=""
+for df in "${TOOLCHAINS_DIR}"/*/Dockerfile; do
   [ -f "$df" ] || continue
-  v=$(basename "$(dirname "$df")")
-  all_variants=$(add_unique "$v" "$all_variants")
+  t=$(basename "$(dirname "$df")")
+  all_toolchains=$(add_unique "$t" "$all_toolchains")
 done
-if [ -n "$all_variants" ]; then
-  all_variants=$(printf '%s\n' $all_variants | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')
+if [ -n "$all_toolchains" ]; then
+  all_toolchains=$(printf '%s\n' $all_toolchains | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')
 fi
 
-# Discover overlay Kits dynamically from <KITS_DIR>/*/Dockerfile (skipping _-prefixed dirs)
+# Discover Kit Images dynamically from <KITS_DIR>/*/Dockerfile (skipping _-prefixed dirs)
 all_kits=""
 for df in "${KITS_DIR}"/*/Dockerfile; do
   [ -f "$df" ] || continue
@@ -100,9 +100,9 @@ for s in egress-proxy mcp-gateway; do
   fi
 done
 
-has_ext_builder=false
-if [ -f "${REPO_ROOT}/extension-builder/Dockerfile" ]; then
-  has_ext_builder=true
+has_addon_builder=false
+if [ -f "${REPO_ROOT}/addon-builder/Dockerfile" ]; then
+  has_addon_builder=true
 fi
 
 everything=false
@@ -145,24 +145,24 @@ case "$EVENT_NAME" in
     ;;
 esac
 
-img_variants=""
-tpl_variants=""
-tst_variants=""
+img_toolchains=""
+tpl_toolchains=""
+tst_toolchains=""
 changed_kits=""
 tst_kits=""
 changed_sidecars=""
-changed_ext_builder=false
-test_ext_builder=false
+changed_addon_builder=false
+test_addon_builder=false
 
 if [ "$everything" = true ]; then
-  img_variants=$all_variants
-  tpl_variants=$all_variants
-  tst_variants=$all_variants
+  img_toolchains=$all_toolchains
+  tpl_toolchains=$all_toolchains
+  tst_toolchains=$all_toolchains
   changed_kits=$all_kits
   tst_kits=$all_kits
   changed_sidecars=$all_sidecars
-  changed_ext_builder=$has_ext_builder
-  test_ext_builder=$has_ext_builder
+  changed_addon_builder=$has_addon_builder
+  test_addon_builder=$has_addon_builder
 else
   all_img=false
   all_tpl=false
@@ -174,17 +174,17 @@ else
   for f in $files; do
     [ -n "$f" ] || continue
     case "$f" in
-      base/*|extensions/*|.dockerignore)
+      base/*|addons/*|.dockerignore)
         all_img=true
         all_tst=true
         ;;
-      variants/*)
-        rest=${f#variants/}
-        v=${rest%%/*}
-        if in_list "$v" "$all_variants"; then
-          img_variants=$(add_unique "$v" "$img_variants")
-          tpl_variants=$(add_unique "$v" "$tpl_variants")
-          tst_variants=$(add_unique "$v" "$tst_variants")
+      toolchains/*)
+        rest=${f#toolchains/}
+        t=${rest%%/*}
+        if in_list "$t" "$all_toolchains"; then
+          img_toolchains=$(add_unique "$t" "$img_toolchains")
+          tpl_toolchains=$(add_unique "$t" "$tpl_toolchains")
+          tst_toolchains=$(add_unique "$t" "$tst_toolchains")
         fi
         ;;
       kits/*)
@@ -198,20 +198,20 @@ else
           fi
         fi
         ;;
-      extension-builder/*|skills/dev-container/scripts/extensions/*|skills/dev-container/scripts/package.json|skills/dev-container/scripts/pnpm-lock.yaml|skills/dev-container/scripts/pnpm-workspace.yaml)
-        if [ "$has_ext_builder" = true ]; then
-          changed_ext_builder=true
-          test_ext_builder=true
+      addon-builder/*|skills/dev-container/scripts/addons/*|skills/dev-container/scripts/package.json|skills/dev-container/scripts/pnpm-lock.yaml|skills/dev-container/scripts/pnpm-workspace.yaml)
+        if [ "$has_addon_builder" = true ]; then
+          changed_addon_builder=true
+          test_addon_builder=true
           all_tpl=true
         fi
         all_tst=true
         ;;
       templates/*)
         rest=${f#templates/}
-        v=${rest%%/*}
-        if in_list "$v" "$all_variants"; then
-          tpl_variants=$(add_unique "$v" "$tpl_variants")
-          tst_variants=$(add_unique "$v" "$tst_variants")
+        t=${rest%%/*}
+        if in_list "$t" "$all_toolchains"; then
+          tpl_toolchains=$(add_unique "$t" "$tpl_toolchains")
+          tst_toolchains=$(add_unique "$t" "$tst_toolchains")
         fi
         ;;
       egress-proxy/*|mcp-gateway/*)
@@ -225,7 +225,7 @@ else
         fi
         all_tst=true
         ;;
-      scripts/check-kit-overlay.sh)
+      scripts/check-kit-image.sh)
         tst_kits=$all_kits
         all_tst=true
         ;;
@@ -238,18 +238,18 @@ else
   IFS=$old_ifs
 
   if [ "$all_img" = true ]; then
-    img_variants=$all_variants
-    tpl_variants=$all_variants
+    img_toolchains=$all_toolchains
+    tpl_toolchains=$all_toolchains
   fi
   if [ "$all_tpl" = true ]; then
-    tpl_variants=$all_variants
+    tpl_toolchains=$all_toolchains
   fi
   if [ "$all_tst" = true ]; then
-    tst_variants=$all_variants
+    tst_toolchains=$all_toolchains
   fi
 fi
 
-test_variants=$(filter_order "$all_variants" "$tst_variants")
+test_toolchains=$(filter_order "$all_toolchains" "$tst_toolchains")
 test_kits=$(filter_order "$all_kits" "$tst_kits")
 
 on_main=false
@@ -257,34 +257,34 @@ if [ "$EVENT_NAME" != "pull_request" ] && [ "$REF" = "refs/heads/main" ]; then
   on_main=true
 fi
 
-publish_variants=""
-template_variants=""
+publish_toolchains=""
+template_toolchains=""
 publish_sidecars=""
 publish_kits=""
-publish_extension_builder=false
+publish_addon_builder=false
 if [ "$on_main" = true ]; then
-  publish_variants=$(filter_order "$all_variants" "$img_variants")
-  template_variants=$(filter_order "$all_variants" "$tpl_variants")
+  publish_toolchains=$(filter_order "$all_toolchains" "$img_toolchains")
+  template_toolchains=$(filter_order "$all_toolchains" "$tpl_toolchains")
   publish_sidecars=$(filter_order "$all_sidecars" "$changed_sidecars")
   publish_kits=$(filter_order "$all_kits" "$changed_kits")
-  publish_extension_builder=$changed_ext_builder
+  publish_addon_builder=$changed_addon_builder
 fi
 
 out=$(cat <<EOF
-test_variants=$(to_json_array "$test_variants")
-publish_variants=$(to_json_array "$publish_variants")
-template_variants=$(to_json_array "$template_variants")
+test_toolchains=$(to_json_array "$test_toolchains")
+publish_toolchains=$(to_json_array "$publish_toolchains")
+template_toolchains=$(to_json_array "$template_toolchains")
 publish_sidecars=$(to_json_array "$publish_sidecars")
 test_kits=$(to_json_array "$test_kits")
 publish_kits=$(to_json_array "$publish_kits")
-has_test_variants=$(has_items "$test_variants")
-has_publish_variants=$(has_items "$publish_variants")
-has_template_variants=$(has_items "$template_variants")
+has_test_toolchains=$(has_items "$test_toolchains")
+has_publish_toolchains=$(has_items "$publish_toolchains")
+has_template_toolchains=$(has_items "$template_toolchains")
 has_publish_sidecars=$(has_items "$publish_sidecars")
 has_test_kits=$(has_items "$test_kits")
 has_publish_kits=$(has_items "$publish_kits")
-test_extension_builder=${test_ext_builder}
-publish_extension_builder=${publish_extension_builder}
+test_addon_builder=${test_addon_builder}
+publish_addon_builder=${publish_addon_builder}
 EOF
 )
 

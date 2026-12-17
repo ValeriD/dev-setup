@@ -15,14 +15,14 @@ const run = (m, text) => m.matchStrings.flatMap((s) => [...text.matchAll(new Reg
 const patternMatches = (m, file) => m.managerFilePatterns.some((p) => new RegExp(p.slice(1, -1)).test(file));
 
 test('regex managers match Dockerfile ARG pins across variants, Agent Kit overlays, and mcp-gateway', () => {
-  const nodeDocker = read('variants/node/Dockerfile');
-  const pnpmMgr = config.customManagers.find((x) => x.depNameTemplate === 'pnpm' && patternMatches(x, 'variants/node/Dockerfile'));
-  assert.ok(pnpmMgr, 'pnpm manager should cover variants/node/Dockerfile');
-  assert.ok(patternMatches(pnpmMgr, 'variants/python/Dockerfile'), 'pnpm should match multi-variant Dockerfiles');
+  const nodeDocker = read('toolchains/node/Dockerfile');
+  const pnpmMgr = config.customManagers.find((x) => x.depNameTemplate === 'pnpm' && patternMatches(x, 'toolchains/node/Dockerfile'));
+  assert.ok(pnpmMgr, 'pnpm manager should cover toolchains/node/Dockerfile');
+  assert.ok(patternMatches(pnpmMgr, 'toolchains/python/Dockerfile'), 'pnpm should match multi-variant Dockerfiles');
   assert.ok(patternMatches(pnpmMgr, 'mcp-gateway/Dockerfile'), 'pnpm manager should cover mcp-gateway/Dockerfile');
   assert.ok(patternMatches(pnpmMgr, 'kits/cloudflare/Dockerfile'), 'pnpm manager should cover kits/cloudflare/Dockerfile');
-  assert.ok(patternMatches(pnpmMgr, 'extension-builder/Dockerfile'), 'pnpm manager should cover extension-builder/Dockerfile');
-  for (const file of ['variants/node/Dockerfile', 'mcp-gateway/Dockerfile', 'kits/cloudflare/Dockerfile', 'extension-builder/Dockerfile']) {
+  assert.ok(patternMatches(pnpmMgr, 'addon-builder/Dockerfile'), 'pnpm manager should cover addon-builder/Dockerfile');
+  for (const file of ['toolchains/node/Dockerfile', 'mcp-gateway/Dockerfile', 'kits/cloudflare/Dockerfile', 'addon-builder/Dockerfile']) {
     const content = read(file);
     const [hit] = run(pnpmMgr, content);
     assert.ok(hit, file);
@@ -58,7 +58,7 @@ test('regex managers match Dockerfile ARG pins across variants, Agent Kit overla
     assert.match(hit.currentDigest, /^sha256:[0-9a-f]{64}$/);
   }
 
-  assert.doesNotMatch(nodeDocker, /CLAUDE_CODE_VERSION|CODEX_VERSION|AGENT_KITS/, 'variants/node/Dockerfile must stay pure (no baked-in Agents)');
+  assert.doesNotMatch(nodeDocker, /CLAUDE_CODE_VERSION|CODEX_VERSION|AGENT_KITS/, 'toolchains/node/Dockerfile must stay pure (no baked-in Agents)');
 });
 
 test('docker:pinDigests is enabled for Dockerfile base images', () => {
@@ -116,13 +116,13 @@ test('the cosign container pin in the skill helper is tracked with its tag and d
 test('manifest manager extracts Pinned Ref SHAs and ignores other keys', () => {
   const m = manager('git-refs');
   const a = 'a'.repeat(40), b = 'b'.repeat(40);
-  const text = JSON.stringify({ extensions: [
+  const text = JSON.stringify({ addons: [
     { kind: 'skill', agents: ['claude'], source: { github: 'o/skills', path: 'x', sha: a } },
     { kind: 'plugin', agents: ['claude'], source: { marketplace: 'o/market', plugin: 'p', sha: b } },
     { kind: 'mcp', agents: ['claude'], name: 'n', source: { npm: 'pkg', version: '1.0.0' } },
   ] }, null, 2);
   assert.deepEqual(run(m, text).map((g) => [g.depName, g.currentDigest]), [['o/skills', a], ['o/market', b]]);
-  for (const f of ['extensions/base.json', 'variants/node/extensions.json', 'presets/engineering-workflow.json']) {
+  for (const f of ['addons/base.json', 'toolchains/node/addons.json', 'presets/engineering-workflow.json']) {
     assert.ok(patternMatches(m, f), f);
   }
   const presetHits = run(m, read('presets/engineering-workflow.json'));
@@ -159,10 +159,10 @@ test('ADR-0001 pnpm 7-day supply-chain policy stays in parity across all Dockerf
   };
 
   for (const file of [
-    'variants/node/Dockerfile',
+    'toolchains/node/Dockerfile',
     'mcp-gateway/Dockerfile',
     'kits/cloudflare/Dockerfile',
-    'extension-builder/Dockerfile',
+    'addon-builder/Dockerfile',
   ]) {
     const text = read(file);
     for (const [k, v] of Object.entries(requiredFlags)) {
@@ -170,11 +170,11 @@ test('ADR-0001 pnpm 7-day supply-chain policy stays in parity across all Dockerf
     }
   }
 
-  const variantDc = read('variants/node/devcontainer.json');
+  const variantDc = read('toolchains/node/devcontainer.json');
   for (const [k, v] of Object.entries(requiredFlags)) {
     assert.ok(
       new RegExp(`"${k}"\\s*:\\s*"${v}"`).test(variantDc),
-      `variants/node/devcontainer.json is missing ADR-0001 policy "${k}": "${v}"`,
+      `toolchains/node/devcontainer.json is missing ADR-0001 policy "${k}": "${v}"`,
     );
   }
 });

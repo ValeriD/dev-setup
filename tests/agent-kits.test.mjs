@@ -14,7 +14,7 @@ const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DIGEST = 'sha256:' + 'a'.repeat(64);
 const IMAGE = `ghcr.io/valerid/dev-setup/node@${DIGEST}`;
 
-test('base/ is slim: no claude/codex files, no yolo wrappers, no Agent egress domains in extensions/base.json', () => {
+test('base/ is slim: no claude/codex files, no yolo wrappers, no Agent egress domains in addons/base.json', () => {
   for (const removed of [
     'base/claude',
     'base/codex',
@@ -39,26 +39,26 @@ test('base/ is slim: no claude/codex files, no yolo wrappers, no Agent egress do
   const syntax = spawnSync('sh', ['-n', join(REPO, 'base/install.sh')], { encoding: 'utf8' });
   assert.equal(syntax.status, 0, `base/install.sh syntax error: ${syntax.stderr}`);
 
-  const baseManifest = JSON.parse(readFileSync(join(REPO, 'extensions/base.json'), 'utf8'));
+  const baseManifest = JSON.parse(readFileSync(join(REPO, 'addons/base.json'), 'utf8'));
   for (const domain of ['anthropic.com', 'claude.ai', 'claude.com', 'openai.com', 'chatgpt.com']) {
-    assert.ok(!baseManifest.egress.includes(domain), `extensions/base.json must not include Agent domain ${domain}`);
+    assert.ok(!baseManifest.egress.includes(domain), `addons/base.json must not include Agent domain ${domain}`);
   }
   assert.equal(baseManifest.egress[0], 'registry.npmjs.org');
   assert.ok(baseManifest.egress.includes('github.com'));
 });
 
-test('kits/claude and kits/codex are FROM scratch overlays, legacy installers are removed, and variants/node is pure', () => {
-  const nodeDockerfile = readFileSync(join(REPO, 'variants/node/Dockerfile'), 'utf8');
+test('kits/claude and kits/codex are FROM scratch overlays, legacy installers are removed, and toolchains/node is pure', () => {
+  const nodeDockerfile = readFileSync(join(REPO, 'toolchains/node/Dockerfile'), 'utf8');
   assert.doesNotMatch(
     nodeDockerfile,
     /CLAUDE_CODE_VERSION|CODEX_VERSION|AGENT_KITS|kits\/claude|kits\/codex/,
-    'variants/node/Dockerfile must not bake in Agent Kits',
+    'toolchains/node/Dockerfile must not bake in Agent Kits',
   );
   assert.match(nodeDockerfile, /ARG PNPM_VERSION=/);
   assert.match(nodeDockerfile, /base\/install\.sh/);
 
-  const overlayCheckSyntax = spawnSync('sh', ['-n', join(REPO, 'scripts/check-kit-overlay.sh')], { encoding: 'utf8' });
-  assert.equal(overlayCheckSyntax.status, 0, `scripts/check-kit-overlay.sh syntax error: ${overlayCheckSyntax.stderr}`);
+  const overlayCheckSyntax = spawnSync('sh', ['-n', join(REPO, 'scripts/check-kit-image.sh')], { encoding: 'utf8' });
+  assert.equal(overlayCheckSyntax.status, 0, `scripts/check-kit-image.sh syntax error: ${overlayCheckSyntax.stderr}`);
 
   const expected = {
     claude: {
@@ -86,7 +86,7 @@ test('kits/claude and kits/codex are FROM scratch overlays, legacy installers ar
     assert.equal(kit.type, 'agent');
     assert.match(kit.version, /^\d+\.\d+\.\d+$/);
     assert.ok(
-      kit.overlay.startsWith(`ghcr.io/valerid/dev-setup/kits/${name}:${kit.version}@sha256:`),
+      kit.image.startsWith(`ghcr.io/valerid/dev-setup/kits/${name}:${kit.version}@sha256:`),
       `kits/${name}/kit.json overlay must be digest-pinned for ${name}:${kit.version}`,
     );
 
@@ -105,15 +105,15 @@ test('kits/claude and kits/codex are FROM scratch overlays, legacy installers ar
   }
 });
 
-test('assemble --agent-kits selects only the chosen Agent Kit overlays and egress domains and fails closed on unknown kits', async () => {
+test('assemble --kits selects only the chosen Agent Kit overlays and egress domains and fails closed on unknown kits', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'dev-setup-agent-kits-'));
   const pinnedKits = makePinnedKitsDir(REPO);
   const proxyImg = `ghcr.io/valerid/dev-setup/egress-proxy@sha256:${'b'.repeat(64)}`;
-  const extBuilderImg = `ghcr.io/valerid/dev-setup/extension-builder@sha256:${'d'.repeat(64)}`;
-  const baseArgs = ['assemble', 'node', dir, '--image', IMAGE, '--egress-proxy-image', proxyImg, '--extension-builder-image', extBuilderImg];
+  const extBuilderImg = `ghcr.io/valerid/dev-setup/addon-builder@sha256:${'d'.repeat(64)}`;
+  const baseArgs = ['assemble', 'node', dir, '--image', IMAGE, '--egress-proxy-image', proxyImg, '--addon-builder-image', extBuilderImg];
   try {
     // Claude-only selection: anthropic/claude domains allowed, openai/chatgpt absent, codex overlay omitted.
-    const claudeOnly = await runSkill([...baseArgs, '--agent-kits', 'claude'], { repo: REPO, kitsDir: pinnedKits });
+    const claudeOnly = await runSkill([...baseArgs, '--kits', 'claude'], { repo: REPO, kitsDir: pinnedKits });
     assert.equal(claudeOnly.code, 0, JSON.stringify(claudeOnly.doc));
     const claudeDf = readFileSync(join(dir, '.devcontainer/Dockerfile'), 'utf8');
     assert.match(claudeDf, /kits\/claude:/);
@@ -127,7 +127,7 @@ test('assemble --agent-kits selects only the chosen Agent Kit overlays and egres
     }
 
     // Codex-only selection: openai/chatgpt allowed, anthropic/claude absent, claude overlay omitted.
-    const codexOnly = await runSkill([...baseArgs, '--agent-kits', 'codex'], { repo: REPO, kitsDir: pinnedKits });
+    const codexOnly = await runSkill([...baseArgs, '--kits', 'codex'], { repo: REPO, kitsDir: pinnedKits });
     assert.equal(codexOnly.code, 0, JSON.stringify(codexOnly.doc));
     const codexDf = readFileSync(join(dir, '.devcontainer/Dockerfile'), 'utf8');
     assert.match(codexDf, /kits\/codex:/);
@@ -140,7 +140,7 @@ test('assemble --agent-kits selects only the chosen Agent Kit overlays and egres
       assert.ok(!codexProxy.allowDomains.includes(d), `codex-only must not allow ${d}`);
     }
 
-    // Default (no --agent-kits): includes both claude and codex.
+    // Default (no --kits): includes both claude and codex.
     const both = await runSkill(baseArgs, { repo: REPO, kitsDir: pinnedKits });
     assert.equal(both.code, 0, JSON.stringify(both.doc));
     const bothProxy = JSON.parse(readFileSync(join(dir, '.devcontainer/egress-proxy.json'), 'utf8'));
@@ -149,7 +149,7 @@ test('assemble --agent-kits selects only the chosen Agent Kit overlays and egres
     }
 
     // Unknown kit fails closed.
-    const bad = await runSkill([...baseArgs, '--agent-kits', 'claude,bogus'], { repo: REPO, kitsDir: pinnedKits });
+    const bad = await runSkill([...baseArgs, '--kits', 'claude,bogus'], { repo: REPO, kitsDir: pinnedKits });
     assert.equal(bad.code, 1);
     assert.equal(bad.doc.ok, false);
     assert.ok(bad.doc.problems?.some((p) => /unknown kit "bogus"/i.test(p)), JSON.stringify(bad.doc));
@@ -159,8 +159,8 @@ test('assemble --agent-kits selects only the chosen Agent Kit overlays and egres
   }
 });
 
-test('scripts/check-kit-overlay.sh enforces allowed prefixes, zero setuid, valid symlinks, and rejects broken/escaping symlinks', () => {
-  const script = join(REPO, 'scripts/check-kit-overlay.sh');
+test('scripts/check-kit-image.sh enforces allowed prefixes, zero setuid, valid symlinks, and rejects broken/escaping symlinks', () => {
+  const script = join(REPO, 'scripts/check-kit-image.sh');
   const check = (kit, tarList) =>
     spawnSync('sh', [script, '--tar-list', kit], { input: tarList, encoding: 'utf8' });
 

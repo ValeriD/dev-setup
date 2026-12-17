@@ -1,18 +1,18 @@
 # Update the image
 
-Move a Consuming Project to the newest published, verified image of its Variant. Work through the steps in order; each ends on the condition in **bold**.
+Move a Consuming Project to the newest published, verified image of its Toolchain. Work through the steps in order; each ends on the condition in **bold**.
 
 The digest is the project's trust anchor. A digest reaches `devcontainer.json` only from a `verify-image` result with `verified: true`, and only after the user says yes. When verification fails, the project stays exactly as it is.
 
 ## 1. Read the current image
 
-Run `H validate <dir>`. `image` is the current digest-pinned reference and `variant` the Variant it belongs to.
+Run `H validate <dir>`. `image` is the current digest-pinned reference and `toolchain` the Toolchain it belongs to.
 
-**Done when you hold `image` and `variant`.** If `validate` reports problems, or `variant` is null (the image is not one of this repository's Variants), show that and stop.
+**Done when you hold `image` and `toolchain`.** If `validate` reports problems, or `toolchain` is null (the image is not one of this repository's Toolchains), show that and stop.
 
 ## 2. Verify the newest image
 
-Run `H verify-image <variant> --current <image>`. It resolves the Variant's published tag to a digest, checks the cosign keyless signature (only this repository's release workflow on `main` is accepted) and the SLSA provenance attestation, then reads the image labels and compares them with the current image.
+Run `H verify-image <toolchain> --current <image>`. It resolves the Toolchain's published tag to a digest, checks the cosign keyless signature (only this repository's release workflow on `main` is accepted) and the SLSA provenance attestation, then reads the image labels and compares them with the current image.
 
 - `ok: false`: report `failed` (`resolve`, `cosign`, `signature`, `provenance` or `labels`), `error` and `detail`, say that nothing was changed, and stop. The failure is the result of the update.
 - `upToDate: true`: tell the user the project already runs the newest verified image, and stop.

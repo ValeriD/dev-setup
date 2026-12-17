@@ -3,7 +3,7 @@
 import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
-import { CONTAINER_WIDE } from './extensions/index.mjs';
+import { CONTAINER_WIDE } from './addons/index.mjs';
 import { devcontainer, tail } from './docker.mjs';
 import { UsageError } from './errors.mjs';
 import {
@@ -21,39 +21,39 @@ const GIT_URL = /^(?:(?:https?|ssh|git|file):\/\/\S+|[\w.-]+@[\w.-]+:\S+)$/;
 const NEW_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const FOREIGN_LOCKFILES = LOCKFILES.filter((f) => f !== 'pnpm-lock.yaml');
 
-// ---------- Variants ----------
+// ---------- Toolchains ----------
 
-export function listVariants(repo) {
-  const root = join(repo, 'variants');
+export function listToolchains(repo) {
+  const root = join(repo, 'toolchains');
   return readdirSync(root, { withFileTypes: true })
-    .filter((d) => d.isDirectory() && existsSync(join(root, d.name, 'variant.json')))
+    .filter((d) => d.isDirectory() && existsSync(join(root, d.name, 'toolchain.json')))
     .map((d) => {
-      const v = JSON.parse(readFileSync(join(root, d.name, 'variant.json'), 'utf8'));
-      return { name: d.name, description: v.description, detect: v.detect ?? [], template: existsSync(join(repo, 'templates', d.name, '.devcontainer')) };
+      const t = JSON.parse(readFileSync(join(root, d.name, 'toolchain.json'), 'utf8'));
+      return { name: d.name, description: t.description, detect: t.detect ?? [], template: existsSync(join(repo, 'templates', d.name, '.devcontainer')) };
     })
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export function variants(_, { dir }, { repo }) {
-  const all = listVariants(repo);
-  if (!dir) return { doc: { ok: true, variants: all } };
+export function toolchains(_, { dir }, { repo }) {
+  const all = listToolchains(repo);
+  if (!dir) return { doc: { ok: true, toolchains: all } };
   const project = resolve(dir);
   const matches = all
-    .map((v) => ({ name: v.name, signals: v.detect.filter((f) => existsSync(join(project, f))) }))
+    .map((t) => ({ name: t.name, signals: t.detect.filter((f) => existsSync(join(project, f))) }))
     .filter((m) => m.signals.length);
   const proposal = matches.length === 1 ? matches[0].name : null;
-  return { doc: { ok: true, dir: project, variants: all, matches, proposal, ambiguous: proposal === null } };
+  return { doc: { ok: true, dir: project, toolchains: all, matches, proposal, ambiguous: proposal === null } };
 }
 
-export function requireVariant(repo, name) {
-  const v = listVariants(repo).find((x) => x.name === name);
-  if (!v) throw new UsageError(`unknown Variant "${name}" (known: ${listVariants(repo).map((x) => x.name).join(', ')})`);
-  if (!v.template) throw new Error(`Variant "${name}" has no Template at templates/${name}/.devcontainer`);
-  return v;
+export function requireToolchain(repo, name) {
+  const t = listToolchains(repo).find((x) => x.name === name);
+  if (!t) throw new UsageError(`unknown Toolchain "${name}" (known: ${listToolchains(repo).map((x) => x.name).join(', ')})`);
+  if (!t.template) throw new Error(`Toolchain "${name}" has no Template at templates/${name}/.devcontainer`);
+  return t;
 }
 
-export function templateManifest(repo, variant) {
-  return JSON.parse(readFileSync(join(repo, 'templates', variant, 'devcontainer-template.json'), 'utf8'));
+export function templateManifest(repo, toolchain) {
+  return JSON.parse(readFileSync(join(repo, 'templates', toolchain, 'devcontainer-template.json'), 'utf8'));
 }
 
 // ---------- Target resolution ----------
@@ -100,18 +100,18 @@ export function resolveTarget([target], opts) {
 
 // ---------- Validation ----------
 
-/** The Variant whose Template points at the same image repository, or null. */
-export function variantOfImage(repo, image) {
+/** The Toolchain whose Template points at the same image repository, or null. */
+export function toolchainOfImage(repo, image) {
   if (typeof image !== 'string') return null;
   const want = repositoryOf(image);
-  return listVariants(repo).find((v) => v.template && repositoryOf(templateManifest(repo, v.name).options?.image?.default ?? '') === want)?.name ?? null;
+  return listToolchains(repo).find((t) => t.template && repositoryOf(templateManifest(repo, t.name).options?.image?.default ?? '') === want)?.name ?? null;
 }
 
 export function validate([dir], _, { repo }) {
   const project = resolve(dir);
   const problems = [];
   const dcFile = join(project, '.devcontainer/devcontainer.json');
-  const mfFile = join(project, '.devcontainer/extensions.json');
+  const mfFile = join(project, '.devcontainer/addons.json');
   let image, remoteEnv, dcRead = false;
 
   if (!existsSync(dcFile)) problems.push(`${relative(project, dcFile)} is missing`);
@@ -144,20 +144,20 @@ export function validate([dir], _, { repo }) {
   if (!existsSync(mfFile)) problems.push(`${relative(project, mfFile)} (Extension Manifest) is missing`);
   else {
     const { value: manifest, error } = readJson(mfFile);
-    if (error) problems.push(`.devcontainer/extensions.json: ${error}`);
+    if (error) problems.push(`.devcontainer/addons.json: ${error}`);
     else {
       const found = manifestProblems(manifest);
-      for (const p of found) problems.push(`.devcontainer/extensions.json: ${p}`);
+      for (const p of found) problems.push(`.devcontainer/addons.json: ${p}`);
       if (!found.length) {
-        entries = manifest.extensions.length;
-        presetTags = countTags(manifest.extensions);
+        entries = manifest.addons.length;
+        presetTags = countTags(manifest.addons);
         egress = manifest.egress ?? [];
         // Only once devcontainer.json is readable: otherwise its own problem is already reported.
         if (dcRead) secrets = checkSecrets(manifest, remoteEnv, problems);
       }
     }
   }
-  return { doc: { ok: problems.length === 0, dir: project, image, variant: variantOfImage(repo, image), entries, presets: presetTags, egress, secrets, problems } };
+  return { doc: { ok: problems.length === 0, dir: project, image, toolchain: toolchainOfImage(repo, image), entries, presets: presetTags, egress, secrets, problems } };
 }
 
 /**

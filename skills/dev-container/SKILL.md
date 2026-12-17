@@ -1,19 +1,19 @@
 ---
 name: dev-container
-description: Wire a project to a hardened dev-setups dev container from the host. Use when the user wants to onboard a project (a local folder, a GitHub URL, or a new repo) onto a dev container, migrate an existing project (its own dev container, npm or yarn lockfile) onto one, update its dev container image, allow or disallow an egress domain, add or remove a secret (by host environment variable name) for an MCP server or the whole container, add or remove an Agent Extension (skill, plugin, hook, MCP server) after reviewing it, adopt, remove, save, edit or resync a Preset of Agent Extensions, or show a project's dev container status (image, Presets, Pinned Ref ages, egress, missing host variables, pending recreate).
+description: Wire a project to a hardened dev-setups Dev Container from the host. Use when the user wants to onboard a project (a local folder, a GitHub URL, or a new repo) onto a Dev Container, migrate an existing project (its own dev container, npm or yarn lockfile) onto one, update its Toolchain image, allow or disallow an egress domain, add or remove a Secret (by host environment variable name) for an MCP server or the whole container, add or remove an Agent Add-on (skill, plugin, hook, MCP server) after reviewing it, adopt, remove, save, edit or resync a Preset, or show a project's Dev Container status (image, Presets, Pinned Ref ages, egress, missing host variables, pending recreate).
 ---
 
 # dev-container
 
-You run on the host and change a **Consuming Project**'s `.devcontainer/` so it develops inside a published **Variant**. Speak in the `CONTEXT.md` terms of the dev-setups repository: Variant, Template, Preset, Extension Manifest, Extension Layer, Pinned Ref, Egress Allowlist, Consuming Project.
+You run on the host and change a **Consuming Project**'s `.devcontainer/` so it develops inside a published **Toolchain** with composable **Kits** and **Agent Add-ons**. Speak in the `CONTEXT.md` terms of the dev-setups repository: Dev Container, Toolchain, Kit, Kit Image, Agent Add-on, Add-on Manifest, Add-on Layer, Add-on Builder, Template, Preset, Pinned Ref, Egress Allowlist, Egress Proxy, Secret, Environment Variable, Protected Paths, Consuming Project.
 
 ## The helper
 
-`H` means `node <this skill's base directory>/scripts/dev-container.mjs`. It prints one JSON document; a non-zero exit is a failure to report, never to work around. Every exact step goes through `H`: Variant detection, Template rendering, validation, image verification, container start. `H --help` lists the subcommands.
+`H` means `node <this skill's base directory>/scripts/dev-container.mjs`. It prints one JSON document; a non-zero exit is a failure to report, never to work around. Every exact step goes through `H`: Toolchain detection, Template rendering, Kit assembly, validation, image verification, container start. `H --help` lists the subcommands.
 
 Run `H check` first, every time:
 
-- Exit 3 (`relink: true`): show its `message` and stop. The skill is not linked to a valid dev-setups checkout, so its Variants and schema would be stale.
+- Exit 3 (`relink: true`): show its `message` and stop. The skill is not linked to a valid dev-setups checkout, so its Toolchains and schema would be stale.
 - The file is missing (Node reports "Cannot find module"): the skill's symlink is broken. Tell the user to re-link it with `ln -sfn <path-to-dev-setups>/skills/dev-container ~/.claude/skills/dev-container`, then stop.
 - `setup: true`: show the install commands from `message` and stop.
 
@@ -26,14 +26,14 @@ These hold in every operation:
 - **The project's `docs/agents/` and `.scratch/` belong to `/setup-matt-pocock-skills`.** Leave them as they are. That skill is user-invoked; remind the user to run it, never run it yourself.
 - **Secret values stay with the user.** Only names of host environment variables pass through you: never ask for, read or write a value.
 - **Image digests come from `H verify-image`.** Write a digest to a project only when `verify-image` returned `verified: true` for it. A failed verification is reported and ends the operation with nothing written.
-- **Edits are followed by `H validate <dir>`.** When you edit `devcontainer.json` or `extensions.json` by hand, validate before saying it is done.
+- **Edits are followed by `H validate <dir>`.** When you edit `devcontainer.json` or `addons.json` by hand, validate before saying it is done.
 
 ## Operations
 
 - **Onboard** a local folder, a GitHub URL or a new repo: read [references/onboard.md](references/onboard.md) and follow it.
 - **Migrate** a project that has its own `.devcontainer/` or an npm or yarn lockfile: read [references/migrate.md](references/migrate.md) and follow it.
 - **Update** the image ("update my dev container", a newer image, new Agent versions): read [references/update.md](references/update.md) and follow it.
-- **Egress and secrets**: allow or disallow a domain, or add or remove a secret by name (for an MCP server or container-wide): read [references/egress-and-secrets.md](references/egress-and-secrets.md) and follow the matching section.
-- **Presets**: adopt one in a project, remove one from a project, save a project's extensions as a Preset, or edit a Preset: read [references/presets.md](references/presets.md) and follow the matching section.
-- **Add or remove one Agent Extension** (a skill, plugin, hook or MCP server, by name, repository, package or URL): read [references/extensions.md](references/extensions.md) and follow the matching section.
+- **Egress and secrets**: allow or disallow a domain, or add or remove a Secret by name (for an MCP server or container-wide): read [references/egress-and-secrets.md](references/egress-and-secrets.md) and follow the matching section.
+- **Presets**: adopt one in a project, remove one from a project, save a project's Agent Add-ons as a Preset, or edit a Preset: read [references/presets.md](references/presets.md) and follow the matching section.
+- **Add or remove one Agent Add-on** (a skill, plugin, hook or MCP server, by name, repository, package or URL): read [references/addons.md](references/addons.md) and follow the matching section.
 - **Status** ("what am I running", "is anything out of date") or **resync a Preset** in a project: read [references/status.md](references/status.md) and follow the matching section.

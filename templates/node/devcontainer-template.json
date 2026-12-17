@@ -2,12 +2,12 @@
   "id": "node",
   "version": "0.2.0",
   "name": "Hardened Node (Compose)",
-  "description": "Hardened 2-container Node 24 Compose sandbox (rootless dev on internal sandbox-net + egress-proxy sidecar).",
+  "description": "Hardened 2-container Node 24 Compose Dev Container (rootless dev on internal-net + egress-proxy sidecar).",
   "documentationURL": "https://github.com/ValeriD/dev-setup",
   "options": {
     "image": {
       "type": "string",
-      "description": "Dev container image reference. Release CI rewrites this default to the published image digest.",
+      "description": "Node Toolchain image reference. Release CI rewrites this default to the published image digest.",
       "default": "ghcr.io/valerid/dev-setup/node:latest"
     },
     "egressProxyImage": {
@@ -15,24 +15,24 @@
       "description": "Egress Proxy sidecar image reference. Release CI rewrites this default to the published image digest.",
       "default": "ghcr.io/valerid/dev-setup/egress-proxy:latest"
     },
-    "extensionBuilderImage": {
+    "addonBuilderImage": {
       "type": "string",
-      "description": "Build-time extension renderer image reference. Release CI rewrites this default to the published image digest.",
-      "default": "ghcr.io/valerid/dev-setup/extension-builder:latest"
+      "description": "Build-time Add-on Builder image reference. Release CI rewrites this default to the published image digest.",
+      "default": "ghcr.io/valerid/dev-setup/addon-builder:latest"
     },
     "claudeKitImage": {
       "type": "string",
-      "description": "Claude Agent Kit scratch overlay image reference. Release CI rewrites this default to the published image digest.",
+      "description": "Claude Agent Kit Image reference. Release CI rewrites this default to the published image digest.",
       "default": "ghcr.io/valerid/dev-setup/kits/claude:latest"
     },
     "codexKitImage": {
       "type": "string",
-      "description": "Codex Agent Kit scratch overlay image reference. Release CI rewrites this default to the published image digest.",
+      "description": "Codex Agent Kit Image reference. Release CI rewrites this default to the published image digest.",
       "default": "ghcr.io/valerid/dev-setup/kits/codex:latest"
     },
     "patEnvVar": {
       "type": "string",
-      "description": "Name of the HOST env var holding a fine-grained PAT scoped to this one repository. Passed to egress-proxy and conditionally as a BuildKit build secret when private extensions are declared, never into dev runtime env.",
+      "description": "Name of the HOST env var holding a fine-grained PAT scoped to this one repository. Passed to egress-proxy and conditionally as a BuildKit build secret when private Agent Add-ons are declared, never into dev runtime env.",
       "default": "DEV_SETUP_GITHUB_PAT"
     },
     "githubRepo": {

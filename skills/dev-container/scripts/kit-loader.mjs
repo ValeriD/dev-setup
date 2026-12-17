@@ -9,7 +9,7 @@ import {
   ManifestError,
   mergeLayers,
   validateManifest,
-} from './extensions/index.mjs';
+} from './addons/index.mjs';
 import { PAT_ENV } from './manifests.mjs';
 import { DIGEST_REF } from './registry.mjs';
 
@@ -43,7 +43,7 @@ const PARAM_PLACEHOLDER_RE = /\$\{param:([a-zA-Z][a-zA-Z0-9_-]*)\}/g;
 const RESERVED_SERVICES = new Set(['dev', 'egress-proxy', 'mcp-gateway']);
 const RESERVED_ROUTE_IDS = new Set(['healthz', 'status']);
 const FORBIDDEN_AUTH_HEADERS = new Set(['host', 'content-length', 'transfer-encoding', 'connection']);
-const SUBSTITUTABLE_SECTIONS = ['sidecar', 'devEnv', 'egress', 'secrets', 'extensions'];
+const SUBSTITUTABLE_SECTIONS = ['sidecar', 'devEnv', 'egress', 'secrets', 'addons'];
 
 function escapeRegexLiteral(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -147,7 +147,7 @@ function formatAjvError(e) {
  * param declarations, and Pinned Ref validation on extensions).
  * Returns an array of problem strings (empty when valid).
  */
-export function validateKit(kit, label = '', { allowLocalOverlay = false } = {}) {
+export function validateKit(kit, label = '', { allowLocalImage = false } = {}) {
   const prefix = (msg) => (label ? `${label}: ${msg}` : msg);
   if (kit === null || typeof kit !== 'object' || Array.isArray(kit)) {
     return [prefix('kit manifest must be a JSON object')];
@@ -162,14 +162,14 @@ export function validateKit(kit, label = '', { allowLocalOverlay = false } = {})
     }
   }
 
-  // Overlay digest pinning (relaxed only when allowLocalOverlay is explicitly enabled)
-  if (typeof kit.overlay === 'string' && !allowLocalOverlay) {
-    if (!OVERLAY_REF_RE.test(kit.overlay)) {
-      problems.push(`overlay ${JSON.stringify(kit.overlay)} must be a digest-pinned ghcr.io/valerid/dev-setup/kits/<name>:<version>@sha256:<64 hex> reference`);
+  // Kit Image digest pinning (relaxed only when allowLocalImage is explicitly enabled)
+  if (typeof kit.image === 'string' && !allowLocalImage) {
+    if (!OVERLAY_REF_RE.test(kit.image)) {
+      problems.push(`image ${JSON.stringify(kit.image)} must be a digest-pinned ghcr.io/valerid/dev-setup/kits/<name>:<version>@sha256:<64 hex> reference`);
     } else if (typeof kit.name === 'string' && typeof kit.version === 'string') {
       const expectedPrefix = `ghcr.io/valerid/dev-setup/kits/${kit.name}:${kit.version}@sha256:`;
-      if (!kit.overlay.startsWith(expectedPrefix)) {
-        problems.push(`overlay ${JSON.stringify(kit.overlay)} must match kit name and version (${expectedPrefix}<64 hex>)`);
+      if (!kit.image.startsWith(expectedPrefix)) {
+        problems.push(`image ${JSON.stringify(kit.image)} must match kit name and version (${expectedPrefix}<64 hex>)`);
       }
     }
   }
@@ -188,9 +188,9 @@ export function validateKit(kit, label = '', { allowLocalOverlay = false } = {})
       problems.push(`sidecar.service "${kit.sidecar.service}" is a reserved core service name`);
     }
     if (Array.isArray(kit.sidecar.networks)) {
-      const badNets = kit.sidecar.networks.filter((n) => n !== 'sandbox-net');
+      const badNets = kit.sidecar.networks.filter((n) => n !== 'internal-net');
       if (badNets.length > 0) {
-        problems.push(`sidecar.networks may only attach to "sandbox-net" (INV-1); disallowed: ${badNets.join(', ')}`);
+        problems.push(`sidecar.networks may only attach to "internal-net" (INV-1); disallowed: ${badNets.join(', ')}`);
       }
     }
     if (Array.isArray(kit.sidecar.volumes)) {
@@ -263,9 +263,9 @@ export function validateKit(kit, label = '', { allowLocalOverlay = false } = {})
     }
   }
 
-  // Validate extensions immediately when they contain no param placeholders
-  if (Array.isArray(kit.extensions) && kit.extensions.length > 0 && !hasParamPlaceholder(kit.extensions)) {
-    for (const p of validateManifest({ extensions: kit.extensions })) {
+  // Validate addons immediately when they contain no param placeholders
+  if (Array.isArray(kit.addons) && kit.addons.length > 0 && !hasParamPlaceholder(kit.addons)) {
+    for (const p of validateManifest({ addons: kit.addons })) {
       problems.push(p);
     }
   }
@@ -295,7 +295,7 @@ export function listKits(repo, { kitsDir } = {}) {
  * Fails closed with ManifestError on missing file, invalid JSON, name mismatch,
  * `_`-prefixed names, or schema/invariant violation.
  */
-export function loadKit(repo, name, { kitsDir, allowLocalOverlay = false } = {}) {
+export function loadKit(repo, name, { kitsDir, allowLocalImage = false } = {}) {
   if (typeof name !== 'string' || !KIT_NAME_RE.test(name)) {
     throw new ManifestError([`invalid kit name: ${JSON.stringify(name)}`]);
   }
@@ -310,7 +310,7 @@ export function loadKit(repo, name, { kitsDir, allowLocalOverlay = false } = {})
   } catch (err) {
     throw new ManifestError([`${file}: cannot parse kit.json: ${err.message}`]);
   }
-  const problems = validateKit(parsed, file, { allowLocalOverlay });
+  const problems = validateKit(parsed, file, { allowLocalImage });
   if (parsed && typeof parsed === 'object' && parsed.name && parsed.name !== name) {
     problems.push(`${file}: kit.name "${parsed.name}" does not match directory name "${name}"`);
   }
@@ -414,8 +414,8 @@ export function resolveKitParams(kit, { projectDir, explicitParams = {} } = {}) 
   for (const [i, secret] of (resolvedKit.secrets ?? []).entries()) {
     postProblems.push(...validateSecretSemantic(secret, i).map((p) => `kit "${kit.name}": ${p}`));
   }
-  if (Array.isArray(resolvedKit.extensions) && resolvedKit.extensions.length > 0) {
-    for (const p of validateManifest({ extensions: resolvedKit.extensions })) {
+  if (Array.isArray(resolvedKit.addons) && resolvedKit.addons.length > 0) {
+    for (const p of validateManifest({ addons: resolvedKit.addons })) {
       postProblems.push(`kit "${kit.name}": ${p}`);
     }
   }
@@ -477,7 +477,7 @@ export function expandKitSecrets(kit) {
     }
   }
 
-  for (const ext of kit.extensions ?? []) {
+  for (const ext of kit.addons ?? []) {
     if (ext.kind !== 'mcp' || !Array.isArray(ext.env)) continue;
     for (const envName of ext.env) {
       if (envName in devEnv) {
@@ -497,20 +497,20 @@ export function expandKitSecrets(kit) {
  * skill name, or MCP server name).
  */
 export function mergeAssembly({
-  variant,
-  variantUser = 'node',
+  toolchain,
+  toolchainUser = 'node',
   devImage,
   egressProxyImage,
   mcpGatewayImage,
-  extensionBuilderImage,
+  addonBuilderImage,
   githubRepo,
   patEnvVar = PAT_ENV,
-  baseManifest = { extensions: [], egress: [] },
-  variantManifest = { extensions: [], egress: [] },
+  baseManifest = { addons: [], egress: [] },
+  toolchainManifest = { addons: [], egress: [] },
   baseEgress,
-  variantEgress,
+  toolchainEgress,
   kits = [],
-  projectManifest = { extensions: [] },
+  projectManifest = { addons: [] },
   activeAgents = DEFAULT_AGENT_KITS,
 }) {
   const problems = [];
@@ -525,7 +525,7 @@ export function mergeAssembly({
   const injectRoutes = [];
   const egressProxyEnv = {};
   const kitDevEnv = {};
-  const overlays = [];
+  const kitImages = [];
   const loginVolumes = [];
   const kitEgress = [];
 
@@ -583,17 +583,17 @@ export function mergeAssembly({
     }
     seenKits.add(kit.name);
 
-    // requiresVariant check (fail closed)
-    if (Array.isArray(kit.requiresVariant) && kit.requiresVariant.length > 0 && !kit.requiresVariant.includes(variant)) {
-      problems.push(`kit "${kit.name}": requires variant ${kit.requiresVariant.join(' or ')}, got "${variant}"`);
+    // requiresToolchain check (fail closed)
+    if (Array.isArray(kit.requiresToolchain) && kit.requiresToolchain.length > 0 && !kit.requiresToolchain.includes(toolchain)) {
+      problems.push(`kit "${kit.name}": requires toolchain ${kit.requiresToolchain.join(' or ')}, got "${toolchain}"`);
     }
 
-    // Ordered OCI overlay tracking
-    if (kit.overlay) {
-      overlays.push({
+    // Ordered Kit Image tracking
+    if (kit.image) {
+      kitImages.push({
         name: kit.name,
         type: kit.type,
-        image: kit.overlay,
+        image: kit.image,
         ...(kit.policyPath ? { policyPath: kit.policyPath } : {}),
       });
     }
@@ -609,7 +609,7 @@ export function mergeAssembly({
         sidecarOwners.set(svc, kit.name);
         sidecars.push({
           ...kit.sidecar,
-          networks: ['sandbox-net'],
+          networks: ['internal-net'],
           cap_drop: kit.sidecar.cap_drop ?? ['ALL'],
           security_opt: kit.sidecar.security_opt ?? ['no-new-privileges:true'],
         });
@@ -642,10 +642,10 @@ export function mergeAssembly({
       recordDevEnv(kit.name, k, v);
     }
 
-    // loginVolume (target resolved under /home/<variantUser>/<target>)
+    // loginVolume (target resolved under /home/<toolchainUser>/<target>)
     if (kit.loginVolume) {
       const volName = kit.loginVolume.name;
-      const containerPath = `/home/${variantUser}/${kit.loginVolume.target}`;
+      const containerPath = `/home/${toolchainUser}/${kit.loginVolume.target}`;
       if (volumeOwners.has(volName)) {
         problems.push(`kit "${kit.name}": duplicate loginVolume "${volName}" (already declared by kit "${volumeOwners.get(volName)}")`);
       } else if (volumePathOwners.has(containerPath)) {
@@ -676,20 +676,20 @@ export function mergeAssembly({
     }
   }
 
-  // Merge extensions across Base + Variant + Kits + Project via installer's mergeLayers
+  // Merge Agent Add-ons across Base + Toolchain + Kits + Project via mergeLayers
   // (checks duplicate skills & MCP server names across all layers).
-  const kitExtensionLayers = kits
-    .filter((k) => Array.isArray(k.extensions) && k.extensions.length > 0)
-    .map((k) => ({ label: `kit:${k.name}`, manifest: { extensions: k.extensions } }));
-  const extensionLayers = [
-    { label: 'base:extensions/base.json', manifest: { extensions: baseManifest.extensions ?? [], egress: baseEgress ?? baseManifest.egress ?? [] } },
-    { label: `variant:variants/${variant}/extensions.json`, manifest: { extensions: variantManifest.extensions ?? [], egress: variantEgress ?? variantManifest.egress ?? [] } },
-    ...kitExtensionLayers,
-    { label: 'project:.devcontainer/extensions.json', manifest: projectManifest },
+  const kitAddonLayers = kits
+    .filter((k) => Array.isArray(k.addons) && k.addons.length > 0)
+    .map((k) => ({ label: `kit:${k.name}`, manifest: { addons: k.addons } }));
+  const addonLayers = [
+    { label: 'base:addons/base.json', manifest: { addons: baseManifest.addons ?? [], egress: baseEgress ?? baseManifest.egress ?? [] } },
+    { label: `toolchain:toolchains/${toolchain}/addons.json`, manifest: { addons: toolchainManifest.addons ?? [], egress: toolchainEgress ?? toolchainManifest.egress ?? [] } },
+    ...kitAddonLayers,
+    { label: 'project:.devcontainer/addons.json', manifest: projectManifest },
   ];
-  let mergedExtensions;
+  let mergedAddons;
   try {
-    mergedExtensions = mergeLayers(extensionLayers);
+    mergedAddons = mergeLayers(addonLayers);
   } catch (err) {
     if (err instanceof ManifestError) {
       problems.push(...err.problems);
@@ -700,8 +700,8 @@ export function mergeAssembly({
 
   if (problems.length > 0) throw new ManifestError(problems);
 
-  const hasGateway = hasStdioMcp(mergedExtensions.extensions);
-  const hasPrivateExtensions = mergedExtensions.extensions.some((e) => e.private === true);
+  const hasGateway = hasStdioMcp(mergedAddons.addons);
+  const hasPrivateAddons = mergedAddons.addons.some((e) => e.private === true);
   const sidecarNames = sidecars.map((s) => s.service);
   const noProxyHosts = ['localhost', '127.0.0.1', 'egress-proxy', ...(hasGateway ? ['mcp-gateway'] : []), ...sidecarNames];
   const gatewayNoProxyHosts = ['localhost', '127.0.0.1', 'egress-proxy', ...sidecarNames];
@@ -709,7 +709,7 @@ export function mergeAssembly({
   // Forward non-secret Kit devEnv keys (placeholders like "proxy-managed" or internal sidecar/proxy
   // URLs, already INV-3 validated above) that stdio MCP servers explicitly declare in `env`.
   const gatewayEnvEntries = [];
-  for (const ext of mergedExtensions.extensions) {
+  for (const ext of mergedAddons.addons) {
     if (ext.kind !== 'mcp' || !Array.isArray(ext.env)) continue;
     for (const envName of ext.env) {
       if (envName in kitDevEnv) {
@@ -734,19 +734,19 @@ export function mergeAssembly({
   };
 
   const resolvedBaseEgress = baseEgress ?? baseManifest.egress ?? [];
-  const resolvedVariantEgress = variantEgress ?? variantManifest.egress ?? [];
-  const allowDomains = [...new Set([...resolvedBaseEgress, ...resolvedVariantEgress, ...kitEgress, ...mergedExtensions.egress])];
+  const resolvedToolchainEgress = toolchainEgress ?? toolchainManifest.egress ?? [];
+  const allowDomains = [...new Set([...resolvedBaseEgress, ...resolvedToolchainEgress, ...kitEgress, ...mergedAddons.egress])];
 
   return {
-    variant,
-    variantUser,
+    toolchain,
+    toolchainUser,
     devImage,
     egressProxyImage,
     mcpGatewayImage,
-    extensionBuilderImage,
+    addonBuilderImage,
     patEnvVar,
     activeAgents: [...activeAgents],
-    overlays,
+    kitImages,
     sidecars,
     injectRoutes,
     egressProxyEnv,
@@ -754,10 +754,10 @@ export function mergeAssembly({
     loginVolumes,
     allowDomains,
     hasGateway,
-    hasPrivateExtensions,
+    hasPrivateAddons,
     gatewayNoProxy: gatewayNoProxyHosts.join(','),
     gatewayEnv,
-    kitExtensionLayers,
-    mergedExtensions,
+    kitAddonLayers,
+    mergedAddons,
   };
 }

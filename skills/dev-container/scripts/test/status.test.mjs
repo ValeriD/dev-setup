@@ -67,7 +67,7 @@ before(async () => {
 function checkout(name, { imageDefault } = {}) {
   const dir = join(root, name);
   mkdirSync(dir);
-  for (const d of ['variants', ...(imageDefault ? [] : ['templates'])]) symlinkSync(join(REPO, d), join(dir, d));
+  for (const d of ['toolchains', ...(imageDefault ? [] : ['templates'])]) symlinkSync(join(REPO, d), join(dir, d));
   if (imageDefault) {
     cpSync(join(REPO, 'templates'), join(dir, 'templates'), { recursive: true });
     const f = join(dir, 'templates/node/devcontainer-template.json');
@@ -116,9 +116,9 @@ function layersImage() {
   if (fixtureImage) return fixtureImage;
   const ctx = join(root, 'layers-image');
   mkdirSync(join(ctx, 'manifests'), { recursive: true });
-  writeFileSync(join(ctx, 'manifests/base.json'), JSON.stringify({ extensions: [], egress: ['github.com', 'example.org'], secrets: ['BASE_TOKEN'] }));
+  writeFileSync(join(ctx, 'manifests/base.json'), JSON.stringify({ addons: [], egress: ['github.com', 'example.org'], secrets: ['BASE_TOKEN'] }));
   writeFileSync(join(ctx, 'manifests/node.json'), JSON.stringify({
-    extensions: [{ kind: 'mcp-remote', agents: ['claude'], name: 'vdocs', url: 'https://variant-docs.example.net/mcp', egress: ['variant-docs.example.net'], bearerTokenEnv: 'VARIANT_DOCS_TOKEN' }],
+    addons: [{ kind: 'mcp-remote', agents: ['claude'], name: 'vdocs', url: 'https://variant-docs.example.net/mcp', egress: ['variant-docs.example.net'], bearerTokenEnv: 'VARIANT_DOCS_TOKEN' }],
   }));
   writeFileSync(join(ctx, 'Dockerfile'), 'FROM scratch\nCOPY manifests /opt/dev-setup/manifests/\n');
   const image = `dc-status-layers-test:${process.pid}-${Date.now()}`;
@@ -134,15 +134,15 @@ function pinImage(p, image) {
   writeFileSync(target, readFileSync(target, 'utf8').replace(IMAGE, image));
 }
 
-const files = (p) => ['extensions.json', 'devcontainer.json'].map((f) => readFileSync(join(p, '.devcontainer', f), 'utf8'));
+const files = (p) => ['addons.json', 'devcontainer.json'].map((f) => readFileSync(join(p, '.devcontainer', f), 'utf8'));
 
 let n = 0;
-function project(extensions, egress, remoteEnv = {}, image = IMAGE) {
+function project(addons, egress, remoteEnv = {}, image = IMAGE) {
   const p = join(root, `p${n++}`);
   mkdirSync(p);
   assert.equal(h(['render-template', 'node', p, '--image', image]).code, 0);
-  const mf = join(p, '.devcontainer/extensions.json');
-  writeFileSync(mf, JSON.stringify({ ...JSON.parse(readFileSync(mf, 'utf8')), extensions, ...(egress ? { egress } : {}) }, null, 2));
+  const mf = join(p, '.devcontainer/addons.json');
+  writeFileSync(mf, JSON.stringify({ ...JSON.parse(readFileSync(mf, 'utf8')), addons, ...(egress ? { egress } : {}) }, null, 2));
   const dc = join(p, '.devcontainer/devcontainer.json');
   const add = Object.entries(remoteEnv).map(([k, v]) => `\n    ${JSON.stringify(k)}: ${JSON.stringify(v)},`).join('');
   writeFileSync(dc, readFileSync(dc, 'utf8').replace('"remoteEnv": {', `"remoteEnv": {${add}`));
@@ -150,19 +150,19 @@ function project(extensions, egress, remoteEnv = {}, image = IMAGE) {
 }
 
 test('status reports Pinned Ref ages, egress, and unset host env names without printing a value', () => {
-  setPreset('web', { description: 'Web.', extensions: [withEgress(lint(sha.skills[0]), ['cdn.example.com'])] });
+  setPreset('web', { description: 'Web.', addons: [withEgress(lint(sha.skills[0]), ['cdn.example.com'])] });
   const p = project([...tag('web', [withEgress(lint(sha.skills[0]), ['cdn.example.com'])]), searchMcp, remote], ['cdn.example.com', 'mine.example.com'], { SEARCH_TOKEN: '${localEnv:SEARCH_TOKEN}' });
-  const before = readFileSync(join(p, '.devcontainer/extensions.json'), 'utf8');
+  const before = readFileSync(join(p, '.devcontainer/addons.json'), 'utf8');
 
   const r = h(['status', p, '--skip-image-check'], { SEARCH_TOKEN: SECRET_VALUE, GIT_AUTHOR_NAME: 'Dev' });
   assert.equal(r.code, 0, r.log);
   const d = r.doc;
   assert.deepEqual(d.problems, []);
-  assert.equal(d.image.variant, 'node');
+  assert.equal(d.image.toolchain, 'node');
   assert.equal(d.image.current, IMAGE);
   assert.equal(d.image.newerVerified, null, 'not checked');
 
-  const [skill, mcp, rem] = d.extensions;
+  const [skill, mcp, rem] = d.addons;
   assert.deepEqual(skill.pinnedRef, { type: 'sha', value: sha.skills[0] });
   assert.equal(skill.preset, 'web');
   assert.ok(skill.ageDays >= 99 && skill.ageDays <= 100, `commit age ${skill.ageDays}`);
@@ -177,9 +177,9 @@ test('status reports Pinned Ref ages, egress, and unset host env names without p
   assert.notEqual(spawnSync('docker', ['image', 'inspect', IMAGE], { stdio: 'ignore' }).status, 0, 'status pulled nothing');
   const P = 'Consuming Project';
   assert.deepEqual(d.egress.domains.map((x) => [x.domain, x.declaredBy]), [
-    ['cdn.example.com', [{ layer: P, neededBy: 'extensions[0] (skill "acme/skills/skills/lint")' }, { layer: P, neededBy: 'top-level egress' }]],
-    ['api.search.example.com', [{ layer: P, neededBy: 'extensions[1] (mcp "search")' }]],
-    ['docs.example.com', [{ layer: P, neededBy: 'extensions[2] (mcp-remote "docs")' }]],
+    ['cdn.example.com', [{ layer: P, neededBy: 'addons[0] (skill "acme/skills/skills/lint")' }, { layer: P, neededBy: 'top-level egress' }]],
+    ['api.search.example.com', [{ layer: P, neededBy: 'addons[1] (mcp "search")' }]],
+    ['docs.example.com', [{ layer: P, neededBy: 'addons[2] (mcp-remote "docs")' }]],
     ['mine.example.com', [{ layer: P, neededBy: 'top-level egress' }]],
   ]);
   assert.ok(d.egress.domains.every((x) => !x.coveredBy.length));
@@ -200,7 +200,7 @@ test('status reports Pinned Ref ages, egress, and unset host env names without p
   const unset = h(['status', p, '--skip-image-check']);
   assert.deepEqual(unset.doc.env.missing, ['SEARCH_TOKEN', 'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL']);
   assert.equal(d.container.found, false, 'no container for a fixture project');
-  assert.equal(readFileSync(join(p, '.devcontainer/extensions.json'), 'utf8'), before, 'status writes nothing');
+  assert.equal(readFileSync(join(p, '.devcontainer/addons.json'), 'utf8'), before, 'status writes nothing');
 });
 
 test('status notes an unset PAT host variable by name, never its value, and only when devcontainer.json passes one', () => {
@@ -228,15 +228,15 @@ test('status notes an unset PAT host variable by name, never its value, and only
 });
 
 test('SC-09: after a Preset edit, status reports drift with a per-entry diff and the exact resync entries', () => {
-  const v1 = { description: 'Web.', extensions: [withEgress(lint(sha.skills[0]), ['cdn.example.com']), remote] };
+  const v1 = { description: 'Web.', addons: [withEgress(lint(sha.skills[0]), ['cdn.example.com']), remote] };
   setPreset('site', v1);
   const own = { ...lint(sha.skills[1]), name: 'own-lint' };
-  const p = project([own, ...tag('site', v1.extensions)], ['mine.example.com']);
-  const file = join(p, '.devcontainer/extensions.json');
+  const p = project([own, ...tag('site', v1.addons)], ['mine.example.com']);
+  const file = join(p, '.devcontainer/addons.json');
   /** Resync as references/status.md says: the tagged entries are replaced in place by resync.entries. */
   const resync = (site) => {
     const mf = JSON.parse(readFileSync(file, 'utf8'));
-    mf.extensions = mf.extensions.flatMap((e, i) => (i === site.indexes[0] ? site.resync.entries : site.indexes.includes(i) ? [] : [e]));
+    mf.addons = mf.addons.flatMap((e, i) => (i === site.indexes[0] ? site.resync.entries : site.indexes.includes(i) ? [] : [e]));
     writeFileSync(file, JSON.stringify(mf, null, 2));
   };
 
@@ -247,7 +247,7 @@ test('SC-09: after a Preset edit, status reports drift with a per-entry diff and
 
   // Edit the Preset: the skill moves to a newer SHA and needs one more domain, the remote server goes, an MCP server arrives.
   const lintV2 = withEgress(lint(sha.skills[1]), ['cdn.example.com', 'fonts.example.com']);
-  setPreset('site', { description: 'Web.', extensions: [lintV2, searchMcp] });
+  setPreset('site', { description: 'Web.', addons: [lintV2, searchMcp] });
   const r = h(['status', p, '--skip-image-check']);
   assert.equal(r.code, 0, r.log);
   const [site] = r.doc.presets;
@@ -261,12 +261,12 @@ test('SC-09: after a Preset edit, status reports drift with a per-entry diff and
   resync(site);
   const after = h(['status', p, '--skip-image-check']);
   assert.equal(after.doc.presets[0].state, 'in-sync', after.log);
-  assert.deepEqual(after.doc.extensions.map((e) => [e.index, e.preset ?? null, e.pinnedRef.value]),
+  assert.deepEqual(after.doc.addons.map((e) => [e.index, e.preset ?? null, e.pinnedRef.value]),
     [[0, null, sha.skills[1]], [1, 'site', sha.skills[1]], [2, 'site', '1.0.0']], 'own entry first and untouched, Preset entries where they were');
   assert.deepEqual(after.doc.egress.domains.find((x) => x.domain === 'mine.example.com').declaredBy, [{ layer: 'Consuming Project', neededBy: 'top-level egress' }], 'the project\'s own domain is untouched');
 
   // An entry whose only change is a dropped domain is drift too, and resyncing removes the domain with it.
-  setPreset('site', { description: 'Web.', extensions: [withEgress(lint(sha.skills[1]), ['cdn.example.com']), searchMcp] });
+  setPreset('site', { description: 'Web.', addons: [withEgress(lint(sha.skills[1]), ['cdn.example.com']), searchMcp] });
   const dropped = h(['status', p, '--skip-image-check']).doc.presets[0];
   assert.equal(dropped.state, 'drifted');
   assert.deepEqual(dropped.diff.changed.map((x) => [x.index, x.from.egress, x.to.egress]), [[1, ['cdn.example.com', 'fonts.example.com'], ['cdn.example.com']]]);
@@ -284,13 +284,13 @@ test('status reads the Base and Variant layers from the pinned image without run
   const r = h(['status', p, '--skip-image-check', '--domain', 'sub.example.org'], { BASE_TOKEN: SECRET_VALUE });
   assert.equal(r.code, 0, r.log);
   const d = r.doc;
-  assert.deepEqual(d.layers, { known: true, image, read: [{ layer: 'Base' }, { layer: 'Variant', variant: 'node' }] });
+  assert.deepEqual(d.layers, { known: true, image, read: [{ layer: 'Base' }, { layer: 'Toolchain', toolchain: 'node' }] });
 
   const by = Object.fromEntries(d.egress.domains.map((x) => [x.domain, x]));
   assert.deepEqual(Object.keys(by), ['github.com', 'example.org', 'variant-docs.example.net', 'cdn.example.com', 'api.github.com', 'mine.example.com'], 'Base, then Variant, then the project');
   assert.deepEqual(by['github.com'].declaredBy, [{ layer: 'Base', neededBy: 'top-level egress' }]);
-  assert.deepEqual(by['variant-docs.example.net'].declaredBy, [{ layer: 'Variant', neededBy: 'extensions[0] (mcp-remote "vdocs")' }]);
-  assert.deepEqual(by['cdn.example.com'].declaredBy, [{ layer: 'Consuming Project', neededBy: 'extensions[0] (skill "acme/skills/skills/lint")' }]);
+  assert.deepEqual(by['variant-docs.example.net'].declaredBy, [{ layer: 'Toolchain', neededBy: 'addons[0] (mcp-remote "vdocs")' }]);
+  assert.deepEqual(by['cdn.example.com'].declaredBy, [{ layer: 'Consuming Project', neededBy: 'addons[0] (skill "acme/skills/skills/lint")' }]);
   assert.deepEqual(by['api.github.com'].coveredBy, [{ domain: 'github.com', layer: 'Base', neededBy: 'top-level egress' }], 'a parent domain in the Base layer already allows it');
   assert.deepEqual(by['mine.example.com'].coveredBy, []);
 
@@ -302,8 +302,8 @@ test('status reads the Base and Variant layers from the pinned image without run
   // Base and Variant Named Secrets, names only, with whether each is set on the host.
   const secrets = Object.fromEntries(d.env.secrets.map((s) => [s.name, s]));
   assert.deepEqual(secrets.BASE_TOKEN, { name: 'BASE_TOKEN', layer: 'Base', neededBy: ['container-wide'], hostEnv: 'BASE_TOKEN', set: true });
-  assert.equal(secrets.VARIANT_DOCS_TOKEN.layer, 'Variant');
-  assert.deepEqual(secrets.VARIANT_DOCS_TOKEN.neededBy, ['extensions[0] (mcp-remote "vdocs")']);
+  assert.equal(secrets.VARIANT_DOCS_TOKEN.layer, 'Toolchain');
+  assert.deepEqual(secrets.VARIANT_DOCS_TOKEN.neededBy, ['addons[0] (mcp-remote "vdocs")']);
   assert.equal(secrets.VARIANT_DOCS_TOKEN.set, false);
   assert.match(secrets.VARIANT_DOCS_TOKEN.note, /no remoteEnv "VARIANT_DOCS_TOKEN"/);
   assert.ok(d.env.missing.includes('VARIANT_DOCS_TOKEN') && !d.env.missing.includes('BASE_TOKEN'));
@@ -334,10 +334,10 @@ test('plan-disallow refuses a domain the Base or Variant layer, an entry or a pa
   };
 
   assert.deepEqual(refused('github.com'), [{ domain: 'github.com', layer: 'Base', neededBy: 'top-level egress' }]);
-  assert.deepEqual(refused('variant-docs.example.net'), [{ domain: 'variant-docs.example.net', layer: 'Variant', neededBy: 'extensions[0] (mcp-remote "vdocs")' }]);
-  assert.deepEqual(refused('cdn.example.com'), [{ domain: 'cdn.example.com', layer: 'Consuming Project', neededBy: 'extensions[0] (skill "acme/skills/skills/lint")' }]);
+  assert.deepEqual(refused('variant-docs.example.net'), [{ domain: 'variant-docs.example.net', layer: 'Toolchain', neededBy: 'addons[0] (mcp-remote "vdocs")' }]);
+  assert.deepEqual(refused('cdn.example.com'), [{ domain: 'cdn.example.com', layer: 'Consuming Project', neededBy: 'addons[0] (skill "acme/skills/skills/lint")' }]);
   assert.deepEqual(refused('API.example.org'), [{ domain: 'example.org', layer: 'Base', neededBy: 'top-level egress' }], 'a Base parent domain keeps it allowed');
-  assert.deepEqual(refused('sub.cdn.example.com'), [{ domain: 'cdn.example.com', layer: 'Consuming Project', neededBy: 'extensions[0] (skill "acme/skills/skills/lint")' }], 'an entry parent domain keeps it allowed');
+  assert.deepEqual(refused('sub.cdn.example.com'), [{ domain: 'cdn.example.com', layer: 'Consuming Project', neededBy: 'addons[0] (skill "acme/skills/skills/lint")' }], 'an entry parent domain keeps it allowed');
 
   const ok = plan('mine.example.com');
   assert.equal(ok.code, 0, ok.log);
@@ -359,7 +359,7 @@ test('plan-disallow refuses a domain the Base or Variant layer, an entry or a pa
   assert.deepEqual(files(p), before, 'the plans write nothing');
 
   // Applying the plan as the agent would leaves a valid manifest without the domain.
-  const mf = join(p, '.devcontainer/extensions.json');
+  const mf = join(p, '.devcontainer/addons.json');
   const m = JSON.parse(readFileSync(mf, 'utf8'));
   m.egress = m.egress.filter((d) => d !== 'mine.example.com' && d !== 'img.shop.example.io');
   writeFileSync(mf, JSON.stringify(m));
@@ -382,7 +382,7 @@ test('plan-remove-secret refuses a name an MCP entry declares; plan-remove keeps
     SEARCH_TOKEN: '${localEnv:SEARCH_TOKEN}', SHARED_TOKEN: '${localEnv:SHARED_TOKEN}', NPM_TOKEN: '${localEnv:MY_NPM}', BASE_TOKEN: '${localEnv:BASE_TOKEN}',
   });
   pinImage(p, image);
-  const mf = join(p, '.devcontainer/extensions.json');
+  const mf = join(p, '.devcontainer/addons.json');
   writeFileSync(mf, JSON.stringify({ ...JSON.parse(readFileSync(mf, 'utf8')), secrets: ['SHARED_TOKEN', 'NPM_TOKEN', 'BASE_TOKEN', 'NO_LINE'] }));
   const env = { SEARCH_TOKEN: SECRET_VALUE, SHARED_TOKEN: SECRET_VALUE, MY_NPM: SECRET_VALUE, BASE_TOKEN: SECRET_VALUE };
   const before = files(p);
@@ -406,7 +406,7 @@ test('plan-remove-secret refuses a name an MCP entry declares; plan-remove keeps
   for (const name of ['SEARCH_TOKEN', 'SHARED_TOKEN']) {
     const r = plan('plan-remove-secret', p, name);
     assert.equal(r.code, 1, r.log);
-    assert.deepEqual(r.doc.neededBy, ['extensions[0] (mcp "search")'], `${name} is refused while the MCP entry declares it`);
+    assert.deepEqual(r.doc.neededBy, ['addons[0] (mcp "search")'], `${name} is refused while the MCP entry declares it`);
   }
   const npm = plan('plan-remove-secret', p, 'NPM_TOKEN');
   assert.equal(npm.code, 0, npm.log);
@@ -448,7 +448,7 @@ test('plan-remove and plan-remove-preset name the Base or Variant layer that sti
     { domain: 'api.search.example.com', stillAllowedBy: [] },
     { domain: 'github.com', stillAllowedBy: ['Base: top-level egress'] },
     { domain: 'docs.example.org', stillAllowedBy: ['Base: top-level egress'] },
-    { domain: 'variant-docs.example.net', stillAllowedBy: ['Variant: extensions[0] (mcp-remote "vdocs")'] },
+    { domain: 'variant-docs.example.net', stillAllowedBy: ['Toolchain: addons[0] (mcp-remote "vdocs")'] },
   ];
   const expectedSecrets = [
     { name: 'SEARCH_TOKEN', stillDeclaredBy: [], remoteEnv: 'delete', unsetOnHost: 'SEARCH_TOKEN' },
@@ -479,7 +479,7 @@ test('plan-remove and plan-remove-preset name the Base or Variant layer that sti
 
 test('status names a Preset that is gone or invalid instead of offering a resync', () => {
   const p = project(tag('gone', [lint(sha.skills[0])]).concat(tag('bad', [{ ...lint(sha.skills[1]), name: 'lint2' }])));
-  setPreset('bad', { extensions: [] });
+  setPreset('bad', { addons: [] });
   const r = h(['status', p, '--skip-image-check']);
   assert.equal(r.code, 0, r.log);
   const by = Object.fromEntries(r.doc.presets.map((x) => [x.name, x]));
@@ -494,8 +494,8 @@ test('status fails on a project without an Extension Manifest, and reports an un
   const p = project([lint('f'.repeat(40))]);
   const r = h(['status', p, '--skip-image-check']);
   assert.equal(r.code, 0, r.log);
-  assert.equal(r.doc.extensions[0].ageDays, null);
-  assert.match(r.doc.extensions[0].error, /cannot fetch/);
+  assert.equal(r.doc.addons[0].ageDays, null);
+  assert.match(r.doc.addons[0].error, /cannot fetch/);
 });
 
 test('a failed image check is reported as unknown, never as "no newer image"', () => {
@@ -504,7 +504,7 @@ test('a failed image check is reported as unknown, never as "no newer image"', (
   const p = project([], undefined, {}, `127.0.0.1:9/dev-setup/node@sha256:${'b'.repeat(64)}`);
   const r = h(['status', p], {}, unreachable);
   assert.equal(r.code, 0, r.log);
-  assert.equal(r.doc.image.variant, 'node');
+  assert.equal(r.doc.image.toolchain, 'node');
   assert.equal(r.doc.image.latest.ok, false);
   assert.equal(r.doc.image.latest.failed, 'resolve');
   assert.equal(r.doc.image.newerVerified, null);

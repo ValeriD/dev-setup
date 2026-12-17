@@ -3,11 +3,11 @@
 import { readFileSync } from 'node:fs';
 import Ajv from 'ajv';
 
-export const schema = JSON.parse(readFileSync(new URL('./extensions.schema.json', import.meta.url), 'utf8'));
+export const schema = JSON.parse(readFileSync(new URL('./addons.schema.json', import.meta.url), 'utf8'));
 
 export const AGENTS = ['claude', 'codex'];
 
-/** Which Agents can receive each kind of Agent Extension. */
+/** Which Agents can receive each kind of Agent Add-on. */
 export const CAPABILITIES = {
   skill: ['claude', 'codex'],
   // Codex installs plugins only into $CODEX_HOME (the login volume), which the design forbids (D3).
@@ -35,7 +35,7 @@ export function describeEntry(entry, index) {
   const s = entry?.source ?? {};
   const what = entry?.name ?? (s.github && `${s.github}/${s.path}`) ?? (s.npm && `${s.npm}@${s.version}`)
     ?? (s.marketplace && `${s.marketplace}:${s.plugin}`) ?? entry?.url ?? entry?.event;
-  return `extensions[${index}] (${entry?.kind ?? 'unknown kind'}${what ? ` ${JSON.stringify(what)}` : ''})`;
+  return `addons[${index}] (${entry?.kind ?? 'unknown kind'}${what ? ` ${JSON.stringify(what)}` : ''})`;
 }
 
 /**
@@ -87,10 +87,10 @@ export function compileSchema(targetSchema) {
  */
 export function validateManifest(manifest) {
   if (manifest === null || typeof manifest !== 'object' || Array.isArray(manifest)) {
-    return ['manifest must be a JSON object with an "extensions" array'];
+    return ['manifest must be a JSON object with an "addons" array'];
   }
   const problems = [];
-  const entries = Array.isArray(manifest.extensions) ? manifest.extensions : [];
+  const entries = Array.isArray(manifest.addons) ? manifest.addons : [];
   const flagged = new Set();
   entries.forEach((entry, i) => {
     if (entry === null || typeof entry !== 'object') return;
@@ -110,7 +110,7 @@ export function validateManifest(manifest) {
 
   if (!validateShape(manifest)) {
     for (const e of validateShape.errors) {
-      const m = e.instancePath.match(/^\/extensions\/(\d+)(\/.*)?$/);
+      const m = e.instancePath.match(/^\/addons\/(\d+)(\/.*)?$/);
       if (m) {
         const i = Number(m[1]);
         if (flagged.has(i)) continue;

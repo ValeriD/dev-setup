@@ -2,7 +2,7 @@
 // verification, image label inspection, and image-relevant git-log diffing.
 import { spawnSync } from 'node:child_process';
 import { cosign, imagetools, pullCosignError, tail } from './docker.mjs';
-import { requireVariant, templateManifest } from './project.mjs';
+import { requireToolchain, templateManifest } from './project.mjs';
 
 export const DIGEST_REF = /@sha256:[0-9a-f]{64}$/;
 
@@ -12,7 +12,7 @@ export const SIGNER = {
   issuer: 'https://token.actions.githubusercontent.com',
 };
 
-/** Image labels set by variants/<name>/Dockerfile. */
+/** Image labels set by toolchains/<name>/Dockerfile. */
 export const IMAGE_LABELS = {
   revision: 'org.opencontainers.image.revision',
   claudeCode: 'io.github.valerid.dev-setup.claude-code.version',
@@ -29,11 +29,11 @@ export function repositoryOf(ref) {
   return colon > slash ? noDigest.slice(0, colon) : noDigest;
 }
 
-/** The Variant image the Template points at, or `ref`. */
-export function variantSource(repo, variant, ref) {
-  requireVariant(repo, variant);
-  const source = ref ?? templateManifest(repo, variant).options?.image?.default;
-  if (!source) throw new Error(`templates/${variant} has no default image option`);
+/** The Toolchain image the Template points at, or `ref`. */
+export function variantSource(repo, toolchain, ref) {
+  requireToolchain(repo, toolchain);
+  const source = ref ?? templateManifest(repo, toolchain).options?.image?.default;
+  if (!source) throw new Error(`templates/${toolchain} has no default image option`);
   return source;
 }
 
@@ -120,7 +120,7 @@ export function verifyImage([variant], { ref, current }, { repo }) {
 }
 
 /** Paths an image of `variant` is built from: what "Base-layer and Variant changes" means. */
-const imagePaths = (variant) => ['base', 'kits', 'extensions', `variants/${variant}`];
+const imagePaths = (toolchain) => ['base', 'kits', 'addons', `toolchains/${toolchain}`];
 
 /** Agent/pnpm version changes and the image-relevant git log between two labelled images. */
 export function imageChanges(repo, variant, from, to) {

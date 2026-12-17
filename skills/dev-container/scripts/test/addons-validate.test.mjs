@@ -7,12 +7,12 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import * as lib from '../extensions/index.mjs';
+import * as lib from '../addons/index.mjs';
 
 const REPO = fileURLToPath(new URL('../../../..', import.meta.url));
 const POLICY = join(REPO, 'kits/claude/managed-settings.json');
 const CODEX_BASE = join(REPO, 'kits/codex/config.toml');
-const SCHEMA = fileURLToPath(new URL('../extensions/extensions.schema.json', import.meta.url));
+const SCHEMA = fileURLToPath(new URL('../addons/addons.schema.json', import.meta.url));
 const root = mkdtempSync(join(tmpdir(), 'extensions-validate-'));
 const gitBase = join(root, 'git');
 let sha;
@@ -75,14 +75,14 @@ function render(...manifests) {
     }
     if (problems.length) throw new lib.ManifestError(problems);
     const merged = lib.mergeLayers(layers);
-    const res = lib.renderBuildExtensions({
-      input: { agents: ['claude', 'codex'], extensions: merged.extensions.map(({ layer: _l, ...e }) => e) },
+    const res = lib.renderBuildAddons({
+      input: { agents: ['claude', 'codex'], addons: merged.addons.map(({ layer: _l, ...e }) => e) },
       inputLabel: files[0] ?? 'layer.json',
       kitsEtcDir: join(REPO, 'kits'),
       outDir,
       gitBase,
     });
-    const secretsText = lib.renderSecretsList(lib.secretDeclarers(merged.extensions, merged.secrets));
+    const secretsText = lib.renderSecretsList(lib.secretDeclarers(merged.addons, merged.secrets));
     return { ok: true, res, merged, secretsText, dirs, outDir };
   } catch (err) {
     if (err instanceof lib.ManifestError) return { ok: false, err: err.message, dirs, outDir };
@@ -93,7 +93,7 @@ function render(...manifests) {
 const skill = (extra = {}, path = 'skills/lint', s = sha) => ({
   kind: 'skill', agents: ['claude', 'codex'], source: { github: 'acme/skills', path, sha: s }, ...extra,
 });
-const manifest = (...extensions) => ({ extensions });
+const manifest = (...addons) => ({ addons });
 
 test('a skill for both Agents lands in both skill directories, copied verbatim, and nothing is executed', () => {
   const r = render(manifest(skill(), skill({}, 'skills/fmt')));
@@ -126,7 +126,7 @@ test('name overrides the directory name', () => {
 });
 
 test('a Preset tag and a description are accepted and do not change what is installed', () => {
-  const r = render({ description: 'Linting.', extensions: [skill({ preset: 'web-app' })] });
+  const r = render({ description: 'Linting.', addons: [skill({ preset: 'web-app' })] });
   assert.equal(r.ok, true, r.err);
   assert.ok(existsSync(join(r.dirs.claude, 'lint/SKILL.md')));
 });
@@ -159,8 +159,8 @@ for (const [what, entry, message] of rejected) {
     const r = render(manifest(skill({ name: 'ok' }), entry));
     assert.equal(r.ok, false);
     assert.match(r.err, message);
-    assert.match(r.err, /extensions\[1\] \(/, 'the error must name the entry by index');
-    assert.doesNotMatch(r.err, /extensions\[0\]/, 'a valid entry is not blamed');
+    assert.match(r.err, /addons\[1\] \(/, 'the error must name the entry by index');
+    assert.doesNotMatch(r.err, /addons\[0\]/, 'a valid entry is not blamed');
     assert.ok(!existsSync(join(r.dirs.claude, 'ok')), 'nothing is installed when validation fails');
     assert.ok(!existsSync(r.dirs.egress), 'no egress config is written when validation fails');
   });
@@ -168,12 +168,12 @@ for (const [what, entry, message] of rejected) {
 
 test('the error names the entry by kind and source', () => {
   const r = render(manifest(skill({}, 'skills/lint', 'main')));
-  assert.match(r.err, /extensions\[0\] \(skill "acme\/skills\/skills\/lint"\)/);
+  assert.match(r.err, /addons\[0\] \(skill "acme\/skills\/skills\/lint"\)/);
 });
 
 test('accepts optional "private": true on git-backed entries and rejects it on non-git entries', () => {
   const gitBacked = {
-    extensions: [
+    addons: [
       skill({ private: true }),
       { kind: 'plugin', agents: ['claude'], private: true, source: { github: 'acme/skills', path: 'p', sha: 'a'.repeat(40) } },
       { kind: 'hook', agents: ['claude'], event: 'PostToolUse', private: true, source: { github: 'acme/skills', path: 'h.sh', sha: 'a'.repeat(40) } },
@@ -182,7 +182,7 @@ test('accepts optional "private": true on git-backed entries and rejects it on n
   assert.deepEqual(lib.validateManifest(gitBacked), []);
 
   const mcpPrivate = lib.validateManifest({
-    extensions: [{ kind: 'mcp', agents: ['claude'], name: 'x', private: true, source: { npm: '@acme/x', version: '1.0.0' } }],
+    addons: [{ kind: 'mcp', agents: ['claude'], name: 'x', private: true, source: { npm: '@acme/x', version: '1.0.0' } }],
   });
   assert.ok(mcpPrivate.some((p) => /additional properties.*"private"/i.test(p)), mcpPrivate.join('\n'));
 });
@@ -191,28 +191,28 @@ test('every problem is reported, from every layer file', () => {
   const r = render(manifest(skill({}, 'skills/lint', 'main')), manifest(skill({}, 'skills/lint', 'v1.0')));
   assert.equal(r.ok, false);
   assert.equal(r.err.trim().split('\n').length, 2);
-  assert.match(r.err, /m0\.json: extensions\[0\]/);
-  assert.match(r.err, /m1\.json: extensions\[0\]/);
+  assert.match(r.err, /m0\.json: addons\[0\]/);
+  assert.match(r.err, /m1\.json: addons\[0\]/);
 });
 
-test('malformed JSON and a missing "extensions" array fail with the file named', () => {
+test('malformed JSON and a missing "addons" array fail with the file named', () => {
   let r = render('{ nope');
   assert.equal(r.ok, false);
   assert.match(r.err, /m0\.json: cannot read manifest/);
   r = render({});
   assert.equal(r.ok, false);
-  assert.match(r.err, /must have required property 'extensions'/);
+  assert.match(r.err, /must have required property 'addons'/);
 });
 
 test('a SHA the server does not have fails naming the entry', () => {
   const r = render(manifest(skill({}, 'skills/lint', 'e'.repeat(40))));
   assert.equal(r.ok, false);
-  assert.match(r.err, /extensions\[0\] \(skill .*cannot fetch e{40}/);
+  assert.match(r.err, /addons\[0\] \(skill .*cannot fetch e{40}/);
 });
 
 test('a missing repo, missing path, missing SKILL.md and symlinked content fail naming the entry', () => {
   let r = render(manifest({ ...skill(), source: { github: 'acme/nope', path: 'x', sha } }));
-  assert.match(r.err, /extensions\[0\] \(skill "acme\/nope\/x"\): cannot fetch/);
+  assert.match(r.err, /addons\[0\] \(skill "acme\/nope\/x"\): cannot fetch/);
   r = render(manifest(skill({}, 'skills/absent')));
   assert.match(r.err, /path "skills\/absent" does not exist/);
   r = render(manifest(skill({}, 'skills/nomd')));
@@ -227,12 +227,12 @@ test('two skills with the same name are rejected, within and across layers', () 
   assert.match(r.err, /skill name "lint" is already declared/);
   r = render(manifest(skill()), manifest(skill()));
   assert.equal(r.ok, false);
-  assert.match(r.err, /m1\.json: extensions\[0\].*already declared by .*m0\.json extensions\[0\]/);
+  assert.match(r.err, /m1\.json: addons\[0\].*already declared by .*m0\.json addons\[0\]/);
 });
 
 test('layers are unioned and egress domains are assembled from them in order, deduplicated', () => {
-  const base = { extensions: [], egress: ['registry.npmjs.org', 'github.com'] };
-  const variant = { extensions: [skill()], egress: ['github.com', 'example.org'] };
+  const base = { addons: [], egress: ['registry.npmjs.org', 'github.com'] };
+  const variant = { addons: [skill()], egress: ['github.com', 'example.org'] };
   const r = render(base, variant);
   assert.equal(r.ok, true, r.err);
   assert.deepEqual(r.merged.egress, ['registry.npmjs.org', 'github.com', 'example.org']);
@@ -240,13 +240,13 @@ test('layers are unioned and egress domains are assembled from them in order, de
 });
 
 test('egress domains must be plain hostnames only', () => {
-  const r = render({ extensions: [], egress: ['Bad_Domain.example'] });
+  const r = render({ addons: [], egress: ['Bad_Domain.example'] });
   assert.equal(r.ok, false);
   assert.match(r.err, /manifest\/egress\/0 must match pattern/);
 });
 
 test('the library entry point exports the core functions and schema', () => {
-  for (const f of ['validateManifest', 'checkPinnedRef', 'checkKindAgent', 'fetchBySha', 'renderBuildExtensions', 'mergeLayers']) {
+  for (const f of ['validateManifest', 'checkPinnedRef', 'checkKindAgent', 'fetchBySha', 'renderBuildAddons', 'mergeLayers']) {
     assert.equal(typeof lib[f], 'function', f);
   }
   assert.deepEqual(lib.CAPABILITIES.plugin, ['claude']);
@@ -264,27 +264,27 @@ test('the library entry point exports the core functions and schema', () => {
 const remote = (name, token) => ({ kind: 'mcp-remote', agents: ['claude', 'codex'], name, url: `https://${name}.example.com/mcp`, egress: [`${name}.example.com`], bearerTokenEnv: token });
 
 test('top-level secrets are listed without any MCP server, and no MCP config is written', () => {
-  const b = render({ extensions: [], secrets: ['BASE_WIDE'] }, { extensions: [skill()], secrets: ['VARIANT_WIDE', 'BASE_WIDE'] });
+  const b = render({ addons: [], secrets: ['BASE_WIDE'] }, { addons: [skill()], secrets: ['VARIANT_WIDE', 'BASE_WIDE'] });
   assert.equal(b.ok, true, b.err);
   assert.equal(b.secretsText, 'BASE_WIDE\tcontainer-wide\nVARIANT_WIDE\tcontainer-wide\n');
   assert.ok(!existsSync(join(b.outDir, 'etc/claude-code/managed-mcp.json')), 'no MCP, no exclusive MCP config');
 
-  const none = render({ extensions: [] });
+  const none = render({ addons: [] });
   assert.equal(none.ok, true, none.err);
   assert.equal(none.secretsText, '');
 });
 
 test('a name an MCP server and the top level both declare is listed once with both declarers', () => {
-  const r = render({ extensions: [remote('docs', 'DOCS_TOKEN')] }, { extensions: [], secrets: ['DOCS_TOKEN', 'OTHER'] });
+  const r = render({ addons: [remote('docs', 'DOCS_TOKEN')] }, { addons: [], secrets: ['DOCS_TOKEN', 'OTHER'] });
   assert.equal(r.ok, true, r.err);
   assert.equal(r.secretsText, 'DOCS_TOKEN\tMCP server "docs", container-wide\nOTHER\tcontainer-wide\n');
 });
 
 test('a top-level secret must be an env var name, once', () => {
-  const r = render({ extensions: [], secrets: ['lower-case'] });
+  const r = render({ addons: [], secrets: ['lower-case'] });
   assert.equal(r.ok, false);
   assert.match(r.err, /manifest\/secrets\/0 must match pattern/);
-  const dup = render({ extensions: [], secrets: ['A', 'A'] });
+  const dup = render({ addons: [], secrets: ['A', 'A'] });
   assert.equal(dup.ok, false);
   assert.match(dup.err, /must NOT have duplicate items/);
 });

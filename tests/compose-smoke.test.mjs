@@ -1,6 +1,6 @@
 // Tier 2/3 scoped Compose smoke test for Ticket 02 (ADR-0006).
 // Boots ONE shared 2-container Compose stack (egress-proxy + dev on --internal
-// sandbox-net) and verifies INV-1, INV-2, INV-3, INV-4, INV-5, INV-6, and INV-9.
+// internal-net) and verifies INV-1, INV-2, INV-3, INV-4, INV-5, INV-6, and INV-9.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -15,7 +15,7 @@ const FAKE_PAT = 'ghp_REAL_SECRET_TEST_TOKEN_1234567890';
 const DUMMY_DIGEST = 'sha256:' + 'a'.repeat(64);
 const DEV_IMAGE = process.env.DEV_SETUP_TEST_IMAGE || 'dev-setup-node:smoke';
 const PROXY_IMAGE = process.env.DEV_SETUP_EGRESS_PROXY_IMAGE || 'dev-setup-egress-proxy:smoke';
-const EXT_BUILDER_IMAGE = process.env.DEV_SETUP_EXT_BUILDER_IMAGE || 'dev-setup-extension-builder:smoke';
+const EXT_BUILDER_IMAGE = process.env.DEV_SETUP_EXT_BUILDER_IMAGE || 'dev-setup-addon-builder:smoke';
 const CLAUDE_KIT_IMAGE = process.env.DEV_SETUP_CLAUDE_KIT_IMAGE || 'dev-setup-kit-claude:smoke';
 const CODEX_KIT_IMAGE = process.env.DEV_SETUP_CODEX_KIT_IMAGE || 'dev-setup-kit-codex:smoke';
 const PROJECT_NAME = `devsetup-smoke-${process.pid}`;
@@ -65,10 +65,10 @@ before(async () => {
     must('docker', ['build', '-t', PROXY_IMAGE, join(REPO, 'egress-proxy')]);
   }
   if (!process.env.DEV_SETUP_TEST_IMAGE) {
-    must('docker', ['build', '-t', DEV_IMAGE, '-f', join(REPO, 'variants/node/Dockerfile'), REPO]);
+    must('docker', ['build', '-t', DEV_IMAGE, '-f', join(REPO, 'toolchains/node/Dockerfile'), REPO]);
   }
   if (!process.env.DEV_SETUP_EXT_BUILDER_IMAGE) {
-    must('docker', ['build', '-t', EXT_BUILDER_IMAGE, '-f', join(REPO, 'extension-builder/Dockerfile'), REPO]);
+    must('docker', ['build', '-t', EXT_BUILDER_IMAGE, '-f', join(REPO, 'addon-builder/Dockerfile'), REPO]);
   }
   if (!process.env.DEV_SETUP_CLAUDE_KIT_IMAGE) {
     must('docker', ['build', '-t', CLAUDE_KIT_IMAGE, join(REPO, 'kits/claude')]);
@@ -88,7 +88,7 @@ before(async () => {
       'render-template', 'node', projectDir,
       '--image', `ghcr.io/valerid/dev-setup/node@${DUMMY_DIGEST}`,
       '--option', `egressProxyImage=${PROXY_IMAGE}`,
-      '--option', `extensionBuilderImage=${EXT_BUILDER_IMAGE}`,
+      '--option', `addonBuilderImage=${EXT_BUILDER_IMAGE}`,
       '--option', `claudeKitImage=${CLAUDE_KIT_IMAGE}`,
       '--option', `codexKitImage=${CODEX_KIT_IMAGE}`,
       '--option', 'githubRepo=ValeriD/demo-repo',
@@ -126,12 +126,12 @@ after(() => {
   }
 });
 
-test('INV-1: dev is exclusively on internal sandbox-net with no direct internet, IPv6, raw IP, or raw DNS', () => {
+test('INV-1: dev is exclusively on internal internal-net with no direct internet, IPv6, raw IP, or raw DNS', () => {
   const devInspect = JSON.parse(must('docker', ['inspect', devId]))[0];
   const devNets = Object.keys(devInspect.NetworkSettings.Networks);
   assert.equal(devNets.length, 1, `dev must be on exactly 1 network, got ${devNets}`);
   const netInspect = JSON.parse(must('docker', ['network', 'inspect', devNets[0]]))[0];
-  assert.equal(netInspect.Internal, true, 'sandbox-net must be internal: true');
+  assert.equal(netInspect.Internal, true, 'internal-net must be internal: true');
 
   // Direct IPv4, IPv6, UDP DNS, and non-proxy HTTPS must all fail.
   const directIPv4 = devExec(
