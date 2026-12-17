@@ -1,73 +1,99 @@
 # Dev Setups
 
-A catalogue of hardened, reusable development containers for personal projects, each with AI coding agents preinstalled and agent extensions declared as configuration rather than installed by hand.
+A catalogue of hardened, composable development containers built from a language Toolchain, selectable Kits, and declarative Agent Add-ons.
 
 ## Language
 
-### Containers
-
-**Variant**:
-One kind of development container in the catalogue, defined by the toolchain it ships (e.g. the Node variant).
-_Avoid_: Flavour, stack, setup
+### Composition
 
 **Base**:
-What every Variant has in common: the hardening, the agents, and the shared extension set.
+The shared OS hardening and universal system configuration beneath every Toolchain, containing no language runtimes, Agents, or domain CLIs.
 _Avoid_: Core, common layer
 
+**Toolchain**:
+A published container image defining a project's language and package-management environment on top of Base (e.g. Node, Python, Go), with no Agents preinstalled.
+_Avoid_: Variant, runtime, flavour, stack, language base
+
+**Kit**:
+A composable, versioned capability bundle that a Consuming Project can select — an **Agent Kit** (an AI coding CLI), a **CLI Kit** (a domain CLI), or a **Service Kit** (an isolated companion service) — bringing its own egress domains, Secrets, and default Agent Add-ons.
+_Avoid_: Module, plugin, profile, feature
+
+**Kit Image**:
+An additive, scratch-built OCI image containing a Kit's binaries and static policy files, layered into the Dev Container at build time.
+_Avoid_: Kit overlay, overlay, layer image
+
+**Preset**:
+A named starting recipe combining a Toolchain, a set of Kits, and default Agent Add-ons for a common kind of project.
+_Avoid_: Template, profile, starter pack
+
 **Consuming Project**:
-A project that develops inside a published Variant by pointing to it from its own devcontainer config.
+A project that develops inside an assembled Dev Container configured from this catalogue.
 _Avoid_: Client project, downstream repo
 
 **Template**:
-The scaffold a Consuming Project is created from, which wires it to a published Variant image.
+A pre-assembled default Dev Container scaffold packaged for registry discovery, rather than a separate composition layer.
 _Avoid_: Starter, boilerplate
 
+### Dev Container & Boundary
+
+**Dev Container**:
+The assembled multi-container Compose stack in a Consuming Project: the rootless development container, Egress Proxy, optional MCP Gateway, and any Service Kit sidecars.
+_Avoid_: Sandbox, workspace container
+
+**Internal Network**:
+The isolated container network with no direct internet route that connects the development container, Egress Proxy, MCP Gateway, and Service Kit sidecars.
+_Avoid_: Sandbox network, internal bridge, private VLAN
+
+**Egress Network**:
+The external-facing container network that only the Egress Proxy attaches to for outbound internet access.
+_Avoid_: Public network, external bridge
+
 **Egress Allowlist**:
-The destinations a container may reach; everything else is blocked. Assembled from the Base, Variant, selected Kits, and Consuming Project layers.
+The set of outbound domains the Egress Proxy permits, assembled from Base, Toolchain, selected Kits, and the Consuming Project.
 _Avoid_: Whitelist, firewall rules
 
-**Sandbox Network**:
-The internal Docker network with no direct internet route that connects the dev container, Egress Proxy, MCP Gateway, and any Kit sidecars.
-_Avoid_: Internal bridge, private VLAN
-
 **Egress Proxy**:
-The dedicated sidecar bridging the Sandbox Network to the internet, enforcing L7 domain allowlisting and injecting Named Secrets on approved host and path rules so real secret values never enter the dev container.
+The dedicated sidecar bridging the Internal Network to the Egress Network, enforcing the Egress Allowlist and injecting Secrets on approved host and path rules.
 _Avoid_: Firewall, reverse proxy, forward proxy
 
 **MCP Gateway**:
-The dedicated sidecar on the Sandbox Network that runs stdio MCP servers isolated from the dev container's environment, login volumes, and workspace, exposing them to Agents over internal HTTP/SSE.
+The optional sidecar on the Internal Network that runs stdio MCP servers isolated from the development container's environment, login state, and workspace, exposing them to Agents over internal HTTP.
 _Avoid_: MCP runner, MCP bridge, tool host
 
-**Kit**:
-A composable, reusable capability bundle (e.g. Playwright, Cloudflare, Postgres) that a Consuming Project can select; a Kit may contribute a CLI tool, an isolated sidecar, Egress Allowlist domains, Egress Proxy secret-injection rules, and Agent Extensions.
-_Avoid_: Add-on, bundle, module, plugin, profile
+**Protected Paths**:
+Host-executed workspace paths (such as git hooks, git config, devcontainer config, and editor settings) mounted read-only inside the development container so code inside the container cannot plant host-side execution.
+_Avoid_: RO overlays, read-only overlays
 
-**Named Secret**:
-A host environment variable that an Extension Manifest names and the container receives by name only. Its value never appears in the catalogue, a Consuming Project's files, or an image. It is either declared by the MCP server that uses it, or **container-wide**: declared for the whole container, because the project itself (not one Agent Extension) needs it.
-_Avoid_: Credential, token, env var
+**Secret**:
+A sensitive host value (such as an API token or PAT) declared by name only and injected exclusively at the boundary — by the Egress Proxy at runtime or transiently during image build — so its value never enters the development container.
+_Avoid_: Named Secret, credential, container-wide secret
 
-### Agents
+**Environment Variable**:
+A non-sensitive configuration value (such as git author identity or internal service URLs) passed directly into the development container or a sidecar.
+_Avoid_: Secret, credential
+
+### Agents & Add-ons
 
 **Agent**:
-An AI coding CLI that runs inside the container. Currently Claude Code and Codex.
+An AI coding CLI supplied by an Agent Kit that runs inside the Dev Container (e.g. Claude Code, Codex).
 _Avoid_: Assistant, bot, AI
 
-**Agent Extension**:
-Anything that changes what an Agent can do: a plugin, a skill, an MCP server, or a hook.
-_Avoid_: Add-on, addon, tool
+**Agent Add-on**:
+A declarative customization scoped exclusively to Agents: a skill, plugin, hook, or MCP server.
+_Avoid_: Agent Extension, extension, tool
 
-**Extension Layer**:
-A declared list of Agent Extensions that applies at one scope. There are three: Base, Variant and Consuming Project. The effective set is their union.
-_Avoid_: Overlay, profile, preset
+**Add-on Layer**:
+A declared list of Agent Add-ons contributed at one scope — Base, Toolchain, Kit, or Consuming Project — whose union forms the effective set.
+_Avoid_: Extension Layer, overlay, profile
 
-**Extension Manifest**:
-The file that declares one Extension Layer: each entry names its kind, its pinned source, and which Agents receive it.
-_Avoid_: Config, plugin list
+**Add-on Manifest**:
+The declarative file that lists one Add-on Layer, specifying each Agent Add-on's kind, Pinned Ref, and target Agents.
+_Avoid_: Extension Manifest, config, plugin list
 
-**Preset**:
-A named, reusable set of Agent Extensions kept in this repository, which a Consuming Project can adopt into its own Extension Layer.
-_Avoid_: Template, bundle, profile
+**Add-on Builder**:
+The throwaway build-time OCI stage that fetches pinned Agent Add-ons and renders read-only Agent configuration into the Dev Container image without requiring host git or language runtimes.
+_Avoid_: Extension Builder, host renderer
 
 **Pinned Ref**:
-An immutable pointer to an Agent Extension's exact content: a commit SHA or an exact package version.
+An immutable pointer to an Agent Add-on's exact content: a full commit SHA or an exact package version.
 _Avoid_: Version, tag, branch
