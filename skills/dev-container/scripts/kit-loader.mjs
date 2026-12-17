@@ -162,8 +162,15 @@ export function validateKit(kit, label = '', { allowLocalOverlay = false } = {})
   }
 
   // Overlay digest pinning (relaxed only when allowLocalOverlay is explicitly enabled)
-  if (typeof kit.overlay === 'string' && !allowLocalOverlay && !OVERLAY_REF_RE.test(kit.overlay)) {
-    problems.push(`overlay ${JSON.stringify(kit.overlay)} must be a digest-pinned ghcr.io/valerid/dev-setup/kits/<name>:<version>@sha256:<64 hex> reference`);
+  if (typeof kit.overlay === 'string' && !allowLocalOverlay) {
+    if (!OVERLAY_REF_RE.test(kit.overlay)) {
+      problems.push(`overlay ${JSON.stringify(kit.overlay)} must be a digest-pinned ghcr.io/valerid/dev-setup/kits/<name>:<version>@sha256:<64 hex> reference`);
+    } else if (typeof kit.name === 'string' && typeof kit.version === 'string') {
+      const expectedPrefix = `ghcr.io/valerid/dev-setup/kits/${kit.name}:${kit.version}@sha256:`;
+      if (!kit.overlay.startsWith(expectedPrefix)) {
+        problems.push(`overlay ${JSON.stringify(kit.overlay)} must match kit name and version (${expectedPrefix}<64 hex>)`);
+      }
+    }
   }
 
   // Agent policyPath must stay strictly under /etc/dev-setup/kits/<name>/
@@ -206,9 +213,19 @@ export function validateKit(kit, label = '', { allowLocalOverlay = false } = {})
     });
   }
 
+  // devEnv must never contain host-env ${...} expansions (only ${param:...} placeholders are allowed; INV-3)
+  if (kit.devEnv && typeof kit.devEnv === 'object' && !Array.isArray(kit.devEnv)) {
+    for (const [k, v] of Object.entries(kit.devEnv)) {
+      if (typeof v === 'string' && /\$\{/.test(v.replace(PARAM_PLACEHOLDER_RE, ''))) {
+        problems.push(`INV-3 violation: devEnv "${k}" must not use host env expansion (${JSON.stringify(v)})`);
+      }
+    }
+  }
+
   // Unified secrets[] semantic validation
   if (Array.isArray(kit.secrets)) {
     const seenRouteIds = new Set();
+    const seenSecretDevEnv = new Map();
     kit.secrets.forEach((secret, i) => {
       if (secret && typeof secret === 'object') {
         problems.push(...validateSecretSemantic(secret, i));
@@ -217,6 +234,18 @@ export function validateKit(kit, label = '', { allowLocalOverlay = false } = {})
             problems.push(`secrets[${i}]: duplicate routeId "${secret.routeId}" within kit`);
           }
           seenRouteIds.add(secret.routeId);
+        }
+        const pairs = [];
+        if (typeof secret.name === 'string') pairs.push([secret.name, 'proxy-managed']);
+        if (typeof secret.baseUrlEnv === 'string' && typeof secret.routeId === 'string') {
+          pairs.push([secret.baseUrlEnv, `http://egress-proxy:8080/${secret.routeId}`]);
+        }
+        for (const [envKey, envVal] of pairs) {
+          if (seenSecretDevEnv.has(envKey) && seenSecretDevEnv.get(envKey) !== envVal) {
+            problems.push(`secrets[${i}]: conflicting devEnv "${envKey}" (${JSON.stringify(envVal)} vs ${JSON.stringify(seenSecretDevEnv.get(envKey))})`);
+          } else {
+            seenSecretDevEnv.set(envKey, envVal);
+          }
         }
       }
     });
@@ -424,6 +453,15 @@ export function expandKitSecrets(kit) {
   const devEnv = {};
   const gatewayEnv = {};
 
+  const assignDevEnv = (key, value) => {
+    if (key in devEnv && devEnv[key] !== value) {
+      throw new ManifestError([
+        `kit "${kit.name ?? 'unknown'}": conflicting secrets[] devEnv "${key}" (${JSON.stringify(value)} vs ${JSON.stringify(devEnv[key])})`,
+      ]);
+    }
+    devEnv[key] = value;
+  };
+
   for (const s of kit.secrets ?? []) {
     injectRoutes.push({
       id: s.routeId,
@@ -432,9 +470,9 @@ export function expandKitSecrets(kit) {
       auth: expandSecretAuth(s),
     });
     egressProxyEnv[s.name] = `\${${s.name}:-}`;
-    devEnv[s.name] = 'proxy-managed';
+    assignDevEnv(s.name, 'proxy-managed');
     if (s.baseUrlEnv) {
-      devEnv[s.baseUrlEnv] = `http://egress-proxy:8080/${s.routeId}`;
+      assignDevEnv(s.baseUrlEnv, `http://egress-proxy:8080/${s.routeId}`);
     }
   }
 

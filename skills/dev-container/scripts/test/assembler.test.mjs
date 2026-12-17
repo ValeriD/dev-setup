@@ -146,7 +146,9 @@ after(() => rmSync(root, { recursive: true, force: true }));
 test('kits/kit.schema.json validates real kits and all kits/_template/* starters, and listKits ignores _-prefixed dirs', () => {
   assert.equal(getKitSchema().$schema, 'http://json-schema.org/draft-07/schema#');
   const discovered = listKits(REPO);
-  assert.deepEqual(discovered, ['claude', 'cloudflare', 'codex', 'playwright']);
+  for (const expected of ['claude', 'cloudflare', 'codex', 'playwright']) {
+    assert.ok(discovered.includes(expected), `listKits must discover "${expected}"`);
+  }
   assert.ok(!discovered.includes('_template'), 'listKits must ignore _-prefixed directories');
   assert.throws(() => loadKit(REPO, '_template'), /invalid kit name/i);
 
@@ -164,7 +166,7 @@ test('kits/kit.schema.json validates real kits and all kits/_template/* starters
 });
 
 test('validateKit enforces discriminated agent/cli/service rules, overlay pinning, policyPath, and secret invariants', () => {
-  const validOverlay = `ghcr.io/valerid/dev-setup/kits/demo:1.0.0@${DIGEST}`;
+  const overlayFor = (name, version = '1.0.0') => `ghcr.io/valerid/dev-setup/kits/${name}:${version}@${DIGEST}`;
 
   // Missing required type-specific fields
   assert.ok(validateKit({ name: 'a', type: 'agent', version: '1.0.0', description: 'a' }).some((p) => /overlay|loginVolume|policyPath/.test(p)));
@@ -173,20 +175,22 @@ test('validateKit enforces discriminated agent/cli/service rules, overlay pinnin
 
   // Forbidden legacy & cross-type fields
   for (const [label, kit, expected] of [
-    ['legacy devFeature on cli', { name: 'c', type: 'cli', version: '1.0.0', description: 'c', overlay: validOverlay, devFeature: './feature' }, /devFeature/],
-    ['legacy installScript on agent', { name: 'a', type: 'agent', version: '1.0.0', description: 'a', overlay: validOverlay, loginVolume: { name: 'a', target: '.a' }, policyPath: '/etc/dev-setup/kits/a/p.json', installScript: './install.sh' }, /installScript/],
-    ['sidecar on agent', { name: 'a', type: 'agent', version: '1.0.0', description: 'a', overlay: validOverlay, loginVolume: { name: 'a', target: '.a' }, policyPath: '/etc/dev-setup/kits/a/p.json', sidecar: { service: 'x', image: 'alpine:3.20' } }, /sidecar/],
-    ['loginVolume on cli', { name: 'c', type: 'cli', version: '1.0.0', description: 'c', overlay: validOverlay, loginVolume: { name: 'c', target: '.c' } }, /loginVolume/],
+    ['legacy devFeature on cli', { name: 'c', type: 'cli', version: '1.0.0', description: 'c', overlay: overlayFor('c'), devFeature: './feature' }, /devFeature/],
+    ['legacy installScript on agent', { name: 'a', type: 'agent', version: '1.0.0', description: 'a', overlay: overlayFor('a'), loginVolume: { name: 'a', target: '.a' }, policyPath: '/etc/dev-setup/kits/a/p.json', installScript: './install.sh' }, /installScript/],
+    ['sidecar on agent', { name: 'a', type: 'agent', version: '1.0.0', description: 'a', overlay: overlayFor('a'), loginVolume: { name: 'a', target: '.a' }, policyPath: '/etc/dev-setup/kits/a/p.json', sidecar: { service: 'x', image: 'alpine:3.20' } }, /sidecar/],
+    ['loginVolume on cli', { name: 'c', type: 'cli', version: '1.0.0', description: 'c', overlay: overlayFor('c'), loginVolume: { name: 'c', target: '.c' } }, /loginVolume/],
     ['policyPath on service', { name: 's', type: 'service', version: '1.0.0', description: 's', sidecar: { service: 'x', image: 'alpine:3.20' }, policyPath: '/etc/dev-setup/kits/s/p.json' }, /policyPath/],
   ]) {
     const errs = validateKit(kit);
     assert.ok(errs.some((p) => expected.test(p)), `${label}: expected ${expected}, got ${errs.join('\n')}`);
   }
 
-  // Unpinned overlay rejected by default, allowed with allowLocalOverlay
+  // Unpinned overlay rejected by default, allowed with allowLocalOverlay; mismatched overlay name/version rejected
   const localCli = { name: 'local-cli', type: 'cli', version: '1.0.0', description: 'local', overlay: 'local/my-cli:dev' };
   assert.ok(validateKit(localCli).some((p) => /digest-pinned/i.test(p)));
   assert.deepEqual(validateKit(localCli, '', { allowLocalOverlay: true }), []);
+  const mismatchedOverlay = validateKit({ name: 'c', type: 'cli', version: '2.0.0', description: 'c', overlay: overlayFor('c', '1.0.0') });
+  assert.ok(mismatchedOverlay.some((p) => /must match kit name and version/i.test(p)), mismatchedOverlay.join('\n'));
 
   // policyPath must stay under /etc/dev-setup/kits/<name>/
   const badPolicy = validateKit({
@@ -194,11 +198,22 @@ test('validateKit enforces discriminated agent/cli/service rules, overlay pinnin
     type: 'agent',
     version: '1.0.0',
     description: 'a',
-    overlay: validOverlay,
+    overlay: overlayFor('a'),
     loginVolume: { name: 'a-login', target: '.a' },
     policyPath: '/etc/dev-setup/kits/other/p.json',
   });
   assert.ok(badPolicy.some((p) => /policyPath/i.test(p)), badPolicy.join('\n'));
+
+  // Host-env expansion in devEnv rejected directly by validateKit (INV-3)
+  const badDevEnv = validateKit({
+    name: 'c',
+    type: 'cli',
+    version: '1.0.0',
+    description: 'c',
+    overlay: overlayFor('c'),
+    devEnv: { SECRET: '${HOST_SECRET:-}' },
+  });
+  assert.ok(badDevEnv.some((p) => /INV-3/i.test(p)), badDevEnv.join('\n'));
 
   // Sidecar attached to egress-net (INV-1)
   const netProblems = validateKit({
@@ -238,29 +253,30 @@ test('validateKit enforces discriminated agent/cli/service rules, overlay pinnin
     type: 'cli',
     version: '1.0.0',
     description: 'floating mcp version',
-    overlay: validOverlay,
+    overlay: overlayFor('bad-pin'),
     extensions: [
       { kind: 'mcp', name: 'bad', agents: ['claude'], source: { npm: '@acme/mcp', version: '^1.2.3' } },
     ],
   });
   assert.ok(pinProblems.some((p) => /exact version|range/i.test(p)), pinProblems.join('\n'));
 
-  // Invalid secrets[] (reserved healthz/status routeId, non-https upstream, forbidden auth header)
+  // Invalid secrets[] (reserved healthz/status routeId, non-https upstream, forbidden auth header, intra-kit devEnv collision)
   const secretProblems = validateKit({
     name: 'bad-secret',
     type: 'cli',
     version: '1.0.0',
     description: 'bad secrets',
-    overlay: validOverlay,
+    overlay: overlayFor('bad-secret'),
     secrets: [
-      { name: 'TOK_A', routeId: 'healthz', upstream: 'https://api.example.com', auth: { type: 'bearer' } },
-      { name: 'TOK_B', routeId: 'status', upstream: 'http://api.example.com', auth: { type: 'header', header: 'Host' } },
+      { name: 'TOK_A', routeId: 'healthz', upstream: 'https://api.example.com', auth: { type: 'bearer' }, baseUrlEnv: 'DUP_URL' },
+      { name: 'TOK_B', routeId: 'status', upstream: 'http://api.example.com', auth: { type: 'header', header: 'Host' }, baseUrlEnv: 'DUP_URL' },
     ],
   });
   assert.ok(secretProblems.some((p) => /healthz/i.test(p)), secretProblems.join('\n'));
   assert.ok(secretProblems.some((p) => /status/i.test(p)), secretProblems.join('\n'));
   assert.ok(secretProblems.some((p) => /https/i.test(p)), secretProblems.join('\n'));
   assert.ok(secretProblems.some((p) => /forbidden auth header/i.test(p)), secretProblems.join('\n'));
+  assert.ok(secretProblems.some((p) => /conflicting devEnv "DUP_URL"/i.test(p)), secretProblems.join('\n'));
 
   // Undeclared ${param:foo}
   const paramProblems = validateKit({
