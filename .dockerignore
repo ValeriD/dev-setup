@@ -1,5 +1,5 @@
 *
 !base/
 !kits/
-!extensions/
-!variants/*/extensions.json
+!addons/
+!toolchains/*/addons.json
