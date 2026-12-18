@@ -6,9 +6,9 @@ import { requireToolchain } from './project.mjs';
 
 export const DIGEST_REF = /@sha256:[0-9a-f]{64}$/;
 
-/** The only accepted signer: keyless, from this repository's release workflow on main (.github/workflows/ci.yml). */
+/** The only accepted signer: keyless, from this repository's release workflow on main (.github/workflows/release.yml). */
 export const SIGNER = {
-  identityRegexp: '^https://github\\.com/(?i:valerid/dev-setup)/\\.github/workflows/ci\\.yml@refs/heads/main$',
+  identityRegexp: '^https://github\\.com/(?i:valerid/dev-setup)/\\.github/workflows/release\\.yml@refs/heads/main$',
   issuer: 'https://token.actions.githubusercontent.com',
 };
 

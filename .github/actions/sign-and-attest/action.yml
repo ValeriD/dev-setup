@@ -53,6 +53,6 @@ runs:
         REPO: ${{ github.repository }}
       run: |
         cosign verify "${IMAGE}@${DIGEST}" \
-          --certificate-identity-regexp "^https://github\.com/${REPO}/\.github/workflows/ci\.yml@refs/heads/main$" \
+          --certificate-identity-regexp "^https://github\.com/${REPO}/\.github/workflows/release\.yml@refs/heads/main$" \
           --certificate-oidc-issuer https://token.actions.githubusercontent.com
         gh attestation verify "oci://${IMAGE}@${DIGEST}" --repo "$REPO"

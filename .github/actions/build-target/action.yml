@@ -1,0 +1,117 @@
+name: Build and verify OCI target
+description: Build a Toolchain, sidecar, Kit Image, or addon-builder with GHA BuildKit cache, verify its contract, and output image metadata.
+inputs:
+  target:
+    description: Target ID from scripts/ci-changes.sh (toolchain/*, sidecar/*, kit/*, addon-builder)
+    required: true
+  platform:
+    description: Target OCI platform (e.g. linux/amd64)
+    required: true
+  cli-version:
+    description: Pinned @devcontainers/cli version for Toolchain builds
+    required: true
+
+outputs:
+  local-tag:
+    description: Loaded local Docker image tag
+    value: ${{ steps.build.outputs.local_tag }}
+  image:
+    description: Full GHCR image repository (without tag or digest)
+    value: ${{ steps.build.outputs.image }}
+  primary-tag:
+    description: Primary release tag (sha-<12> or Kit semver)
+    value: ${{ steps.build.outputs.primary_tag }}
+
+runs:
+  using: composite
+  steps:
+    - name: Build and verify ${{ inputs.target }}
+      id: build
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        PLATFORM: ${{ inputs.platform }}
+        DEVCONTAINER_VERSION: ${{ inputs.cli-version }}
+        DEV_SETUP_REVISION: ${{ github.sha }}
+        SOURCE_URL: https://github.com/${{ github.repository }}
+      run: |
+        set -euo pipefail
+        prefix="ghcr.io/valerid/dev-setup"
+        sha_tag="sha-${GITHUB_SHA::12}"
+        docker buildx create --name ci-builder --driver docker-container --use
+
+        case "$TARGET" in
+          toolchain/*)
+            name="${TARGET#toolchain/}"
+            image="${prefix}/${name}"
+            local_tag="dev-setup-${name}:ci"
+            primary_tag="$sha_tag"
+            npx -y "@devcontainers/cli@${DEVCONTAINER_VERSION}" build \
+              --workspace-folder "catalog/toolchains/${name}" \
+              --config "catalog/toolchains/${name}/devcontainer.json" \
+              --platform "$PLATFORM" \
+              --cache-from "type=gha,scope=toolchain-${name}" \
+              --cache-to "type=gha,mode=max,scope=toolchain-${name}" \
+              --image-name "$local_tag"
+            ;;
+          sidecar/*)
+            name="${TARGET#sidecar/}"
+            image="${prefix}/${name}"
+            local_tag="dev-setup-${name}:ci"
+            primary_tag="$sha_tag"
+            docker buildx build \
+              --platform "$PLATFORM" \
+              --cache-from "type=gha,scope=sidecar-${name}" \
+              --cache-to "type=gha,mode=max,scope=sidecar-${name}" \
+              --label "org.opencontainers.image.source=${SOURCE_URL}" \
+              --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+              -f "core/${name}/Dockerfile" \
+              -t "$local_tag" \
+              --load \
+              "core/${name}"
+            ;;
+          kit/*)
+            name="${TARGET#kit/}"
+            image="${prefix}/kits/${name}"
+            local_tag="dev-setup-kit-${name}:ci"
+            version=$(jq -r '.version' "catalog/kits/${name}/kit.json")
+            [ -n "$version" ] && [ "$version" != "null" ] || { echo "missing version in catalog/kits/${name}/kit.json"; exit 1; }
+            primary_tag="$version"
+            docker buildx build \
+              --platform "$PLATFORM" \
+              --cache-from "type=gha,scope=kit-${name}" \
+              --cache-to "type=gha,mode=max,scope=kit-${name}" \
+              --label "org.opencontainers.image.source=${SOURCE_URL}" \
+              --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+              -f "catalog/kits/${name}/Dockerfile" \
+              -t "$local_tag" \
+              --load \
+              "catalog/kits/${name}"
+            sh scripts/check-kit-image.sh "$local_tag" "${name}"
+            ;;
+          addon-builder)
+            image="${prefix}/addon-builder"
+            local_tag="dev-setup-addon-builder:ci"
+            primary_tag="$sha_tag"
+            docker buildx build \
+              --platform "$PLATFORM" \
+              --cache-from "type=gha,scope=addon-builder" \
+              --cache-to "type=gha,mode=max,scope=addon-builder" \
+              --label "org.opencontainers.image.source=${SOURCE_URL}" \
+              --build-arg "REVISION=${GITHUB_SHA}" \
+              -f core/addon-builder/Dockerfile \
+              -t "$local_tag" \
+              --load \
+              .
+            out=$(docker run --rm "$local_tag" 2>&1 || true)
+            printf '%s\n' "$out" | grep -q "missing required flag"
+            ;;
+          *)
+            echo "Unknown target: $TARGET" >&2
+            exit 1
+            ;;
+        esac
+
+        echo "local_tag=${local_tag}" >> "$GITHUB_OUTPUT"
+        echo "image=${image}" >> "$GITHUB_OUTPUT"
+        echo "primary_tag=${primary_tag}" >> "$GITHUB_OUTPUT"

@@ -495,6 +495,7 @@ test('the devcontainer CLI pin matches CI and README', async () => {
   const { DEVCONTAINER_CLI } = await import('../commands.mjs');
   const version = DEVCONTAINER_CLI.split('@').pop();
   assert.ok(readFileSync(join(REPO, '.github/workflows/ci.yml'), 'utf8').includes(`CLI_VERSION: ${version}`));
+  assert.ok(readFileSync(join(REPO, '.github/workflows/release.yml'), 'utf8').includes(`CLI_VERSION: ${version}`));
   assert.ok(readFileSync(join(REPO, 'README.md'), 'utf8').includes(`${DEVCONTAINER_CLI}`));
 });
 
@@ -506,14 +507,14 @@ test('verify-image has no option that skips a check', () => {
   }
 });
 
-test('the accepted signer is exactly the release workflow ci.yml signs with, on main', async () => {
+test('the accepted signer is exactly the release workflow release.yml signs with, on main', async () => {
   const { SIGNER } = await import('../commands.mjs');
   const id = new RegExp(SIGNER.identityRegexp); // Go RE2 syntax; (?i:...) also works in Node 24
-  const wf = (repo, ref = 'refs/heads/main', file = 'ci.yml') => `https://github.com/${repo}/.github/workflows/${file}@${ref}`;
+  const wf = (repo, ref = 'refs/heads/main', file = 'release.yml') => `https://github.com/${repo}/.github/workflows/${file}@${ref}`;
   assert.ok(id.test(wf('ValeriD/dev-setup')));
   assert.ok(id.test(wf('valerid/dev-setup')), 'GitHub owner/repo names are case-insensitive');
   for (const other of [wf('ValeriD/dev-setup', 'refs/heads/feature'), wf('ValeriD/dev-setup', 'refs/pull/1/merge'),
-    wf('ValeriD/dev-setup', undefined, 'other.yml'), wf('ValeriD/dev-setup-fork'), wf('mallory/dev-setup'),
+    wf('ValeriD/dev-setup', undefined, 'ci.yml'), wf('ValeriD/dev-setup', undefined, 'other.yml'), wf('ValeriD/dev-setup-fork'), wf('mallory/dev-setup'),
     `${wf('ValeriD/dev-setup')}x`]) {
     assert.ok(!id.test(other), other);
   }
