@@ -133,10 +133,10 @@ jobs:
           digest: ${{ steps.push.outputs.digest }}
           github-token: ${{ github.token }}
 
-  sync-kit-digests:
+  sync-digests:
     needs: [changes, publish]
     if: >-
-      !cancelled() && needs.changes.outputs.has_publish_kits == 'true'
+      !cancelled() && needs.changes.outputs.has_publish_images == 'true'
       && needs.publish.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -154,39 +154,70 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
-      - name: Update catalog/kits/*/kit.json with cosign-verified digests and open PR
+      - name: Update catalog/kits/*/kit.json and core/images.json with cosign-verified digests
         env:
-          KITS: ${{ needs.changes.outputs.publish_kits }}
+          TARGETS: ${{ needs.changes.outputs.publish_images }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
         run: |
+          set -euo pipefail
+          prefix="ghcr.io/valerid/dev-setup"
+          sha_tag="sha-${GITHUB_SHA::12}"
           changed=false
-          for kit in $(printf '%s' "$KITS" | jq -r '.[]'); do
-            f="catalog/kits/${kit}/kit.json"
-            ver=$(jq -r '.version' "$f")
-            img="ghcr.io/valerid/dev-setup/kits/${kit}"
-            d=$(docker buildx imagetools inspect "${img}:${ver}" --format '{{.Manifest.Digest}}')
-            [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bad digest for ${kit}: $d"; exit 1; }
+
+          verify_digest() {
+            img="$1"; tag="$2"
+            d=$(docker buildx imagetools inspect "${img}:${tag}" --format '{{.Manifest.Digest}}')
+            [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bad digest for ${img}:${tag}: $d" >&2; exit 1; }
             cosign verify "${img}@${d}" \
               --certificate-identity-regexp "^https://github\.com/${REPO}/\.github/workflows/release\.yml@refs/heads/main$" \
-              --certificate-oidc-issuer https://token.actions.githubusercontent.com
-            ref="${img}:${ver}@${d}"
-            cur=$(jq -r '.image // ""' "$f")
-            if [ "$cur" != "$ref" ]; then
-              jq --arg ref "$ref" '.image = $ref' "$f" > "$f.tmp"
-              mv "$f.tmp" "$f"
-              changed=true
-            fi
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null
+            printf '%s' "$d"
+          }
+
+          for target in $(printf '%s' "$TARGETS" | jq -r '.[]'); do
+            case "$target" in
+              kit/*)
+                kit="${target#kit/}"
+                f="catalog/kits/${kit}/kit.json"
+                ver=$(jq -r '.version' "$f")
+                img="${prefix}/kits/${kit}"
+                d=$(verify_digest "$img" "$ver")
+                ref="${img}:${ver}@${d}"
+                cur=$(jq -r '.image // ""' "$f")
+                if [ "$cur" != "$ref" ]; then
+                  jq --arg ref "$ref" '.image = $ref' "$f" > "$f.tmp"
+                  mv "$f.tmp" "$f"
+                  changed=true
+                fi
+                ;;
+              sidecar/egress-proxy|sidecar/mcp-gateway|addon-builder)
+                case "$target" in
+                  sidecar/egress-proxy) key="egressProxy"; img="${prefix}/egress-proxy" ;;
+                  sidecar/mcp-gateway)  key="mcpGateway";  img="${prefix}/mcp-gateway" ;;
+                  addon-builder)        key="addonBuilder"; img="${prefix}/addon-builder" ;;
+                esac
+                d=$(verify_digest "$img" "$sha_tag")
+                ref="${img}@${d}"
+                cur=$(jq -r --arg k "$key" '.[$k] // ""' core/images.json)
+                if [ "$cur" != "$ref" ]; then
+                  jq --arg k "$key" --arg ref "$ref" '.[$k] = $ref' core/images.json > core/images.json.tmp
+                  mv core/images.json.tmp core/images.json
+                  changed=true
+                fi
+                ;;
+            esac
           done
+
           if [ "$changed" = true ]; then
-            branch="chore/sync-kit-digests"
+            branch="chore/sync-digests"
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git checkout -B "$branch"
-            git add catalog/kits/*/kit.json
-            git commit -m "chore(kits): pin published cosign-verified Kit Image digests"
+            git add catalog/kits/*/kit.json core/images.json
+            git commit -m "chore: pin published cosign-verified Kit and Core image digests"
             git push --force origin "$branch"
             gh pr create --head "$branch" --base main \
-              --title "chore(kits): pin published Kit Image digests" \
+              --title "chore: pin published Kit and Core image digests" \
               --body "Automated digest pin update after release." || true
           fi
