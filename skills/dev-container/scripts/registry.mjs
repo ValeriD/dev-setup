@@ -119,11 +119,12 @@ export function verifyImage([variant], { ref, current }, { repo }) {
   return { doc };
 }
 
-/** Paths an image of `toolchain` is built from (includes pre-move paths so git log spans the catalog/core refactor). */
-const imagePaths = (toolchain) => [
-  'core/base',
-  'catalog/kits',
-  `catalog/toolchains/${toolchain}`,
+/** Current paths an image of `toolchain` is built from (shown to users in `changes.logPaths`). */
+const imagePaths = (toolchain) => ['core/base', 'catalog/kits', `catalog/toolchains/${toolchain}`];
+
+/** Current plus pre-move paths so `git log` spans the catalog/core refactor. */
+const imageLogPaths = (toolchain) => [
+  ...imagePaths(toolchain),
   'base',
   'kits',
   'addons',
@@ -148,7 +149,7 @@ export function imageChanges(repo, variant, from, to) {
   }
   // false: the "new" image is older than the current one (a rollback).
   changes.newer = spawnSync('git', ['-C', repo, 'merge-base', '--is-ancestor', from.revision, to.revision], { stdio: 'ignore' }).status === 0;
-  const r = spawnSync('git', ['-C', repo, 'log', '--format=%h%x09%s', `${from.revision}..${to.revision}`, '--', ...changes.logPaths], { encoding: 'utf8' });
+  const r = spawnSync('git', ['-C', repo, 'log', '--format=%h%x09%s', `${from.revision}..${to.revision}`, '--', ...imageLogPaths(variant)], { encoding: 'utf8' });
   changes.log = r.stdout.split('\n').filter(Boolean).map((l) => {
     const [sha, ...subject] = l.split('\t');
     return { sha, subject: subject.join('\t') };
