@@ -1,23 +1,19 @@
 name: ci
 
-# A first job (`changes`) works out which images changed and whether Docker
-# smoke tests need to run. PRs: unit tests + build only changed images + smoke
-# when runtime files changed (enforced by branch protection on main).
-# Push to main: skips redundant PR tests and goes straight to unified
-# publish/sign/attest for changed images (+ Kit digest sync PR if a Kit
-# published). Manual workflow_dispatch runs unit + smoke + publish for everything.
+# PR verification workflow (read-only permissions; never pushes or signs).
+# Routes changed targets via scripts/ci-changes.sh:
+# - unit: always runs Tier 1 zero-Docker checks (~30s)
+# - build-images: builds & verifies only changed images, warming GHA BuildKit cache
+# - smoke: runs Docker smoke suites only when runtime/Docker/smoke files changed
 on:
   pull_request:
-  push:
-    branches: [main]
-  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 env:
   # Native linux/arm64 multi-arch is tracked separately (.scratch/multi-arch-arm64).
@@ -32,27 +28,20 @@ jobs:
       images: ${{ steps.diff.outputs.images }}
       has_images: ${{ steps.diff.outputs.has_images }}
       run_smoke: ${{ steps.diff.outputs.run_smoke }}
-      publish_images: ${{ steps.diff.outputs.publish_images }}
-      has_publish_images: ${{ steps.diff.outputs.has_publish_images }}
-      publish_kits: ${{ steps.diff.outputs.publish_kits }}
-      has_publish_kits: ${{ steps.diff.outputs.has_publish_kits }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Compare with the base
+      - name: Compare with base
         id: diff
         env:
           EVENT_NAME: ${{ github.event_name }}
           REF: ${{ github.ref }}
           BASE_REF: ${{ github.base_ref }}
-          BEFORE: ${{ github.event.before }}
         run: sh scripts/ci-changes.sh
 
-  # Tier 1 zero-Docker unit & contract checks (PRs and manual runs; main is gated by PR checks).
   unit:
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -66,11 +55,9 @@ jobs:
         working-directory: skills/dev-container/scripts
       - run: npm run test:unit
 
-  # PR-only: build & verify only the changed images and warm the GHA BuildKit cache.
-  # On main, `publish` builds directly from the warm cache so nothing builds twice.
   build-images:
     needs: changes
-    if: github.event_name == 'pull_request' && needs.changes.outputs.has_images == 'true'
+    if: needs.changes.outputs.has_images == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
@@ -85,74 +72,17 @@ jobs:
         if: startsWith(matrix.target, 'toolchain/')
         with:
           node-version: 24
-      - name: Build and check ${{ matrix.target }}
-        env:
-          TARGET: ${{ matrix.target }}
-          DEV_SETUP_REVISION: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          case "$TARGET" in
-            toolchain/*)
-              name="${TARGET#toolchain/}"
-              npx -y "@devcontainers/cli@${CLI_VERSION}" build \
-                --workspace-folder "catalog/toolchains/${name}" \
-                --config "catalog/toolchains/${name}/devcontainer.json" \
-                --platform "$PLATFORM" \
-                --image-name "dev-setup-${name}:ci"
-              ;;
-            sidecar/*)
-              name="${TARGET#sidecar/}"
-              docker buildx create --name ci-builder --driver docker-container --use
-              docker buildx build \
-                --platform "$PLATFORM" \
-                --cache-from "type=gha,scope=sidecar-${name}" \
-                --cache-to "type=gha,mode=max,scope=sidecar-${name}" \
-                -f "core/${name}/Dockerfile" \
-                -t "dev-setup-${name}:ci" \
-                --load \
-                "core/${name}"
-              ;;
-            kit/*)
-              name="${TARGET#kit/}"
-              docker buildx create --name ci-builder --driver docker-container --use
-              docker buildx build \
-                --platform "$PLATFORM" \
-                --cache-from "type=gha,scope=kit-${name}" \
-                --cache-to "type=gha,mode=max,scope=kit-${name}" \
-                -f "catalog/kits/${name}/Dockerfile" \
-                -t "dev-setup-kit-${name}:ci" \
-                --load \
-                "catalog/kits/${name}"
-              sh scripts/check-kit-image.sh "dev-setup-kit-${name}:ci" "${name}"
-              ;;
-            addon-builder)
-              docker buildx create --name ci-builder --driver docker-container --use
-              docker buildx build \
-                --platform "$PLATFORM" \
-                --cache-from "type=gha,scope=addon-builder" \
-                --cache-to "type=gha,mode=max,scope=addon-builder" \
-                --build-arg "REVISION=${GITHUB_SHA}" \
-                -f core/addon-builder/Dockerfile \
-                -t "dev-setup-addon-builder:ci" \
-                --load \
-                .
-              out=$(docker run --rm "dev-setup-addon-builder:ci" 2>&1 || true)
-              printf '%s\n' "$out" | grep -q "missing required flag"
-              ;;
-            *)
-              echo "Unknown target: $TARGET" >&2
-              exit 1
-              ;;
-          esac
+      - uses: ./.github/actions/build-target
+        with:
+          target: ${{ matrix.target }}
+          platform: ${{ env.PLATFORM }}
+          cli-version: ${{ env.CLI_VERSION }}
 
-  # Tier 2/3 Docker smoke suites (PRs and manual runs only when runtime/Docker/smoke files changed).
   smoke:
     needs: changes
-    if: (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.run_smoke == 'true'
+    if: needs.changes.outputs.run_smoke == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    env:
-      TEST_IMAGE: dev-setup-node:ci
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -160,210 +90,19 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-      - name: Build Node Toolchain image for smoke suites
-        env:
-          DEV_SETUP_REVISION: ${{ github.sha }}
-        run: |
-          npx -y "@devcontainers/cli@${CLI_VERSION}" build \
-            --workspace-folder "catalog/toolchains/node" \
-            --config "catalog/toolchains/node/devcontainer.json" \
-            --platform "$PLATFORM" \
-            --image-name "$TEST_IMAGE"
+      - id: node
+        uses: ./.github/actions/build-target
+        with:
+          target: toolchain/node
+          platform: ${{ env.PLATFORM }}
+          cli-version: ${{ env.CLI_VERSION }}
       - name: Host deps for skill helper
         run: npx -y pnpm@11.0.0 install --frozen-lockfile
         working-directory: skills/dev-container/scripts
       - name: Docker smoke suites
         env:
-          DEV_SETUP_TEST_IMAGE: ${{ env.TEST_IMAGE }}
+          DEV_SETUP_TEST_IMAGE: ${{ steps.node.outputs.local-tag }}
           DEV_SETUP_TEST_SKIP_BUILD: "1"
         run: npm run test:smoke
       - name: Skill status tests (Docker layer read)
         run: node --test skills/dev-container/scripts/test/status.test.mjs
-
-  # Main-only unified publisher: builds each changed image (reusing GHA cache),
-  # validates Kit Images before pushing, pushes tags, and signs/attests.
-  publish:
-    needs: [changes, unit, smoke]
-    if: >-
-      !cancelled() && needs.changes.outputs.has_publish_images == 'true'
-      && (needs.unit.result == 'success' || needs.unit.result == 'skipped')
-      && (needs.smoke.result == 'success' || needs.smoke.result == 'skipped')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        target: ${{ fromJson(needs.changes.outputs.publish_images) }}
-    permissions:
-      contents: read
-      packages: write
-      id-token: write     # cosign keyless and attestations
-      attestations: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: startsWith(matrix.target, 'toolchain/')
-        with:
-          node-version: 24
-      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
-
-      - name: Build, verify, and push ${{ matrix.target }}
-        id: build
-        env:
-          TARGET: ${{ matrix.target }}
-          DEV_SETUP_REVISION: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          prefix="ghcr.io/valerid/dev-setup"
-          sha_tag="sha-${GITHUB_SHA::12}"
-          case "$TARGET" in
-            toolchain/*)
-              name="${TARGET#toolchain/}"
-              image="${prefix}/${name}"
-              local_tag="dev-setup-${name}:ci"
-              primary_tag="$sha_tag"
-              npx -y "@devcontainers/cli@${CLI_VERSION}" build \
-                --workspace-folder "catalog/toolchains/${name}" \
-                --config "catalog/toolchains/${name}/devcontainer.json" \
-                --platform "$PLATFORM" \
-                --image-name "$local_tag"
-              ;;
-            sidecar/*)
-              name="${TARGET#sidecar/}"
-              image="${prefix}/${name}"
-              local_tag="dev-setup-${name}:ci"
-              primary_tag="$sha_tag"
-              docker buildx create --name ci-builder --driver docker-container --use
-              docker buildx build \
-                --platform "$PLATFORM" \
-                --cache-from "type=gha,scope=sidecar-${name}" \
-                --cache-to "type=gha,mode=max,scope=sidecar-${name}" \
-                --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
-                -f "core/${name}/Dockerfile" \
-                -t "$local_tag" \
-                --load \
-                "core/${name}"
-              ;;
-            kit/*)
-              name="${TARGET#kit/}"
-              image="${prefix}/kits/${name}"
-              local_tag="dev-setup-kit-${name}:ci"
-              version=$(jq -r '.version' "catalog/kits/${name}/kit.json")
-              [ -n "$version" ] && [ "$version" != "null" ] || { echo "missing version in catalog/kits/${name}/kit.json"; exit 1; }
-              primary_tag="$version"
-              docker buildx create --name ci-builder --driver docker-container --use
-              docker buildx build \
-                --platform "$PLATFORM" \
-                --cache-from "type=gha,scope=kit-${name}" \
-                --cache-to "type=gha,mode=max,scope=kit-${name}" \
-                --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
-                -f "catalog/kits/${name}/Dockerfile" \
-                -t "$local_tag" \
-                --load \
-                "catalog/kits/${name}"
-              sh scripts/check-kit-image.sh "$local_tag" "${name}"
-              ;;
-            addon-builder)
-              image="${prefix}/addon-builder"
-              local_tag="dev-setup-addon-builder:ci"
-              primary_tag="$sha_tag"
-              docker buildx create --name ci-builder --driver docker-container --use
-              docker buildx build \
-                --platform "$PLATFORM" \
-                --cache-from "type=gha,scope=addon-builder" \
-                --cache-to "type=gha,mode=max,scope=addon-builder" \
-                --build-arg "REVISION=${GITHUB_SHA}" \
-                -f core/addon-builder/Dockerfile \
-                -t "$local_tag" \
-                --load \
-                .
-              out=$(docker run --rm "$local_tag" 2>&1 || true)
-              printf '%s\n' "$out" | grep -q "missing required flag"
-              ;;
-            *)
-              echo "Unknown target: $TARGET" >&2
-              exit 1
-              ;;
-          esac
-
-          docker tag "$local_tag" "${image}:${primary_tag}"
-          docker tag "$local_tag" "${image}:latest"
-          docker push "${image}:${primary_tag}"
-          docker push "${image}:latest"
-
-          d=$(docker buildx imagetools inspect "${image}:${primary_tag}" --format '{{.Manifest.Digest}}')
-          [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bad digest: $d"; exit 1; }
-          echo "image=${image}" >> "$GITHUB_OUTPUT"
-          echo "digest=${d}" >> "$GITHUB_OUTPUT"
-
-      - uses: ./.github/actions/sign-and-attest
-        with:
-          image: ${{ steps.build.outputs.image }}
-          digest: ${{ steps.build.outputs.digest }}
-          github-token: ${{ github.token }}
-
-  # Opens/updates an automated PR writing newly published cosign-verified Kit digests into catalog/kits/*/kit.json.
-  sync-kit-digests:
-    needs: [changes, publish]
-    if: >-
-      !cancelled() && needs.changes.outputs.has_publish_kits == 'true'
-      && needs.publish.result == 'success'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: write
-      pull-requests: write
-      packages: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
-      - name: Update catalog/kits/*/kit.json with cosign-verified digests and open PR
-        env:
-          KITS: ${{ needs.changes.outputs.publish_kits }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-        run: |
-          changed=false
-          for kit in $(printf '%s' "$KITS" | jq -r '.[]'); do
-            f="catalog/kits/${kit}/kit.json"
-            ver=$(jq -r '.version' "$f")
-            img="ghcr.io/valerid/dev-setup/kits/${kit}"
-            d=$(docker buildx imagetools inspect "${img}:${ver}" --format '{{.Manifest.Digest}}')
-            [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bad digest for ${kit}: $d"; exit 1; }
-            cosign verify "${img}@${d}" \
-              --certificate-identity-regexp "^https://github\.com/${REPO}/\.github/workflows/ci\.yml@refs/heads/main$" \
-              --certificate-oidc-issuer https://token.actions.githubusercontent.com
-            ref="${img}:${ver}@${d}"
-            cur=$(jq -r '.image // ""' "$f")
-            if [ "$cur" != "$ref" ]; then
-              jq --arg ref "$ref" '.image = $ref' "$f" > "$f.tmp"
-              mv "$f.tmp" "$f"
-              changed=true
-            fi
-          done
-          if [ "$changed" = true ]; then
-            branch="chore/sync-kit-digests"
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git checkout -B "$branch"
-            git add catalog/kits/*/kit.json
-            git commit -m "chore(kits): pin published cosign-verified Kit Image digests"
-            git push --force origin "$branch"
-            gh pr create --head "$branch" --base main \
-              --title "chore(kits): pin published Kit Image digests" \
-              --body "Automated digest pin update after publish." || true
-          fi

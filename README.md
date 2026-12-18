@@ -68,7 +68,7 @@ Work is tracked as tickets in `.scratch/<feature>/issues/`. The code layout is i
 
 ## How releases work
 
-GitHub Actions (`.github/workflows/ci.yml`) runs only the jobs a change needs:
+GitHub Actions splits PR verification (`.github/workflows/ci.yml`, read-only) from `main` publishing (`.github/workflows/release.yml`), running only the jobs a change needs:
 
 | Change | What runs |
 |---|---|

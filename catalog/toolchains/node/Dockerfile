@@ -47,4 +47,5 @@ ENV GIT_CONFIG_GLOBAL=/etc/dev-setup/gitconfig \
 # host env DEV_SETUP_REVISION; CI and tests/lib.mjs set it). Last, so a new
 # commit does not invalidate the cached layers above.
 ARG REVISION=
-LABEL org.opencontainers.image.revision=${REVISION}
+LABEL org.opencontainers.image.source="https://github.com/ValeriD/dev-setup" \
+      org.opencontainers.image.revision=${REVISION}
