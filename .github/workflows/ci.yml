@@ -2,9 +2,10 @@ name: ci
 
 # A first job (`changes`) works out which images changed and whether Docker
 # smoke tests need to run. PRs: unit tests + build only changed images + smoke
-# when runtime files changed. Push to main: unit + smoke (if needed) + unified
-# publish/sign/attest for changed images only (+ Kit digest sync PR if a Kit
-# published). Manual workflow_dispatch rebuilds and publishes everything.
+# when runtime files changed (enforced by branch protection on main).
+# Push to main: skips redundant PR tests and goes straight to unified
+# publish/sign/attest for changed images (+ Kit digest sync PR if a Kit
+# published). Manual workflow_dispatch runs unit + smoke + publish for everything.
 on:
   pull_request:
   push:
@@ -49,8 +50,9 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: sh scripts/ci-changes.sh
 
-  # Tier 1 zero-Docker unit & contract checks (pins, Go proxy, mcp-gateway, skill + addons, kits).
+  # Tier 1 zero-Docker unit & contract checks (PRs and manual runs; main is gated by PR checks).
   unit:
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -143,10 +145,10 @@ jobs:
               ;;
           esac
 
-  # Tier 2/3 Docker smoke suites (runs only when runtime/Docker/smoke files changed).
+  # Tier 2/3 Docker smoke suites (PRs and manual runs only when runtime/Docker/smoke files changed).
   smoke:
     needs: changes
-    if: needs.changes.outputs.run_smoke == 'true'
+    if: (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.run_smoke == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -184,7 +186,7 @@ jobs:
     needs: [changes, unit, smoke]
     if: >-
       !cancelled() && needs.changes.outputs.has_publish_images == 'true'
-      && needs.unit.result == 'success'
+      && (needs.unit.result == 'success' || needs.unit.result == 'skipped')
       && (needs.smoke.result == 'success' || needs.smoke.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 30

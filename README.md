@@ -75,7 +75,7 @@ GitHub Actions (`.github/workflows/ci.yml`) runs only the jobs a change needs:
 | Docs, `catalog/presets/*`, `renovate.json`, or Tier-1 unit tests | `unit` only (~30s, zero Docker) |
 | Single `catalog/kits/<name>/*` | builds and checks only that Kit Image on PR; publishes + opens digest-sync PR on `main` |
 | Smoke tests or runtime skill scripts | `unit` + Docker `smoke` suites (nothing published) |
-| Toolchain / `core/*` inputs, or manual `workflow_dispatch` | `unit`, `smoke`, and unified `publish` (build, push, cosign sign, SBOM + SLSA attest) |
+| Toolchain / `core/*` inputs, or manual `workflow_dispatch` | PRs run `unit` + `build-images` + `smoke`; merges to `main` go straight to `publish` (build from cache, push, cosign sign, SBOM + SLSA attest); `workflow_dispatch` runs everything |
 
 A publish produces signed `linux/amd64` images on GHCR (`ghcr.io/valerid/dev-setup/node`, `kits/<name>`, `egress-proxy`, `mcp-gateway`, `addon-builder`) with keyless cosign signatures and SBOM + SLSA provenance attestations.
 
