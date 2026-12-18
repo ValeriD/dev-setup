@@ -1,6 +1,6 @@
 // The Base and Toolchain Add-on Layers a Consuming Project runs, read from the image its
 // devcontainer.json pins: the image ships them as /opt/dev-setup/manifests/base.json and
-// <toolchain>.json (toolchains/<name>/Dockerfile). Never from this checkout, which may differ
+// <toolchain>.json (catalog/toolchains/<name>/Dockerfile). Never from this checkout, which may differ
 // from what the image was built from.
 //
 // The image is never run and never pulled: `docker create --pull never` makes a container

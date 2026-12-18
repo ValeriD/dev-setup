@@ -12,10 +12,10 @@ RUN npm install -g --ignore-scripts "@openai/codex@${VERSION}" \
  && case "$arch" in \
       amd64|x86_64) pkg="@openai/codex-linux-x64"; triple="x86_64-unknown-linux-musl" ;; \
       arm64|aarch64) pkg="@openai/codex-linux-arm64"; triple="aarch64-unknown-linux-musl" ;; \
-      *) echo "kits/codex: unsupported architecture '$arch'" >&2; exit 1 ;; \
+      *) echo "catalog/kits/codex: unsupported architecture '$arch'" >&2; exit 1 ;; \
     esac \
  && bin="$(npm root -g)/@openai/codex/node_modules/${pkg}/vendor/${triple}/bin/codex" \
- && [ -x "$bin" ] || { echo "kits/codex: native binary not found at $bin" >&2; exit 1; } \
+ && [ -x "$bin" ] || { echo "catalog/kits/codex: native binary not found at $bin" >&2; exit 1; } \
  && mkdir -p /rootfs/usr/local/bin /rootfs/etc/dev-setup/kits/codex \
  && cp -L "$bin" /rootfs/usr/local/bin/codex \
  && /rootfs/usr/local/bin/codex --version

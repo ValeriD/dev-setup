@@ -93,7 +93,7 @@ test('per-toolchain Dockerfile change on main only builds/publishes that toolcha
   });
 });
 
-test('shared inputs (core/base/, addons/, .dockerignore) build/publish all toolchains and run smoke', () => {
+test('shared inputs (core/base/, .dockerignore) build/publish all toolchains and run smoke', () => {
   withToolchains(['go', 'node'], (toolchainsDir) => {
     for (const file of ['core/base/post-start.sh', 'core/base/addons.json', '.dockerignore']) {
       const r = runChanges({

@@ -307,7 +307,7 @@ jobs:
           digest: ${{ steps.build.outputs.digest }}
           github-token: ${{ github.token }}
 
-  # Opens/updates an automated PR writing newly published cosign-verified Kit digests into kits/*/kit.json.
+  # Opens/updates an automated PR writing newly published cosign-verified Kit digests into catalog/kits/*/kit.json.
   sync-kit-digests:
     needs: [changes, publish]
     if: >-
@@ -329,7 +329,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
-      - name: Update kits/*/kit.json with cosign-verified digests and open PR
+      - name: Update catalog/kits/*/kit.json with cosign-verified digests and open PR
         env:
           KITS: ${{ needs.changes.outputs.publish_kits }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

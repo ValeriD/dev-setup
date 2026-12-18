@@ -16,7 +16,7 @@ import { DIGEST_REF } from './registry.mjs';
 let cachedKitSchema = null;
 let cachedValidateKitShape = null;
 
-/** Lazily load kits/kit.schema.json so importing commands.mjs works in minimal test checkouts without kits/. */
+/** Lazily load catalog/kits/kit.schema.json so importing commands.mjs works in minimal test checkouts without catalog/kits/. */
 export function getKitSchema() {
   if (!cachedKitSchema) {
     cachedKitSchema = JSON.parse(readFileSync(new URL('../../../catalog/kits/kit.schema.json', import.meta.url), 'utf8'));
@@ -141,7 +141,7 @@ function formatAjvError(e) {
 }
 
 /**
- * Validate a Kit manifest object against kits/kit.schema.json plus security
+ * Validate a Kit manifest object against catalog/kits/kit.schema.json plus security
  * invariants (overlay digest pinning, policyPath prefix, INV-1, INV-6,
  * reserved service names, reserved routeIds, forbidden auth headers,
  * param declarations, and Pinned Ref validation on extensions).

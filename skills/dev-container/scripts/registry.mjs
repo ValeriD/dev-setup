@@ -12,7 +12,7 @@ export const SIGNER = {
   issuer: 'https://token.actions.githubusercontent.com',
 };
 
-/** Image labels set by toolchains/<name>/Dockerfile. */
+/** Image labels set by catalog/toolchains/<name>/Dockerfile. */
 export const IMAGE_LABELS = {
   revision: 'org.opencontainers.image.revision',
   claudeCode: 'io.github.valerid.dev-setup.claude-code.version',
@@ -29,7 +29,7 @@ export function repositoryOf(ref) {
   return colon > slash ? noDigest.slice(0, colon) : noDigest;
 }
 
-/** The Toolchain image declared in toolchains/<name>/toolchain.json, or `ref`. */
+/** The Toolchain image declared in catalog/toolchains/<name>/toolchain.json, or `ref`. */
 export function variantSource(repo, toolchain, ref) {
   const t = requireToolchain(repo, toolchain);
   const source = ref ?? t.image;
@@ -119,8 +119,16 @@ export function verifyImage([variant], { ref, current }, { repo }) {
   return { doc };
 }
 
-/** Paths an image of `variant` is built from: what "Base-layer and Variant changes" means. */
-const imagePaths = (toolchain) => ['core/base', 'catalog/kits', `catalog/toolchains/${toolchain}`];
+/** Paths an image of `toolchain` is built from (includes pre-move paths so git log spans the catalog/core refactor). */
+const imagePaths = (toolchain) => [
+  'core/base',
+  'catalog/kits',
+  `catalog/toolchains/${toolchain}`,
+  'base',
+  'kits',
+  'addons',
+  `toolchains/${toolchain}`,
+];
 
 /** Agent/pnpm version changes and the image-relevant git log between two labelled images. */
 export function imageChanges(repo, variant, from, to) {

@@ -37,10 +37,10 @@ install_setup() {
     && [ -n "$base_manifest" ] && [ -n "$toolchain_manifest" ] || usage
 
   dev_home=$(awk -F: -v u="$dev_user" '$1 == u { print $6 }' /etc/passwd)
-  [ -n "$dev_home" ] || { echo "base/install.sh: user '$dev_user' not found in /etc/passwd" >&2; exit 1; }
+  [ -n "$dev_home" ] || { echo "core/base/install.sh: user '$dev_user' not found in /etc/passwd" >&2; exit 1; }
 
   # Base material: root-owned scripts, host-credential scrubbing, git proxy routing,
-  # and read-only extension mount targets (Agent policies/wrappers live in kits/).
+  # and read-only add-on mount targets (Agent policies/wrappers live in catalog/kits/).
   mkdir -p /usr/local/bin /opt/dev-setup/manifests /opt/dev-setup/marketplaces /opt/dev-setup/hooks \
     /etc/dev-setup /etc/profile.d /usr/local/share/dev-setup
   cp "$base_dir/mcp/check-secrets.sh" /usr/local/share/dev-setup/check-secrets.sh
