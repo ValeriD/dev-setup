@@ -69,20 +69,20 @@ before(async () => {
   c = checkout('checkout');
 });
 
-/** A checkout whose presets/ the tests control; everything else links to this one, or `toolchains` is a copy. */
+/** A checkout whose catalog/presets/ the tests control; everything else links to this one, or `toolchains` is a copy. */
 function checkout(name, { imageDefault } = {}) {
   const dir = join(root, name);
-  mkdirSync(dir);
-  for (const d of ['kits', 'addons', ...(imageDefault ? [] : ['toolchains'])]) symlinkSync(join(REPO, d), join(dir, d));
+  mkdirSync(join(dir, 'catalog'), { recursive: true });
+  for (const d of ['catalog/kits', 'core', ...(imageDefault ? [] : ['catalog/toolchains'])]) symlinkSync(join(REPO, d), join(dir, d));
   if (imageDefault) {
-    cpSync(join(REPO, 'toolchains'), join(dir, 'toolchains'), { recursive: true });
-    const f = join(dir, 'toolchains/node/toolchain.json');
+    cpSync(join(REPO, 'catalog/toolchains'), join(dir, 'catalog/toolchains'), { recursive: true });
+    const f = join(dir, 'catalog/toolchains/node/toolchain.json');
     const t = JSON.parse(readFileSync(f, 'utf8'));
     t.image = imageDefault;
     writeFileSync(f, JSON.stringify(t));
   }
   cpSync(SKILL, join(dir, 'skills/dev-container'), { recursive: true });
-  mkdirSync(join(dir, 'presets'));
+  mkdirSync(join(dir, 'catalog/presets'), { recursive: true });
   return { dir, helper: join(dir, 'skills/dev-container/scripts/dev-container.mjs') };
 }
 
@@ -109,7 +109,7 @@ function h(args, env = {}, via = c) {
   return { code: r.status, doc, out: r.stdout + r.stderr, log: `${args.join(' ')}\n${r.stdout}\n${r.stderr}` };
 }
 
-const setPreset = (name, preset) => writeFileSync(join(c.dir, 'presets', `${name}.json`), JSON.stringify(preset, null, 2));
+const setPreset = (name, preset) => writeFileSync(join(c.dir, 'catalog/presets', `${name}.json`), JSON.stringify(preset, null, 2));
 const lint = (s) => ({ kind: 'skill', agents: ['claude'], source: { github: 'acme/skills', path: 'skills/lint', sha: s } });
 const searchMcp = { kind: 'mcp', agents: ['claude'], name: 'search', source: { npm: 'search-mcp', version: '1.0.0' }, env: ['SEARCH_TOKEN'], egress: ['api.search.example.com'] };
 const remote = { kind: 'mcp-remote', agents: ['claude'], name: 'docs', url: 'https://docs.example.com/mcp', egress: ['docs.example.com'] };

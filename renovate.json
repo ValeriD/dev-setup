@@ -6,9 +6,9 @@
   "minimumReleaseAge": "7 days",
   "customManagers": [
     {
-      "description": "Claude Code version pinned in kits/claude/Dockerfile and kits/claude/kit.json",
+      "description": "Claude Code version pinned in catalog/kits/claude/Dockerfile and catalog/kits/claude/kit.json",
       "customType": "regex",
-      "managerFilePatterns": ["/^kits/claude/Dockerfile$/", "/^kits/claude/kit\\.json$/"],
+      "managerFilePatterns": ["/^catalog/kits/claude/Dockerfile$/", "/^catalog/kits/claude/kit\\.json$/"],
       "matchStrings": [
         "ARG VERSION=(?<currentValue>\\S+)",
         "\"type\"\\s*:\\s*\"agent\",\\s*\\n\\s*\"version\"\\s*:\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
@@ -17,9 +17,9 @@
       "depNameTemplate": "@anthropic-ai/claude-code"
     },
     {
-      "description": "Codex version pinned in kits/codex/Dockerfile and kits/codex/kit.json",
+      "description": "Codex version pinned in catalog/kits/codex/Dockerfile and catalog/kits/codex/kit.json",
       "customType": "regex",
-      "managerFilePatterns": ["/^kits/codex/Dockerfile$/", "/^kits/codex/kit\\.json$/"],
+      "managerFilePatterns": ["/^catalog/kits/codex/Dockerfile$/", "/^catalog/kits/codex/kit\\.json$/"],
       "matchStrings": [
         "ARG VERSION=(?<currentValue>\\S+)",
         "\"type\"\\s*:\\s*\"agent\",\\s*\\n\\s*\"version\"\\s*:\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
@@ -28,9 +28,9 @@
       "depNameTemplate": "@openai/codex"
     },
     {
-      "description": "Wrangler version pinned in kits/cloudflare/Dockerfile and kits/cloudflare/kit.json",
+      "description": "Wrangler version pinned in catalog/kits/cloudflare/Dockerfile and catalog/kits/cloudflare/kit.json",
       "customType": "regex",
-      "managerFilePatterns": ["/^kits/cloudflare/Dockerfile$/", "/^kits/cloudflare/kit\\.json$/"],
+      "managerFilePatterns": ["/^catalog/kits/cloudflare/Dockerfile$/", "/^catalog/kits/cloudflare/kit\\.json$/"],
       "matchStrings": [
         "ARG VERSION=(?<currentValue>\\S+)",
         "\"type\"\\s*:\\s*\"cli\",\\s*\\n\\s*\"version\"\\s*:\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
@@ -39,9 +39,9 @@
       "depNameTemplate": "wrangler"
     },
     {
-      "description": "Kit Image digests in kits/*/kit.json",
+      "description": "Kit Image digests in catalog/kits/*/kit.json",
       "customType": "regex",
-      "managerFilePatterns": ["/^kits/(?!_)[^/]+/kit\\.json$/"],
+      "managerFilePatterns": ["/^catalog/kits/(?!_)[^/]+/kit\\.json$/"],
       "matchStrings": [
         "\"image\"\\s*:\\s*\"(?<depName>ghcr\\.io/valerid/dev-setup/kits/[a-z0-9-]+):(?<currentValue>[^@\\s\"]+)@(?<currentDigest>sha256:[0-9a-f]{64})\""
       ],
@@ -50,7 +50,7 @@
     {
       "description": "pnpm version pinned as a Dockerfile ARG",
       "customType": "regex",
-      "managerFilePatterns": ["/^toolchains/[^/]+/Dockerfile$/", "/^mcp-gateway/Dockerfile$/", "/^kits/cloudflare/Dockerfile$/", "/^addon-builder/Dockerfile$/"],
+      "managerFilePatterns": ["/^catalog/toolchains/[^/]+/Dockerfile$/", "/^core/mcp-gateway/Dockerfile$/", "/^catalog/kits/cloudflare/Dockerfile$/", "/^core/addon-builder/Dockerfile$/"],
       "matchStrings": ["ARG PNPM_VERSION=(?<currentValue>\\S+)"],
       "datasourceTemplate": "npm",
       "depNameTemplate": "pnpm"
@@ -88,7 +88,7 @@
     {
       "description": "Add-on Manifest Pinned Refs: a github source or plugin marketplace followed by its 40-char sha",
       "customType": "regex",
-      "managerFilePatterns": ["/^addons/[^/]+\\.json$/", "/^toolchains/[^/]+/addons\\.json$/", "/^presets/[^/]+\\.json$/"],
+      "managerFilePatterns": ["/^core/base/addons\\.json$/", "/^catalog/toolchains/[^/]+/addons\\.json$/", "/^catalog/presets/[^/]+\\.json$/"],
       "matchStrings": ["\"(?:github|marketplace)\"\\s*:\\s*\"(?<depName>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)\"[^{}]*?\"sha\"\\s*:\\s*\"(?<currentDigest>[0-9a-f]{40})\""],
       "datasourceTemplate": "git-refs",
       "packageNameTemplate": "https://github.com/{{{depName}}}",

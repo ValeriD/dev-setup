@@ -106,7 +106,7 @@ function okIn(containerId, script) {
 
 before(() => {
   if (!process.env.DEV_SETUP_MCP_GATEWAY_IMAGE) {
-    must('docker', ['build', '-t', GATEWAY_IMAGE, join(REPO, 'mcp-gateway')]);
+    must('docker', ['build', '-t', GATEWAY_IMAGE, join(REPO, 'core/mcp-gateway')]);
   }
 
   workDir = mkdtempSync(join(tmpdir(), 'dev-setup-mcpgw-'));

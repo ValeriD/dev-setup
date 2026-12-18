@@ -3,7 +3,7 @@
 {
   "name": "dev-setup node",
   // REVISION becomes the image's org.opencontainers.image.revision label.
-  "build": { "dockerfile": "Dockerfile", "context": "../..", "args": { "REVISION": "${localEnv:DEV_SETUP_REVISION}" } },
+  "build": { "dockerfile": "Dockerfile", "context": "../../..", "args": { "REVISION": "${localEnv:DEV_SETUP_REVISION}" } },
   "remoteUser": "node",
   "containerUser": "node",
   "init": true,

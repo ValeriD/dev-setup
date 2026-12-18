@@ -46,7 +46,7 @@ const USAGE = `usage: dev-container.mjs <command> [args]
                                                 compose Toolchain + Kits + project addons.json into .devcontainer/
                                                 (--replace deletes an existing .devcontainer/ first for migrate)
   validate DIR                                  check .devcontainer/devcontainer.json and addons.json
-  presets [--name NAME]                         list Presets (presets/*.json) with descriptions and problems
+  presets [--name NAME]                         list Presets (catalog/presets/*.json) with descriptions and problems
   plan-remove-preset DIR NAME                   which entries removing a Preset drops, and their egress (read-only)
   inspect SOURCE [--ref REF] [--path PATH] [--plugin NAME] [--kind KIND] [--agents claude,codex]
           [--name NAME] [--event EVENT] [--matcher M] [--env NAME]... [--bearer-token-env NAME] [--project DIR]

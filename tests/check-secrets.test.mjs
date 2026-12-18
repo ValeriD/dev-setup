@@ -1,4 +1,4 @@
-// Tier 1 unit test for base/mcp/check-secrets.sh against a mock egress-proxy /status endpoint.
+// Tier 1 unit test for core/base/mcp/check-secrets.sh against a mock egress-proxy /status endpoint.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
-const SCRIPT = join(REPO, 'base/mcp/check-secrets.sh');
+const SCRIPT = join(REPO, 'core/base/mcp/check-secrets.sh');
 
 function runScript(statusUrl) {
   return new Promise((resolve) => {
@@ -44,12 +44,12 @@ async function withStatusServer(body, fn) {
   }
 }
 
-test('base/mcp/check-secrets.sh passes POSIX sh syntax check', () => {
+test('core/base/mcp/check-secrets.sh passes POSIX sh syntax check', () => {
   const res = spawnSync('sh', ['-n', SCRIPT], { encoding: 'utf8' });
   assert.equal(res.status, 0, `syntax error: ${res.stderr}`);
 });
 
-test('base/mcp/check-secrets.sh warns for missing secrets from /status without recommending remoteEnv', async () => {
+test('core/base/mcp/check-secrets.sh warns for missing secrets from /status without recommending remoteEnv', async () => {
   await withStatusServer(
     JSON.stringify({ missingSecrets: ['CLOUDFLARE_API_TOKEN', 'DEV_SETUP_GITHUB_PAT'] }),
     async (statusUrl) => {
@@ -64,7 +64,7 @@ test('base/mcp/check-secrets.sh warns for missing secrets from /status without r
   );
 });
 
-test('base/mcp/check-secrets.sh stays silent when all secrets are set or proxy is unreachable', async () => {
+test('core/base/mcp/check-secrets.sh stays silent when all secrets are set or proxy is unreachable', async () => {
   await withStatusServer(JSON.stringify({ missingSecrets: [] }), async (statusUrl) => {
     const res = await runScript(statusUrl);
     assert.equal(res.status, 0);

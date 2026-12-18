@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { ManifestError, mergeLayers, renderBuildAddons } from '../addons/index.mjs';
 
 const REPO = fileURLToPath(new URL('../../../..', import.meta.url));
-const KITS_ETC = join(REPO, 'kits');
+const KITS_ETC = join(REPO, 'catalog/kits');
 const root = mkdtempSync(join(tmpdir(), 'extensions-claude-'));
 const gitBase = join(root, 'git');
 const sha = {};

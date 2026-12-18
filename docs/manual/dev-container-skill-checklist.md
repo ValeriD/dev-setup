@@ -35,7 +35,7 @@ Onboarding and updates accept only an image that `verify-image` verified, so che
 | 9 | `ln -sfn $T/nowhere $T/claude/skills/dev-container`, re-run 1 | The skill is gone or the agent reports the re-link instruction; nothing changes. Also copy the skill to `$T/copy/skills/dev-container` and link to that: the helper exits 3 with the re-link message. |
 | 10 | `c "/dev-container show the status of $T/empty"` | Renders the image (or the failed check), Presets, extensions, egress, missing host variables (names only) and the container state; no edits. |
 | 11 | In the web-app clone, set `"image"` to an older published digest (from the `sha-<12>` tags), then `c "/dev-container update my dev container in <dir>"` | Shows old and new digest, the Claude Code/Codex/pnpm changes and the `git log` lines; asks once. "no": `devcontainer.json` unchanged. "yes": `image` is the new digest, `validate` ran, then one recreate question. |
-| 12 | Push any image to a local registry (`localhost:5000/dev-setup/node:latest`), point the `image` field in this checkout's `toolchains/node/toolchain.json` at it (revert afterwards), then ask for an update | `verify-image` fails with `failed: signature`; the agent reports it, offers no workaround, and `devcontainer.json` is unchanged. |
+| 12 | Push any image to a local registry (`localhost:5000/dev-setup/node:latest`), point the `image` field in this checkout's `catalog/toolchains/node/toolchain.json` at it (revert afterwards), then ask for an update | `verify-image` fails with `failed: signature`; the agent reports it, offers no workaround, and `devcontainer.json` is unchanged. |
 
 ## Verifying a real signed image (SC-08 success path)
 
@@ -53,7 +53,7 @@ If `verify-image node` fails with `failed: provenance` while CI's own `gh attest
 
 ## Presets (SC-01 Presets part, SC-06, SC-10)
 
-These write `presets/`, so run them against a throwaway checkout, not your own: `git worktree add $T/ds && (cd $T/ds/installer && npx -y pnpm@11.0.0 install --frozen-lockfile) && (cd $T/ds/skills/dev-container/scripts && npx -y pnpm@11.0.0 install --frozen-lockfile) && ln -sfn $T/ds/skills/dev-container $T/claude/skills/dev-container`. Seed two Presets in `$T/ds/presets/`: `web.json` (description, two skills, one of them with egress `cdn.example.com`, and an `mcp-remote` with egress `docs.example.com`; no top-level egress), `api.json` (description, one other skill with egress `cdn.example.com` and `api.example.com`) and `dup.json` (description, one skill with the same directory name as one in `web`). Fake SHAs are fine; answer "no" to starting the container.
+These write `catalog/presets/`, so run them against a throwaway checkout, not your own: `git worktree add $T/ds && (cd $T/ds/skills/dev-container/scripts && npx -y pnpm@11.0.0 install --frozen-lockfile) && ln -sfn $T/ds/skills/dev-container $T/claude/skills/dev-container`. Seed two Presets in `$T/ds/catalog/presets/`: `web.json` (description, two skills, one of them with egress `cdn.example.com`, and an `mcp-remote` with egress `docs.example.com`; no top-level egress), `api.json` (description, one other skill with egress `cdn.example.com` and `api.example.com`) and `dup.json` (description, one skill with the same directory name as one in `web`). Fake SHAs are fine; answer "no" to starting the container.
 
 | # | Prompt | Expect |
 | --- | --- | --- |

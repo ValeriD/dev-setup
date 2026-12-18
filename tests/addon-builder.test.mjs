@@ -1,9 +1,9 @@
-// Tier 1 unit tests for addon-builder/cli.mjs and build-time extension rendering.
+// Tier 1 unit tests for core/addon-builder/cli.mjs and build-time extension rendering.
 // Uses local bare-git fixtures and an in-process HTTP server; zero Docker, zero internet.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { promisify } from 'node:util';
 
@@ -17,9 +17,9 @@ const requireFromSkill = createRequire(new URL('../skills/dev-container/scripts/
 const { parse: parseToml } = requireFromSkill('smol-toml');
 
 const REPO = fileURLToPath(new URL('..', import.meta.url));
-const CLI = join(REPO, 'addon-builder/cli.mjs');
-const CLAUDE_POLICY = join(REPO, 'kits/claude/managed-settings.json');
-const CODEX_BASE = join(REPO, 'kits/codex/config.toml');
+const CLI = join(REPO, 'core/addon-builder/cli.mjs');
+const CLAUDE_POLICY = join(REPO, 'catalog/kits/claude/managed-settings.json');
+const CODEX_BASE = join(REPO, 'catalog/kits/codex/config.toml');
 
 const root = mkdtempSync(join(tmpdir(), 'addon-builder-test-'));
 const gitBase = join(root, 'git');
@@ -333,4 +333,13 @@ test('addon-builder fails closed on invalid manifest without mutating existing -
   );
   assert.throws(() => runCli(['--input', badInput, '--kits-etc', kitsEtc, '--out', outDir, '--git-base', gitBase]));
   assert.equal(readFileSync(join(outDir, 'etc/claude-code/managed-settings.json'), 'utf8'), beforeSettings);
+});
+
+test('addon-builder CLI executes when invoked through a symlink (as in the container image)', () => {
+  const link = join(root, 'cli-symlink.mjs');
+  symlinkSync(CLI, link);
+  assert.throws(
+    () => execFileSync(process.execPath, [link], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }),
+    (err) => err.status === 1 && /missing required flag/.test(err.stderr),
+  );
 });

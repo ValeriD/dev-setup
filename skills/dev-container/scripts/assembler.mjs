@@ -84,7 +84,7 @@ export function assembleProject({
   }
   requireDigestRef(image, '--image');
 
-  const toolchainDir = join(repo, 'toolchains', toolchain);
+  const toolchainDir = join(repo, 'catalog/toolchains', toolchain);
   if (!existsSync(join(toolchainDir, 'toolchain.json'))) {
     throw new ManifestError([`unknown Toolchain "${toolchain}"`]);
   }
@@ -144,8 +144,8 @@ export function assembleProject({
   const activeAgents = loadedRequested.filter((k) => k.type === 'agent').map((k) => k.name);
 
   // Read Base, Toolchain, and Project Add-on Manifests
-  const baseManifestPath = join(repo, 'addons/base.json');
-  const toolchainManifestPath = join(repo, 'toolchains', toolchain, 'addons.json');
+  const baseManifestPath = join(repo, 'core/base/addons.json');
+  const toolchainManifestPath = join(repo, 'catalog/toolchains', toolchain, 'addons.json');
   const projectManifestPath = join(project, '.devcontainer/addons.json');
   const baseManifest = JSON.parse(readFileSync(baseManifestPath, 'utf8'));
   const toolchainManifest = JSON.parse(readFileSync(toolchainManifestPath, 'utf8'));

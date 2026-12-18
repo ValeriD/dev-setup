@@ -12,7 +12,7 @@ export const SIGNER = {
   issuer: 'https://token.actions.githubusercontent.com',
 };
 
-/** Image labels set by toolchains/<name>/Dockerfile. */
+/** Image labels set by catalog/toolchains/<name>/Dockerfile. */
 export const IMAGE_LABELS = {
   revision: 'org.opencontainers.image.revision',
   claudeCode: 'io.github.valerid.dev-setup.claude-code.version',
@@ -29,11 +29,11 @@ export function repositoryOf(ref) {
   return colon > slash ? noDigest.slice(0, colon) : noDigest;
 }
 
-/** The Toolchain image declared in toolchains/<name>/toolchain.json, or `ref`. */
+/** The Toolchain image declared in catalog/toolchains/<name>/toolchain.json, or `ref`. */
 export function variantSource(repo, toolchain, ref) {
   const t = requireToolchain(repo, toolchain);
   const source = ref ?? t.image;
-  if (!source) throw new Error(`toolchains/${toolchain}/toolchain.json has no "image" field`);
+  if (!source) throw new Error(`catalog/toolchains/${toolchain}/toolchain.json has no "image" field`);
   return source;
 }
 
@@ -119,8 +119,17 @@ export function verifyImage([variant], { ref, current }, { repo }) {
   return { doc };
 }
 
-/** Paths an image of `variant` is built from: what "Base-layer and Variant changes" means. */
-const imagePaths = (toolchain) => ['base', 'kits', 'addons', `toolchains/${toolchain}`];
+/** Current paths an image of `toolchain` is built from (shown to users in `changes.logPaths`). */
+const imagePaths = (toolchain) => ['core/base', 'catalog/kits', `catalog/toolchains/${toolchain}`];
+
+/** Current plus pre-move paths so `git log` spans the catalog/core refactor. */
+const imageLogPaths = (toolchain) => [
+  ...imagePaths(toolchain),
+  'base',
+  'kits',
+  'addons',
+  `toolchains/${toolchain}`,
+];
 
 /** Agent/pnpm version changes and the image-relevant git log between two labelled images. */
 export function imageChanges(repo, variant, from, to) {
@@ -140,7 +149,7 @@ export function imageChanges(repo, variant, from, to) {
   }
   // false: the "new" image is older than the current one (a rollback).
   changes.newer = spawnSync('git', ['-C', repo, 'merge-base', '--is-ancestor', from.revision, to.revision], { stdio: 'ignore' }).status === 0;
-  const r = spawnSync('git', ['-C', repo, 'log', '--format=%h%x09%s', `${from.revision}..${to.revision}`, '--', ...changes.logPaths], { encoding: 'utf8' });
+  const r = spawnSync('git', ['-C', repo, 'log', '--format=%h%x09%s', `${from.revision}..${to.revision}`, '--', ...imageLogPaths(variant)], { encoding: 'utf8' });
   changes.log = r.stdout.split('\n').filter(Boolean).map((l) => {
     const [sha, ...subject] = l.split('\t');
     return { sha, subject: subject.join('\t') };
