@@ -72,17 +72,14 @@ GitHub Actions (`.github/workflows/ci.yml`) runs only the jobs a change needs:
 
 | Change | What runs |
 |---|---|
-| Docs or tickets | pin check and unit tests |
-| Single `kits/<name>/*` | builds and checks only that Kit Image (no unnecessary Toolchain rebuilds) |
-| Tests, the skill or CI config | unit tests plus the scoped acceptance suites. Nothing is published. |
-| `templates/` only | acceptance suite, then the Template is published against the current images |
-| Toolchain / sidecar / Add-on Builder inputs, the Monday rebuild, or a manual run | test, then publish and sign the images and the Template |
+| Docs, `presets/*`, `renovate.json`, or Tier-1 unit tests | `unit` only (~30s, zero Docker) |
+| Single `kits/<name>/*` | builds and checks only that Kit Image on PR; publishes + opens digest-sync PR on `main` |
+| Smoke tests, templates, or runtime skill scripts | `unit` + Docker `smoke` suites (nothing published) |
+| Toolchain / sidecar / Add-on Builder inputs, or manual `workflow_dispatch` | `unit`, `smoke`, and unified `publish` (build, push, cosign sign, SBOM + SLSA attest) |
 
-A publish produces:
-- the Toolchain image `ghcr.io/valerid/dev-setup/node`, Kit Images `ghcr.io/valerid/dev-setup/kits/<name>`, sidecars, and `ghcr.io/valerid/dev-setup/addon-builder`, signed with cosign with SBOM and provenance attestations;
-- the Template `ghcr.io/valerid/dev-setup/templates/node`, whose default image refs are those exact digests.
+A publish produces signed `linux/amd64` images on GHCR (`ghcr.io/valerid/dev-setup/node`, `kits/<name>`, `egress-proxy`, `mcp-gateway`, `addon-builder`) with keyless cosign signatures and SBOM + SLSA provenance attestations.
 
-The Monday rebuild picks up OS security patches. Renovate opens PRs for every pinned version and Pinned Ref. Nothing is merged automatically.
+Renovate opens PRs for every pinned base image, tool version, and Pinned Ref (`automerge: false`). Nothing is merged automatically.
 
 ### Check an image yourself
 

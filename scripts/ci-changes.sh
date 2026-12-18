@@ -1,6 +1,6 @@
 #!/bin/sh
-# Determines which Toolchain images, Kit Images, sidecars, addon-builder,
-# and Templates need testing or publishing for the current GitHub Actions event.
+# Determines which images to build/publish and whether Docker smoke tests need
+# to run for the current GitHub Actions event.
 # Outputs JSON matrix arrays and boolean guards to stdout (and $GITHUB_OUTPUT).
 set -eu
 
@@ -67,7 +67,7 @@ has_items() {
   fi
 }
 
-# Discover Toolchains dynamically from <TOOLCHAINS_DIR>/*/Dockerfile
+# Discover Toolchains from <TOOLCHAINS_DIR>/*/Dockerfile
 all_toolchains=""
 for df in "${TOOLCHAINS_DIR}"/*/Dockerfile; do
   [ -f "$df" ] || continue
@@ -78,7 +78,7 @@ if [ -n "$all_toolchains" ]; then
   all_toolchains=$(printf '%s\n' $all_toolchains | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')
 fi
 
-# Discover Kit Images dynamically from <KITS_DIR>/*/Dockerfile (skipping _-prefixed dirs)
+# Discover Kit Images from <KITS_DIR>/*/Dockerfile (skipping _-prefixed dirs)
 all_kits=""
 for df in "${KITS_DIR}"/*/Dockerfile; do
   [ -f "$df" ] || continue
@@ -92,7 +92,7 @@ if [ -n "$all_kits" ]; then
   all_kits=$(printf '%s\n' $all_kits | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')
 fi
 
-# Discover sidecars dynamically from <REPO_ROOT>/{egress-proxy,mcp-gateway}/Dockerfile
+# Discover sidecars from <REPO_ROOT>/{egress-proxy,mcp-gateway}/Dockerfile
 all_sidecars=""
 for s in egress-proxy mcp-gateway; do
   if [ -f "${REPO_ROOT}/${s}/Dockerfile" ]; then
@@ -105,11 +105,26 @@ if [ -f "${REPO_ROOT}/addon-builder/Dockerfile" ]; then
   has_addon_builder=true
 fi
 
+# Build canonical target order: toolchain/*, sidecar/*, kit/*, addon-builder
+all_images=""
+for t in $all_toolchains; do
+  all_images=$(add_unique "toolchain/${t}" "$all_images")
+done
+for s in $all_sidecars; do
+  all_images=$(add_unique "sidecar/${s}" "$all_images")
+done
+for k in $all_kits; do
+  all_images=$(add_unique "kit/${k}" "$all_images")
+done
+if [ "$has_addon_builder" = true ]; then
+  all_images=$(add_unique "addon-builder" "$all_images")
+fi
+
 everything=false
 files=""
 
 case "$EVENT_NAME" in
-  schedule|workflow_dispatch)
+  workflow_dispatch)
     everything=true
     ;;
   *)
@@ -145,28 +160,19 @@ case "$EVENT_NAME" in
     ;;
 esac
 
-img_toolchains=""
-tpl_toolchains=""
-tst_toolchains=""
+build_targets=""
+publish_targets=""
 changed_kits=""
-tst_kits=""
-changed_sidecars=""
-changed_addon_builder=false
-test_addon_builder=false
+run_smoke=false
 
 if [ "$everything" = true ]; then
-  img_toolchains=$all_toolchains
-  tpl_toolchains=$all_toolchains
-  tst_toolchains=$all_toolchains
+  build_targets=$all_images
+  publish_targets=$all_images
   changed_kits=$all_kits
-  tst_kits=$all_kits
-  changed_sidecars=$all_sidecars
-  changed_addon_builder=$has_addon_builder
-  test_addon_builder=$has_addon_builder
+  run_smoke=true
 else
-  all_img=false
-  all_tpl=false
-  all_tst=false
+  all_tc=false
+  all_kit_checks=false
   old_ifs=$IFS
   IFS='
 '
@@ -175,116 +181,88 @@ else
     [ -n "$f" ] || continue
     case "$f" in
       base/*|addons/*|.dockerignore)
-        all_img=true
-        all_tst=true
+        all_tc=true
+        run_smoke=true
         ;;
       toolchains/*)
         rest=${f#toolchains/}
         t=${rest%%/*}
         if in_list "$t" "$all_toolchains"; then
-          img_toolchains=$(add_unique "$t" "$img_toolchains")
-          tpl_toolchains=$(add_unique "$t" "$tpl_toolchains")
-          tst_toolchains=$(add_unique "$t" "$tst_toolchains")
+          build_targets=$(add_unique "toolchain/${t}" "$build_targets")
+          publish_targets=$(add_unique "toolchain/${t}" "$publish_targets")
+          run_smoke=true
         fi
         ;;
       kits/*)
         rest=${f#kits/}
         k=${rest%%/*}
         if in_list "$k" "$all_kits"; then
+          build_targets=$(add_unique "kit/${k}" "$build_targets")
+          publish_targets=$(add_unique "kit/${k}" "$publish_targets")
           changed_kits=$(add_unique "$k" "$changed_kits")
-          tst_kits=$(add_unique "$k" "$tst_kits")
-          if [ "$k" = "claude" ] || [ "$k" = "codex" ]; then
-            all_tpl=true
-          fi
         fi
         ;;
       addon-builder/*|skills/dev-container/scripts/addons/*|skills/dev-container/scripts/package.json|skills/dev-container/scripts/pnpm-lock.yaml|skills/dev-container/scripts/pnpm-workspace.yaml)
         if [ "$has_addon_builder" = true ]; then
-          changed_addon_builder=true
-          test_addon_builder=true
-          all_tpl=true
+          build_targets=$(add_unique "addon-builder" "$build_targets")
+          publish_targets=$(add_unique "addon-builder" "$publish_targets")
         fi
-        all_tst=true
-        ;;
-      templates/*)
-        rest=${f#templates/}
-        t=${rest%%/*}
-        if in_list "$t" "$all_toolchains"; then
-          tpl_toolchains=$(add_unique "$t" "$tpl_toolchains")
-          tst_toolchains=$(add_unique "$t" "$tst_toolchains")
-        fi
+        run_smoke=true
         ;;
       egress-proxy/*|mcp-gateway/*)
         s=${f%%/*}
         if in_list "$s" "$all_sidecars"; then
-          changed_sidecars=$(add_unique "$s" "$changed_sidecars")
+          build_targets=$(add_unique "sidecar/${s}" "$build_targets")
+          publish_targets=$(add_unique "sidecar/${s}" "$publish_targets")
         fi
-        # Templates pin egressProxyImage.default, so an egress-proxy change republishes Templates.
-        if [ "$s" = "egress-proxy" ]; then
-          all_tpl=true
-        fi
-        all_tst=true
+        run_smoke=true
         ;;
       scripts/check-kit-image.sh)
-        tst_kits=$all_kits
-        all_tst=true
+        all_kit_checks=true
         ;;
-      scripts/*|tests/*|skills/dev-container/*|.github/*|renovate.json|package.json)
-        all_tst=true
+      templates/*|tests/*-smoke.test.mjs|tests/lib.mjs|tests/kit-fixtures.mjs|skills/dev-container/scripts/*.mjs|skills/dev-container/scripts/test/status.test.mjs|.github/workflows/ci.yml|.github/actions/*)
+        run_smoke=true
         ;;
     esac
   done
   set +f
   IFS=$old_ifs
 
-  if [ "$all_img" = true ]; then
-    img_toolchains=$all_toolchains
-    tpl_toolchains=$all_toolchains
+  if [ "$all_tc" = true ]; then
+    for t in $all_toolchains; do
+      build_targets=$(add_unique "toolchain/${t}" "$build_targets")
+      publish_targets=$(add_unique "toolchain/${t}" "$publish_targets")
+    done
   fi
-  if [ "$all_tpl" = true ]; then
-    tpl_toolchains=$all_toolchains
-  fi
-  if [ "$all_tst" = true ]; then
-    tst_toolchains=$all_toolchains
+  if [ "$all_kit_checks" = true ]; then
+    for k in $all_kits; do
+      build_targets=$(add_unique "kit/${k}" "$build_targets")
+    done
   fi
 fi
 
-test_toolchains=$(filter_order "$all_toolchains" "$tst_toolchains")
-test_kits=$(filter_order "$all_kits" "$tst_kits")
+images=$(filter_order "$all_images" "$build_targets")
 
 on_main=false
 if [ "$EVENT_NAME" != "pull_request" ] && [ "$REF" = "refs/heads/main" ]; then
   on_main=true
 fi
 
-publish_toolchains=""
-template_toolchains=""
-publish_sidecars=""
+publish_images=""
 publish_kits=""
-publish_addon_builder=false
 if [ "$on_main" = true ]; then
-  publish_toolchains=$(filter_order "$all_toolchains" "$img_toolchains")
-  template_toolchains=$(filter_order "$all_toolchains" "$tpl_toolchains")
-  publish_sidecars=$(filter_order "$all_sidecars" "$changed_sidecars")
+  publish_images=$(filter_order "$all_images" "$publish_targets")
   publish_kits=$(filter_order "$all_kits" "$changed_kits")
-  publish_addon_builder=$changed_addon_builder
 fi
 
 out=$(cat <<EOF
-test_toolchains=$(to_json_array "$test_toolchains")
-publish_toolchains=$(to_json_array "$publish_toolchains")
-template_toolchains=$(to_json_array "$template_toolchains")
-publish_sidecars=$(to_json_array "$publish_sidecars")
-test_kits=$(to_json_array "$test_kits")
+images=$(to_json_array "$images")
+has_images=$(has_items "$images")
+run_smoke=${run_smoke}
+publish_images=$(to_json_array "$publish_images")
+has_publish_images=$(has_items "$publish_images")
 publish_kits=$(to_json_array "$publish_kits")
-has_test_toolchains=$(has_items "$test_toolchains")
-has_publish_toolchains=$(has_items "$publish_toolchains")
-has_template_toolchains=$(has_items "$template_toolchains")
-has_publish_sidecars=$(has_items "$publish_sidecars")
-has_test_kits=$(has_items "$test_kits")
 has_publish_kits=$(has_items "$publish_kits")
-test_addon_builder=${test_addon_builder}
-publish_addon_builder=${publish_addon_builder}
 EOF
 )
 

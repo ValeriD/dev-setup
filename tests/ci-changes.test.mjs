@@ -1,5 +1,6 @@
-// Change detection script (modular-sandbox 08): dynamically discovers variants
-// and sidecars and emits JSON matrices + boolean guards for CI.
+// Change detection script (`scripts/ci-changes.sh`): dynamically discovers
+// Toolchains, Kit Images, sidecars, and addon-builder and emits unified JSON
+// matrices + boolean guards for CI.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -24,25 +25,18 @@ function runChanges(env) {
     if (idx > 0) out[line.slice(0, idx)] = line.slice(idx + 1);
   }
   return {
-    test_toolchains: JSON.parse(out.test_toolchains),
-    publish_toolchains: JSON.parse(out.publish_toolchains),
-    template_toolchains: JSON.parse(out.template_toolchains),
-    publish_sidecars: JSON.parse(out.publish_sidecars),
-    test_kits: JSON.parse(out.test_kits),
+    images: JSON.parse(out.images),
+    has_images: out.has_images,
+    run_smoke: out.run_smoke,
+    publish_images: JSON.parse(out.publish_images),
+    has_publish_images: out.has_publish_images,
     publish_kits: JSON.parse(out.publish_kits),
-    has_test_toolchains: out.has_test_toolchains,
-    has_publish_toolchains: out.has_publish_toolchains,
-    has_template_toolchains: out.has_template_toolchains,
-    has_publish_sidecars: out.has_publish_sidecars,
-    has_test_kits: out.has_test_kits,
     has_publish_kits: out.has_publish_kits,
-    test_addon_builder: out.test_addon_builder,
-    publish_addon_builder: out.publish_addon_builder,
   };
 }
 
-function withVariants(names, fn) {
-  const dir = mkdtempSync(join(tmpdir(), 'ci-changes-variants-'));
+function withToolchains(names, fn) {
+  const dir = mkdtempSync(join(tmpdir(), 'ci-changes-toolchains-'));
   try {
     for (const name of names) {
       mkdirSync(join(dir, name), { recursive: true });
@@ -54,215 +48,182 @@ function withVariants(names, fn) {
   }
 }
 
-test('docs-only change triggers no matrix jobs', () => {
+test('docs and Tier-1-only changes trigger zero Docker builds or smoke runs', () => {
   const r = runChanges({
     EVENT_NAME: 'push',
     REF: 'refs/heads/main',
-    CHANGED_FILES: 'README.md\ndocs/adr/0006.md\n.scratch/notes.md',
+    CHANGED_FILES: [
+      'README.md',
+      'CONTEXT.md',
+      'docs/adr/0006.md',
+      'presets/engineering-workflow.json',
+      'renovate.json',
+      'scripts/check-pins.sh',
+      'tests/pins.test.mjs',
+      'tests/ci-changes.test.mjs',
+      'tests/renovate.test.mjs',
+    ].join('\n'),
   });
   assert.deepEqual(r, {
-    test_toolchains: [],
-    publish_toolchains: [],
-    template_toolchains: [],
-    publish_sidecars: [],
-    test_kits: [],
+    images: [],
+    has_images: 'false',
+    run_smoke: 'false',
+    publish_images: [],
+    has_publish_images: 'false',
     publish_kits: [],
-    has_test_toolchains: 'false',
-    has_publish_toolchains: 'false',
-    has_template_toolchains: 'false',
-    has_publish_sidecars: 'false',
-    has_test_kits: 'false',
     has_publish_kits: 'false',
-    test_addon_builder: 'false',
-    publish_addon_builder: 'false',
   });
 });
 
-test('per-variant Dockerfile change on main only tests and publishes that variant', () => {
-  withVariants(['node', 'python'], (variantsDir) => {
+test('per-toolchain Dockerfile change on main only builds/publishes that toolchain and runs smoke', () => {
+  withToolchains(['node', 'python'], (toolchainsDir) => {
     const r = runChanges({
       EVENT_NAME: 'push',
       REF: 'refs/heads/main',
-      TOOLCHAINS_DIR: variantsDir,
+      TOOLCHAINS_DIR: toolchainsDir,
       CHANGED_FILES: 'toolchains/python/Dockerfile',
     });
-    assert.deepEqual(r.test_toolchains, ['python']);
-    assert.deepEqual(r.publish_toolchains, ['python']);
-    assert.deepEqual(r.template_toolchains, ['python']);
-    assert.deepEqual(r.publish_sidecars, []);
-    assert.equal(r.has_test_toolchains, 'true');
-    assert.equal(r.has_publish_toolchains, 'true');
-    assert.equal(r.has_template_toolchains, 'true');
-    assert.equal(r.has_publish_sidecars, 'false');
+    assert.deepEqual(r.images, ['toolchain/python']);
+    assert.deepEqual(r.publish_images, ['toolchain/python']);
+    assert.deepEqual(r.publish_kits, []);
+    assert.equal(r.has_images, 'true');
+    assert.equal(r.has_publish_images, 'true');
+    assert.equal(r.has_publish_kits, 'false');
+    assert.equal(r.run_smoke, 'true');
   });
 });
 
-test('per-variant template-only change on main publishes only that template, not the image', () => {
-  withVariants(['node', 'python'], (variantsDir) => {
+test('shared inputs (base/, addons/, .dockerignore) build/publish all toolchains and run smoke', () => {
+  withToolchains(['go', 'node'], (toolchainsDir) => {
+    for (const file of ['base/post-start.sh', 'addons/base.json', '.dockerignore']) {
+      const r = runChanges({
+        EVENT_NAME: 'push',
+        REF: 'refs/heads/main',
+        TOOLCHAINS_DIR: toolchainsDir,
+        CHANGED_FILES: file,
+      });
+      assert.deepEqual(r.images, ['toolchain/go', 'toolchain/node'], file);
+      assert.deepEqual(r.publish_images, ['toolchain/go', 'toolchain/node'], file);
+      assert.deepEqual(r.publish_kits, [], file);
+      assert.equal(r.run_smoke, 'true', file);
+    }
+  });
+});
+
+test('single kit change builds/publishes only that kit with zero toolchain rebuilds or smoke', () => {
+  const r = runChanges({
+    EVENT_NAME: 'push',
+    REF: 'refs/heads/main',
+    CHANGED_FILES: 'kits/claude/Dockerfile',
+  });
+  assert.deepEqual(r.images, ['kit/claude']);
+  assert.deepEqual(r.publish_images, ['kit/claude']);
+  assert.deepEqual(r.publish_kits, ['claude']);
+  assert.equal(r.has_publish_kits, 'true');
+  assert.equal(r.run_smoke, 'false');
+
+  const cf = runChanges({
+    EVENT_NAME: 'push',
+    REF: 'refs/heads/main',
+    CHANGED_FILES: 'kits/cloudflare/kit.json',
+  });
+  assert.deepEqual(cf.images, ['kit/cloudflare']);
+  assert.deepEqual(cf.publish_images, ['kit/cloudflare']);
+  assert.deepEqual(cf.publish_kits, ['cloudflare']);
+  assert.equal(cf.run_smoke, 'false');
+});
+
+test('sidecar and addon-builder changes build/publish only that target and trigger smoke', () => {
+  const proxy = runChanges({
+    EVENT_NAME: 'push',
+    REF: 'refs/heads/main',
+    CHANGED_FILES: 'egress-proxy/proxy.go',
+  });
+  assert.deepEqual(proxy.images, ['sidecar/egress-proxy']);
+  assert.deepEqual(proxy.publish_images, ['sidecar/egress-proxy']);
+  assert.equal(proxy.run_smoke, 'true');
+
+  const ab = runChanges({
+    EVENT_NAME: 'push',
+    REF: 'refs/heads/main',
+    CHANGED_FILES: 'skills/dev-container/scripts/addons/install.mjs',
+  });
+  assert.deepEqual(ab.images, ['addon-builder']);
+  assert.deepEqual(ab.publish_images, ['addon-builder']);
+  assert.equal(ab.run_smoke, 'true');
+});
+
+test('check-kit-image.sh builds all kits on PR without publishing them on main', () => {
+  const r = runChanges({
+    EVENT_NAME: 'push',
+    REF: 'refs/heads/main',
+    CHANGED_FILES: 'scripts/check-kit-image.sh',
+  });
+  assert.deepEqual(r.images, ['kit/claude', 'kit/cloudflare', 'kit/codex']);
+  assert.deepEqual(r.publish_images, []);
+  assert.deepEqual(r.publish_kits, []);
+  assert.equal(r.run_smoke, 'false');
+});
+
+test('smoke tests, templates, and runtime scripts run smoke without publishing images', () => {
+  for (const file of [
+    'templates/node/.devcontainer/docker-compose.yml',
+    'tests/compose-smoke.test.mjs',
+    'skills/dev-container/scripts/assembler.mjs',
+    '.github/workflows/ci.yml',
+  ]) {
     const r = runChanges({
       EVENT_NAME: 'push',
       REF: 'refs/heads/main',
-      TOOLCHAINS_DIR: variantsDir,
-      CHANGED_FILES: 'templates/node/.devcontainer/devcontainer.json',
+      CHANGED_FILES: file,
     });
-    assert.deepEqual(r.test_toolchains, ['node']);
-    assert.deepEqual(r.publish_toolchains, []);
-    assert.deepEqual(r.template_toolchains, ['node']);
-    assert.deepEqual(r.publish_sidecars, []);
-    assert.equal(r.has_publish_toolchains, 'false');
-    assert.equal(r.has_template_toolchains, 'true');
-  });
+    assert.deepEqual(r.images, [], file);
+    assert.deepEqual(r.publish_images, [], file);
+    assert.equal(r.run_smoke, 'true', file);
+  }
 });
 
-test('shared inputs (base/, .dockerignore, extensions/) trigger all variants; single kit change only builds/publishes that kit', () => {
-  withVariants(['node', 'python'], (variantsDir) => {
-    for (const file of ['base/install.sh', '.dockerignore', 'addons/base.json']) {
-      const r = runChanges({
-        EVENT_NAME: 'push',
-        REF: 'refs/heads/main',
-        TOOLCHAINS_DIR: variantsDir,
-        CHANGED_FILES: file,
-      });
-      assert.deepEqual(r.test_toolchains, ['node', 'python'], file);
-      assert.deepEqual(r.publish_toolchains, ['node', 'python'], file);
-      assert.deepEqual(r.template_toolchains, ['node', 'python'], file);
-      assert.deepEqual(r.publish_sidecars, [], file);
-    }
-
-    const kitChange = runChanges({
-      EVENT_NAME: 'push',
-      REF: 'refs/heads/main',
-      TOOLCHAINS_DIR: variantsDir,
-      CHANGED_FILES: 'kits/claude/Dockerfile',
-    });
-    assert.deepEqual(kitChange.test_kits, ['claude']);
-    assert.deepEqual(kitChange.publish_kits, ['claude']);
-    assert.equal(kitChange.has_test_kits, 'true');
-    assert.equal(kitChange.has_publish_kits, 'true');
-    assert.deepEqual(kitChange.publish_toolchains, [], 'changing one Kit must not trigger Variant rebuilds');
-    assert.deepEqual(kitChange.test_toolchains, [], 'changing one Kit must not trigger full Variant acceptance matrix (pins + build-kits cover it)');
-    assert.deepEqual(kitChange.template_toolchains, ['node', 'python'], 'claude/codex kit changes republish templates');
-
-    const schemaKitChange = runChanges({
-      EVENT_NAME: 'pull_request',
-      REF: 'refs/heads/main',
-      TOOLCHAINS_DIR: variantsDir,
-      CHANGED_FILES: 'kits/playwright/kit.json',
-    });
-    assert.deepEqual(schemaKitChange.test_toolchains, [], 'service kit change relies on always-on pins Tier 1 job, not full Variant matrix');
-    assert.deepEqual(schemaKitChange.publish_kits, []);
-
-    const extBuilderChange = runChanges({
-      EVENT_NAME: 'pull_request',
-      REF: 'refs/heads/main',
-      TOOLCHAINS_DIR: variantsDir,
-      CHANGED_FILES: 'skills/dev-container/scripts/pnpm-lock.yaml',
-    });
-    assert.equal(extBuilderChange.test_addon_builder, 'true', 'addon-builder lockfile changes must gate PRs');
-    assert.equal(extBuilderChange.publish_addon_builder, 'false', 'PRs never publish addon-builder');
-
-    const extBuilderMain = runChanges({
-      EVENT_NAME: 'push',
-      REF: 'refs/heads/main',
-      TOOLCHAINS_DIR: variantsDir,
-      CHANGED_FILES: 'skills/dev-container/scripts/addons/fetch.mjs',
-    });
-    assert.equal(extBuilderMain.test_addon_builder, 'true');
-    assert.equal(extBuilderMain.publish_addon_builder, 'true');
-    assert.deepEqual(extBuilderMain.template_toolchains, ['node', 'python']);
-    assert.deepEqual(extBuilderMain.publish_toolchains, []);
-  });
-});
-
-test('sidecar changes trigger that sidecar publish, variant tests, and (for egress-proxy) template republish', () => {
-  withVariants(['node', 'python'], (variantsDir) => {
-    const ep = runChanges({
-      EVENT_NAME: 'push',
-      REF: 'refs/heads/main',
-      TOOLCHAINS_DIR: variantsDir,
-      CHANGED_FILES: 'egress-proxy/proxy.go',
-    });
-    assert.deepEqual(ep.publish_sidecars, ['egress-proxy']);
-    assert.equal(ep.has_publish_sidecars, 'true');
-    assert.deepEqual(ep.test_toolchains, ['node', 'python']);
-    assert.deepEqual(ep.publish_toolchains, []);
-    assert.deepEqual(ep.template_toolchains, ['node', 'python']);
-    assert.equal(ep.has_template_toolchains, 'true');
-
-    const gw = runChanges({
-      EVENT_NAME: 'push',
-      REF: 'refs/heads/main',
-      TOOLCHAINS_DIR: variantsDir,
-      CHANGED_FILES: 'mcp-gateway/server.mjs',
-    });
-    assert.deepEqual(gw.publish_sidecars, ['mcp-gateway']);
-    assert.deepEqual(gw.test_toolchains, ['node', 'python']);
-    assert.deepEqual(gw.publish_toolchains, []);
-    assert.deepEqual(gw.template_toolchains, []);
-  });
-});
-
-test('scripts/, tests/, skills/dev-container/, .github/, renovate.json, package.json run tests only', () => {
-  withVariants(['node', 'python'], (variantsDir) => {
-    for (const file of ['scripts/check-pins.sh', 'tests/pins.test.mjs', 'skills/dev-container/scripts/commands.mjs', '.github/workflows/ci.yml', 'renovate.json', 'package.json']) {
-      const r = runChanges({
-        EVENT_NAME: 'push',
-        REF: 'refs/heads/main',
-        TOOLCHAINS_DIR: variantsDir,
-        CHANGED_FILES: file,
-      });
-      assert.deepEqual(r.test_toolchains, ['node', 'python'], file);
-      assert.deepEqual(r.publish_toolchains, [], file);
-      assert.deepEqual(r.template_toolchains, [], file);
-      assert.deepEqual(r.publish_sidecars, [], file);
-    }
-  });
-});
-
-test('pull_request never sets publish or template outputs', () => {
+test('pull_request never sets publish_images or publish_kits', () => {
   const r = runChanges({
     EVENT_NAME: 'pull_request',
-    REF: 'refs/heads/main',
-    CHANGED_FILES: 'toolchains/node/Dockerfile\negress-proxy/main.go\ntemplates/node/devcontainer-template.json',
+    REF: 'refs/pull/42/merge',
+    CHANGED_FILES: 'toolchains/node/Dockerfile\nkits/claude/Dockerfile\negress-proxy/main.go\naddon-builder/cli.mjs',
   });
-  assert.deepEqual(r.test_toolchains, ['node']);
-  assert.deepEqual(r.publish_toolchains, []);
-  assert.deepEqual(r.template_toolchains, []);
-  assert.deepEqual(r.publish_sidecars, []);
-  assert.equal(r.has_test_toolchains, 'true');
-  assert.equal(r.has_publish_toolchains, 'false');
-  assert.equal(r.has_template_toolchains, 'false');
-  assert.equal(r.has_publish_sidecars, 'false');
+  assert.deepEqual(r.images, ['toolchain/node', 'sidecar/egress-proxy', 'kit/claude', 'addon-builder']);
+  assert.equal(r.has_images, 'true');
+  assert.equal(r.run_smoke, 'true');
+  assert.deepEqual(r.publish_images, []);
+  assert.equal(r.has_publish_images, 'false');
+  assert.deepEqual(r.publish_kits, []);
+  assert.equal(r.has_publish_kits, 'false');
 });
 
-test('schedule, workflow_dispatch, and missing/all-zero base treat everything as changed', () => {
-  withVariants(['node', 'python'], (variantsDir) => {
-    for (const env of [
-      { EVENT_NAME: 'schedule', REF: 'refs/heads/main', TOOLCHAINS_DIR: variantsDir },
-      { EVENT_NAME: 'workflow_dispatch', REF: 'refs/heads/main', TOOLCHAINS_DIR: variantsDir },
-      { EVENT_NAME: 'push', REF: 'refs/heads/main', BEFORE: '0000000000000000000000000000000000000000', TOOLCHAINS_DIR: variantsDir },
-      { EVENT_NAME: 'push', REF: 'refs/heads/main', BEFORE: '', TOOLCHAINS_DIR: variantsDir },
-    ]) {
-      const r = runChanges(env);
-      assert.deepEqual(r.test_toolchains, ['node', 'python']);
-      assert.deepEqual(r.publish_toolchains, ['node', 'python']);
-      assert.deepEqual(r.template_toolchains, ['node', 'python']);
-      assert.deepEqual(r.publish_sidecars, ['egress-proxy', 'mcp-gateway']);
-      assert.equal(r.has_publish_sidecars, 'true');
-    }
-  });
-  // Default TOOLCHAINS_DIR discovers real repo variants (at least node) and overlay kits (skipping _template).
-  const repoRun = runChanges({ EVENT_NAME: 'schedule', REF: 'refs/heads/main' });
-  assert.ok(repoRun.test_toolchains.includes('node'));
-  assert.deepEqual(repoRun.test_kits, ['claude', 'cloudflare', 'codex']);
-  assert.deepEqual(repoRun.publish_kits, ['claude', 'cloudflare', 'codex']);
-  assert.equal(repoRun.publish_addon_builder, 'true');
+test('workflow_dispatch and missing/all-zero base treat everything as changed', () => {
+  const expectedAll = [
+    'toolchain/node',
+    'sidecar/egress-proxy',
+    'sidecar/mcp-gateway',
+    'kit/claude',
+    'kit/cloudflare',
+    'kit/codex',
+    'addon-builder',
+  ];
+  for (const env of [
+    { EVENT_NAME: 'workflow_dispatch', REF: 'refs/heads/main' },
+    { EVENT_NAME: 'push', REF: 'refs/heads/main', BEFORE: '0000000000000000000000000000000000000000' },
+  ]) {
+    const r = runChanges(env);
+    assert.deepEqual(r.images, expectedAll);
+    assert.deepEqual(r.publish_images, expectedAll);
+    assert.deepEqual(r.publish_kits, ['claude', 'cloudflare', 'codex']);
+    assert.equal(r.run_smoke, 'true');
+  }
 });
 
 test('writes outputs to GITHUB_OUTPUT when set', () => {
   const dir = mkdtempSync(join(tmpdir(), 'ci-changes-out-'));
+  const outFile = join(dir, 'github_output');
   try {
-    const outFile = join(dir, 'github_output');
     runChanges({
       EVENT_NAME: 'push',
       REF: 'refs/heads/main',
@@ -270,8 +231,9 @@ test('writes outputs to GITHUB_OUTPUT when set', () => {
       GITHUB_OUTPUT: outFile,
     });
     const text = readFileSync(outFile, 'utf8');
-    assert.match(text, /^publish_toolchains=\["node"\]$/m);
-    assert.match(text, /^has_publish_toolchains=true$/m);
+    assert.match(text, /^images=\["toolchain\/node"\]$/m);
+    assert.match(text, /^publish_images=\["toolchain\/node"\]$/m);
+    assert.match(text, /^run_smoke=true$/m);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -178,7 +178,3 @@ test('ADR-0001 pnpm 7-day supply-chain policy stays in parity across all Dockerf
     );
   }
 });
-
-test('the release workflow rebuilds weekly', () => {
-  assert.match(read('.github/workflows/ci.yml'), /^ {2}schedule:\n {4}- cron: '\d+ \d+ \* \* \d'/m);
-});
