@@ -38,7 +38,11 @@ runs:
         set -euo pipefail
         prefix="ghcr.io/valerid/dev-setup"
         sha_tag="sha-${GITHUB_SHA::12}"
-        docker buildx create --name ci-builder --driver docker-container --use
+        # Use a docker-container builder for GHA cache support, then always restore
+        # `default` on exit so subsequent `docker compose up --build` sees local images.
+        docker buildx inspect ci-builder >/dev/null 2>&1 || docker buildx create --name ci-builder --driver docker-container
+        docker buildx use ci-builder
+        trap 'docker buildx use default >/dev/null 2>&1 || true' EXIT
 
         case "$TARGET" in
           toolchain/*)
