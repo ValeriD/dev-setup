@@ -10,8 +10,8 @@ import { fileURLToPath } from 'node:url';
 import * as lib from '../addons/index.mjs';
 
 const REPO = fileURLToPath(new URL('../../../..', import.meta.url));
-const POLICY = join(REPO, 'kits/claude/managed-settings.json');
-const CODEX_BASE = join(REPO, 'kits/codex/config.toml');
+const POLICY = join(REPO, 'catalog/kits/claude/managed-settings.json');
+const CODEX_BASE = join(REPO, 'catalog/kits/codex/config.toml');
 const SCHEMA = fileURLToPath(new URL('../addons/addons.schema.json', import.meta.url));
 const root = mkdtempSync(join(tmpdir(), 'extensions-validate-'));
 const gitBase = join(root, 'git');
@@ -78,7 +78,7 @@ function render(...manifests) {
     const res = lib.renderBuildAddons({
       input: { agents: ['claude', 'codex'], addons: merged.addons.map(({ layer: _l, ...e }) => e) },
       inputLabel: files[0] ?? 'layer.json',
-      kitsEtcDir: join(REPO, 'kits'),
+      kitsEtcDir: join(REPO, 'catalog/kits'),
       outDir,
       gitBase,
     });

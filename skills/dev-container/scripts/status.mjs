@@ -131,8 +131,8 @@ function presetStatus(repo, manifest) {
     const tagged = manifest.addons.flatMap((e, index) => (e.preset === name ? [{ index, entry: untagged(e) }] : []));
     const p = presets.get(name);
     const base = { name, entries: tagged.length, indexes: tagged.map((t) => t.index) };
-    if (!p) return { ...base, state: 'missing', note: `presets/${name}.json no longer exists; the project keeps its copies` };
-    if (p.problems.length) return { ...base, state: 'invalid', problems: p.problems, note: `presets/${name}.json has problems; fix the Preset before resyncing` };
+    if (!p) return { ...base, state: 'missing', note: `catalog/presets/${name}.json no longer exists; the project keeps its copies` };
+    if (p.problems.length) return { ...base, state: 'invalid', problems: p.problems, note: `catalog/presets/${name}.json has problems; fix the Preset before resyncing` };
 
     const left = [...tagged];
     const take = (pred) => {

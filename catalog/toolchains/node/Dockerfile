@@ -11,7 +11,7 @@ ARG PNPM_VERSION=11.0.0
 LABEL io.github.valerid.dev-setup.pnpm.version=${PNPM_VERSION}
 
 # Base OS packages (git, ca-certificates, curl).
-RUN --mount=type=bind,source=base/install.sh,target=/tmp/dev-setup-base-install.sh \
+RUN --mount=type=bind,source=core/base/install.sh,target=/tmp/dev-setup-base-install.sh \
     sh /tmp/dev-setup-base-install.sh packages
 
 # Install scripts stay disabled globally.
@@ -19,9 +19,9 @@ RUN npm install -g --ignore-scripts pnpm@${PNPM_VERSION}
 
 # Base material, Base+Toolchain manifests, Add-on/login mount points,
 # permissions, and setuid/setgid stripping — all owned by base/install.sh.
-RUN --mount=type=bind,source=base,target=/tmp/dev-setup-ctx/base \
-    --mount=type=bind,source=addons/base.json,target=/tmp/dev-setup-ctx/base.json \
-    --mount=type=bind,source=toolchains/node/addons.json,target=/tmp/dev-setup-ctx/toolchain.json \
+RUN --mount=type=bind,source=core/base,target=/tmp/dev-setup-ctx/base \
+    --mount=type=bind,source=core/base/addons.json,target=/tmp/dev-setup-ctx/base.json \
+    --mount=type=bind,source=catalog/toolchains/node/addons.json,target=/tmp/dev-setup-ctx/toolchain.json \
     sh /tmp/dev-setup-ctx/base/install.sh setup \
       --user node \
       --toolchain node \

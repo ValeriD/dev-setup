@@ -1,4 +1,4 @@
-// Test-only helper: copies real repo kits/ into a temp directory with non-zero
+// Test-only helper: copies real repo catalog/kits/ into a temp directory with non-zero
 // fixture digests so unit and offline smoke tests exercise strict fail-closed
 // assembleProject() without any production relaxation flag.
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -9,7 +9,7 @@ export const FIXTURE_OVERLAY_DIGEST = `sha256:${'f'.repeat(64)}`;
 
 export function makePinnedKitsDir(repo, digest = FIXTURE_OVERLAY_DIGEST) {
   const dir = mkdtempSync(join(tmpdir(), 'dev-setup-pinned-kits-'));
-  const srcKits = join(repo, 'kits');
+  const srcKits = join(repo, 'catalog/kits');
   cpSync(srcKits, dir, { recursive: true });
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (!entry.isDirectory() || entry.name.startsWith('_')) continue;

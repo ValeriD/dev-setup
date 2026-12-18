@@ -17,9 +17,9 @@ import {
 
 export function presets(_, { name }, { repo }) {
   const all = listPresets(repo);
-  if (!name) return { doc: { ok: true, dir: join(repo, 'presets'), presets: all } };
+  if (!name) return { doc: { ok: true, dir: join(repo, 'catalog/presets'), presets: all } };
   const one = all.find((p) => p.name === name);
-  if (!one) return { doc: { ok: false, error: `no Preset "${name}" (presets/${name}.json); known: ${all.map((p) => p.name).join(', ') || 'none'}` } };
+  if (!one) return { doc: { ok: false, error: `no Preset "${name}" (catalog/presets/${name}.json); known: ${all.map((p) => p.name).join(', ') || 'none'}` } };
   return { doc: { ok: one.problems.length === 0, preset: one } };
 }
 

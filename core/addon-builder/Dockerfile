@@ -1,5 +1,5 @@
 # Build context is the repository root:
-#   docker build -f addon-builder/Dockerfile .
+#   docker build -f core/addon-builder/Dockerfile .
 # Digest-pinned throwaway build-time Agent Add-on renderer (ADR-0009).
 
 FROM node:24-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205 AS deps
@@ -29,7 +29,8 @@ RUN apt-get update \
 
 COPY --from=deps /deps/node_modules /opt/skills/dev-container/scripts/node_modules
 COPY --chmod=0444 skills/dev-container/scripts/addons/ /opt/skills/dev-container/scripts/addons/
-COPY --chmod=0555 addon-builder/cli.mjs /opt/addon-builder/cli.mjs
+COPY --chmod=0555 core/addon-builder/cli.mjs /opt/core/addon-builder/cli.mjs
+RUN mkdir -p /opt/addon-builder && ln -s /opt/core/addon-builder/cli.mjs /opt/addon-builder/cli.mjs
 
 ENTRYPOINT ["node", "/opt/addon-builder/cli.mjs"]
 

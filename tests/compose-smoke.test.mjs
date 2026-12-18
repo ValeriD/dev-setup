@@ -63,19 +63,19 @@ function devOk(script, opts = {}) {
 before(async () => {
   // Build images unless pre-built tags were supplied via env.
   if (!process.env.DEV_SETUP_EGRESS_PROXY_IMAGE) {
-    must('docker', ['build', '-t', PROXY_IMAGE, join(REPO, 'egress-proxy')]);
+    must('docker', ['build', '-t', PROXY_IMAGE, join(REPO, 'core/egress-proxy')]);
   }
   if (!process.env.DEV_SETUP_TEST_IMAGE) {
-    must('docker', ['build', '-t', DEV_IMAGE, '-f', join(REPO, 'toolchains/node/Dockerfile'), REPO]);
+    must('docker', ['build', '-t', DEV_IMAGE, '-f', join(REPO, 'catalog/toolchains/node/Dockerfile'), REPO]);
   }
   if (!process.env.DEV_SETUP_EXT_BUILDER_IMAGE) {
-    must('docker', ['build', '-t', EXT_BUILDER_IMAGE, '-f', join(REPO, 'addon-builder/Dockerfile'), REPO]);
+    must('docker', ['build', '-t', EXT_BUILDER_IMAGE, '-f', join(REPO, 'core/addon-builder/Dockerfile'), REPO]);
   }
   if (!process.env.DEV_SETUP_CLAUDE_KIT_IMAGE) {
-    must('docker', ['build', '-t', CLAUDE_KIT_IMAGE, join(REPO, 'kits/claude')]);
+    must('docker', ['build', '-t', CLAUDE_KIT_IMAGE, join(REPO, 'catalog/kits/claude')]);
   }
   if (!process.env.DEV_SETUP_CODEX_KIT_IMAGE) {
-    must('docker', ['build', '-t', CODEX_KIT_IMAGE, join(REPO, 'kits/codex')]);
+    must('docker', ['build', '-t', CODEX_KIT_IMAGE, join(REPO, 'catalog/kits/codex')]);
   }
 
   projectDir = mkdtempSync(join(tmpdir(), 'dev-setup-smoke-'));

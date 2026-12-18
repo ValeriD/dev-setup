@@ -32,7 +32,7 @@ const GATEWAY_IMAGE = `ghcr.io/valerid/dev-setup/mcp-gateway@${'sha256:' + 'c'.r
 
 const root = mkdtempSync(join(tmpdir(), 'dc-assembler-'));
 const gitBase = join(root, 'git');
-const customKitsDir = join(root, 'kits');
+const customKitsDir = join(root, 'catalog/kits');
 const sha = {};
 const git = (cwd, ...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd, encoding: 'utf8' }).trim();
 
@@ -79,7 +79,7 @@ before(() => {
 
   // Seed custom kits directory with copies of real claude/codex kits plus synthetic reference kits.
   for (const builtin of ['claude', 'codex']) {
-    const src = JSON.parse(readFileSync(join(REPO, 'kits', builtin, 'kit.json'), 'utf8'));
+    const src = JSON.parse(readFileSync(join(REPO, 'catalog/kits', builtin, 'kit.json'), 'utf8'));
     src.image = `ghcr.io/valerid/dev-setup/kits/${builtin}:${src.version}@sha256:${'f'.repeat(64)}`;
     writeKit(builtin, src);
   }
@@ -147,7 +147,7 @@ after(() => rmSync(root, { recursive: true, force: true }));
 
 // ---------- 1. Kit schema validation ----------
 
-test('kits/kit.schema.json validates real kits and all kits/_template/* starters, and listKits ignores _-prefixed dirs', () => {
+test('catalog/kits/kit.schema.json validates real kits and all catalog/kits/_template/* starters, and listKits ignores _-prefixed dirs', () => {
   assert.equal(getKitSchema().$schema, 'http://json-schema.org/draft-07/schema#');
   const discovered = listKits(REPO);
   for (const expected of ['claude', 'cloudflare', 'codex', 'playwright']) {
@@ -162,10 +162,10 @@ test('kits/kit.schema.json validates real kits and all kits/_template/* starters
   }
 
   for (const kind of ['agent', 'cli', 'service']) {
-    const tplPath = join(REPO, 'kits/_template', kind, 'kit.json');
+    const tplPath = join(REPO, 'catalog/kits/_template', kind, 'kit.json');
     const tpl = JSON.parse(readFileSync(tplPath, 'utf8'));
     assert.equal(tpl.type, kind);
-    assert.deepEqual(validateKit(tpl, tplPath), [], `kits/_template/${kind}/kit.json must be valid`);
+    assert.deepEqual(validateKit(tpl, tplPath), [], `catalog/kits/_template/${kind}/kit.json must be valid`);
   }
 });
 

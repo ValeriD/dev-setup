@@ -1,4 +1,4 @@
-// Tier 1 unit & contract tests for Ticket 05: slim base/ and selectable Agent Kits (kits/claude, kits/codex).
+// Tier 1 unit & contract tests for Ticket 05: slim core/base/ and selectable Agent Kits (catalog/kits/claude, catalog/kits/codex).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -14,45 +14,45 @@ const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DIGEST = 'sha256:' + 'a'.repeat(64);
 const IMAGE = `ghcr.io/valerid/dev-setup/node@${DIGEST}`;
 
-test('base/ is slim: no claude/codex files, no yolo wrappers, no Agent egress domains in addons/base.json', () => {
+test('core/base/ is slim: no claude/codex files, no yolo wrappers, no Agent egress domains in core/base/addons.json', () => {
   for (const removed of [
-    'base/claude',
-    'base/codex',
-    'base/bin/claude-yolo',
-    'base/bin/codex-yolo',
+    'core/base/claude',
+    'core/base/codex',
+    'core/base/bin/claude-yolo',
+    'core/base/bin/codex-yolo',
   ]) {
-    assert.ok(!existsSync(join(REPO, removed)), `${removed} must be extracted out of base/`);
+    assert.ok(!existsSync(join(REPO, removed)), `${removed} must be extracted out of core/base/`);
   }
 
   for (const kept of [
-    'base/install.sh',
-    'base/post-start.sh',
-    'base/vscode/dev-setup-scrub.sh',
-    'base/mcp/check-secrets.sh',
-    'base/git/gitconfig',
+    'core/base/install.sh',
+    'core/base/post-start.sh',
+    'core/base/vscode/dev-setup-scrub.sh',
+    'core/base/mcp/check-secrets.sh',
+    'core/base/git/gitconfig',
   ]) {
-    assert.ok(existsSync(join(REPO, kept)), `${kept} must remain in base/`);
+    assert.ok(existsSync(join(REPO, kept)), `${kept} must remain in core/base/`);
   }
 
-  const baseInstall = readFileSync(join(REPO, 'base/install.sh'), 'utf8');
-  assert.doesNotMatch(baseInstall, /claude|codex/i, 'base/install.sh must not reference claude or codex');
-  const syntax = spawnSync('sh', ['-n', join(REPO, 'base/install.sh')], { encoding: 'utf8' });
-  assert.equal(syntax.status, 0, `base/install.sh syntax error: ${syntax.stderr}`);
+  const baseInstall = readFileSync(join(REPO, 'core/base/install.sh'), 'utf8');
+  assert.doesNotMatch(baseInstall, /claude|codex/i, 'core/base/install.sh must not reference claude or codex');
+  const syntax = spawnSync('sh', ['-n', join(REPO, 'core/base/install.sh')], { encoding: 'utf8' });
+  assert.equal(syntax.status, 0, `core/base/install.sh syntax error: ${syntax.stderr}`);
 
-  const baseManifest = JSON.parse(readFileSync(join(REPO, 'addons/base.json'), 'utf8'));
+  const baseManifest = JSON.parse(readFileSync(join(REPO, 'core/base/addons.json'), 'utf8'));
   for (const domain of ['anthropic.com', 'claude.ai', 'claude.com', 'openai.com', 'chatgpt.com']) {
-    assert.ok(!baseManifest.egress.includes(domain), `addons/base.json must not include Agent domain ${domain}`);
+    assert.ok(!baseManifest.egress.includes(domain), `core/base/addons.json must not include Agent domain ${domain}`);
   }
   assert.equal(baseManifest.egress[0], 'registry.npmjs.org');
   assert.ok(baseManifest.egress.includes('github.com'));
 });
 
-test('kits/claude and kits/codex are FROM scratch overlays, legacy installers are removed, and toolchains/node is pure', () => {
-  const nodeDockerfile = readFileSync(join(REPO, 'toolchains/node/Dockerfile'), 'utf8');
+test('catalog/kits/claude and catalog/kits/codex are FROM scratch overlays, legacy installers are removed, and catalog/toolchains/node is pure', () => {
+  const nodeDockerfile = readFileSync(join(REPO, 'catalog/toolchains/node/Dockerfile'), 'utf8');
   assert.doesNotMatch(
     nodeDockerfile,
     /CLAUDE_CODE_VERSION|CODEX_VERSION|AGENT_KITS|kits\/claude|kits\/codex/,
-    'toolchains/node/Dockerfile must not bake in Agent Kits',
+    'catalog/toolchains/node/Dockerfile must not bake in Agent Kits',
   );
   assert.match(nodeDockerfile, /ARG PNPM_VERSION=/);
   assert.match(nodeDockerfile, /base\/install\.sh/);
@@ -78,8 +78,8 @@ test('kits/claude and kits/codex are FROM scratch overlays, legacy installers ar
   };
 
   for (const [name, spec] of Object.entries(expected)) {
-    const kitDir = join(REPO, 'kits', name);
-    assert.ok(!existsSync(join(kitDir, 'install.sh')), `kits/${name}/install.sh must be removed`);
+    const kitDir = join(REPO, 'catalog/kits', name);
+    assert.ok(!existsSync(join(kitDir, 'install.sh')), `catalog/kits/${name}/install.sh must be removed`);
 
     const kit = loadKit(REPO, name);
     assert.equal(kit.name, name);
@@ -87,21 +87,21 @@ test('kits/claude and kits/codex are FROM scratch overlays, legacy installers ar
     assert.match(kit.version, /^\d+\.\d+\.\d+$/);
     assert.ok(
       kit.image.startsWith(`ghcr.io/valerid/dev-setup/kits/${name}:${kit.version}@sha256:`),
-      `kits/${name}/kit.json overlay must be digest-pinned for ${name}:${kit.version}`,
+      `catalog/kits/${name}/kit.json overlay must be digest-pinned for ${name}:${kit.version}`,
     );
 
     const kitDockerfile = readFileSync(join(kitDir, 'Dockerfile'), 'utf8');
-    assert.match(kitDockerfile, /^FROM scratch$/m, `kits/${name}/Dockerfile must end in FROM scratch`);
+    assert.match(kitDockerfile, /^FROM scratch$/m, `catalog/kits/${name}/Dockerfile must end in FROM scratch`);
 
     assert.deepEqual(kit.loginVolume, { name: spec.volumeName, target: spec.volumeTarget });
     assert.equal(kit.policyPath, `/etc/dev-setup/kits/${name}/${spec.policy}`);
     assert.deepEqual(kit.egress, spec.egress);
 
     const wrapperPath = join(kitDir, spec.wrapper);
-    assert.ok(existsSync(wrapperPath), `kits/${name}/${spec.wrapper} must exist`);
-    assert.ok((statSync(wrapperPath).mode & 0o111) !== 0, `kits/${name}/${spec.wrapper} must be executable`);
+    assert.ok(existsSync(wrapperPath), `catalog/kits/${name}/${spec.wrapper} must exist`);
+    assert.ok((statSync(wrapperPath).mode & 0o111) !== 0, `catalog/kits/${name}/${spec.wrapper} must be executable`);
 
-    assert.ok(existsSync(join(kitDir, spec.policy)), `kits/${name}/${spec.policy} must exist`);
+    assert.ok(existsSync(join(kitDir, spec.policy)), `catalog/kits/${name}/${spec.policy} must exist`);
   }
 });
 

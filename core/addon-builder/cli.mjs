@@ -4,7 +4,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { DEFAULT_GIT_BASE, ManifestError, renderBuildAddons } from '../skills/dev-container/scripts/addons/index.mjs';
+import { DEFAULT_GIT_BASE, ManifestError, renderBuildAddons } from '../../skills/dev-container/scripts/addons/index.mjs';
 
 function readOptionalPat(filePath) {
   if (!filePath || !existsSync(filePath)) return undefined;

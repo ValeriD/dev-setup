@@ -93,8 +93,8 @@ jobs:
             toolchain/*)
               name="${TARGET#toolchain/}"
               npx -y "@devcontainers/cli@${CLI_VERSION}" build \
-                --workspace-folder "toolchains/${name}" \
-                --config "toolchains/${name}/devcontainer.json" \
+                --workspace-folder "catalog/toolchains/${name}" \
+                --config "catalog/toolchains/${name}/devcontainer.json" \
                 --platform "$PLATFORM" \
                 --image-name "dev-setup-${name}:ci"
               ;;
@@ -105,10 +105,10 @@ jobs:
                 --platform "$PLATFORM" \
                 --cache-from "type=gha,scope=sidecar-${name}" \
                 --cache-to "type=gha,mode=max,scope=sidecar-${name}" \
-                -f "${name}/Dockerfile" \
+                -f "core/${name}/Dockerfile" \
                 -t "dev-setup-${name}:ci" \
                 --load \
-                "${name}"
+                "core/${name}"
               ;;
             kit/*)
               name="${TARGET#kit/}"
@@ -117,10 +117,10 @@ jobs:
                 --platform "$PLATFORM" \
                 --cache-from "type=gha,scope=kit-${name}" \
                 --cache-to "type=gha,mode=max,scope=kit-${name}" \
-                -f "kits/${name}/Dockerfile" \
+                -f "catalog/kits/${name}/Dockerfile" \
                 -t "dev-setup-kit-${name}:ci" \
                 --load \
-                "kits/${name}"
+                "catalog/kits/${name}"
               sh scripts/check-kit-image.sh "dev-setup-kit-${name}:ci" "${name}"
               ;;
             addon-builder)
@@ -130,7 +130,7 @@ jobs:
                 --cache-from "type=gha,scope=addon-builder" \
                 --cache-to "type=gha,mode=max,scope=addon-builder" \
                 --build-arg "REVISION=${GITHUB_SHA}" \
-                -f addon-builder/Dockerfile \
+                -f core/addon-builder/Dockerfile \
                 -t "dev-setup-addon-builder:ci" \
                 --load \
                 .
@@ -163,8 +163,8 @@ jobs:
           DEV_SETUP_REVISION: ${{ github.sha }}
         run: |
           npx -y "@devcontainers/cli@${CLI_VERSION}" build \
-            --workspace-folder "toolchains/node" \
-            --config "toolchains/node/devcontainer.json" \
+            --workspace-folder "catalog/toolchains/node" \
+            --config "catalog/toolchains/node/devcontainer.json" \
             --platform "$PLATFORM" \
             --image-name "$TEST_IMAGE"
       - name: Host deps for skill helper
@@ -228,8 +228,8 @@ jobs:
               local_tag="dev-setup-${name}:ci"
               primary_tag="$sha_tag"
               npx -y "@devcontainers/cli@${CLI_VERSION}" build \
-                --workspace-folder "toolchains/${name}" \
-                --config "toolchains/${name}/devcontainer.json" \
+                --workspace-folder "catalog/toolchains/${name}" \
+                --config "catalog/toolchains/${name}/devcontainer.json" \
                 --platform "$PLATFORM" \
                 --image-name "$local_tag"
               ;;
@@ -244,17 +244,17 @@ jobs:
                 --cache-from "type=gha,scope=sidecar-${name}" \
                 --cache-to "type=gha,mode=max,scope=sidecar-${name}" \
                 --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
-                -f "${name}/Dockerfile" \
+                -f "core/${name}/Dockerfile" \
                 -t "$local_tag" \
                 --load \
-                "${name}"
+                "core/${name}"
               ;;
             kit/*)
               name="${TARGET#kit/}"
               image="${prefix}/kits/${name}"
               local_tag="dev-setup-kit-${name}:ci"
-              version=$(jq -r '.version' "kits/${name}/kit.json")
-              [ -n "$version" ] && [ "$version" != "null" ] || { echo "missing version in kits/${name}/kit.json"; exit 1; }
+              version=$(jq -r '.version' "catalog/kits/${name}/kit.json")
+              [ -n "$version" ] && [ "$version" != "null" ] || { echo "missing version in catalog/kits/${name}/kit.json"; exit 1; }
               primary_tag="$version"
               docker buildx create --name ci-builder --driver docker-container --use
               docker buildx build \
@@ -262,10 +262,10 @@ jobs:
                 --cache-from "type=gha,scope=kit-${name}" \
                 --cache-to "type=gha,mode=max,scope=kit-${name}" \
                 --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
-                -f "kits/${name}/Dockerfile" \
+                -f "catalog/kits/${name}/Dockerfile" \
                 -t "$local_tag" \
                 --load \
-                "kits/${name}"
+                "catalog/kits/${name}"
               sh scripts/check-kit-image.sh "$local_tag" "${name}"
               ;;
             addon-builder)
@@ -278,7 +278,7 @@ jobs:
                 --cache-from "type=gha,scope=addon-builder" \
                 --cache-to "type=gha,mode=max,scope=addon-builder" \
                 --build-arg "REVISION=${GITHUB_SHA}" \
-                -f addon-builder/Dockerfile \
+                -f core/addon-builder/Dockerfile \
                 -t "$local_tag" \
                 --load \
                 .
@@ -337,7 +337,7 @@ jobs:
         run: |
           changed=false
           for kit in $(printf '%s' "$KITS" | jq -r '.[]'); do
-            f="kits/${kit}/kit.json"
+            f="catalog/kits/${kit}/kit.json"
             ver=$(jq -r '.version' "$f")
             img="ghcr.io/valerid/dev-setup/kits/${kit}"
             d=$(docker buildx imagetools inspect "${img}:${ver}" --format '{{.Manifest.Digest}}')
@@ -358,7 +358,7 @@ jobs:
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git checkout -B "$branch"
-            git add kits/*/kit.json
+            git add catalog/kits/*/kit.json
             git commit -m "chore(kits): pin published cosign-verified Kit Image digests"
             git push --force origin "$branch"
             gh pr create --head "$branch" --base main \

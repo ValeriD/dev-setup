@@ -56,7 +56,7 @@ test('docs and Tier-1-only changes trigger zero Docker builds or smoke runs', ()
       'README.md',
       'CONTEXT.md',
       'docs/adr/0006.md',
-      'presets/engineering-workflow.json',
+      'catalog/presets/engineering-workflow.json',
       'renovate.json',
       'scripts/check-pins.sh',
       'tests/pins.test.mjs',
@@ -81,7 +81,7 @@ test('per-toolchain Dockerfile change on main only builds/publishes that toolcha
       EVENT_NAME: 'push',
       REF: 'refs/heads/main',
       TOOLCHAINS_DIR: toolchainsDir,
-      CHANGED_FILES: 'toolchains/python/Dockerfile',
+      CHANGED_FILES: 'catalog/toolchains/python/Dockerfile',
     });
     assert.deepEqual(r.images, ['toolchain/python']);
     assert.deepEqual(r.publish_images, ['toolchain/python']);
@@ -93,9 +93,9 @@ test('per-toolchain Dockerfile change on main only builds/publishes that toolcha
   });
 });
 
-test('shared inputs (base/, addons/, .dockerignore) build/publish all toolchains and run smoke', () => {
+test('shared inputs (core/base/, addons/, .dockerignore) build/publish all toolchains and run smoke', () => {
   withToolchains(['go', 'node'], (toolchainsDir) => {
-    for (const file of ['base/post-start.sh', 'addons/base.json', '.dockerignore']) {
+    for (const file of ['core/base/post-start.sh', 'core/base/addons.json', '.dockerignore']) {
       const r = runChanges({
         EVENT_NAME: 'push',
         REF: 'refs/heads/main',
@@ -114,7 +114,7 @@ test('single kit change builds/publishes only that kit with zero toolchain rebui
   const r = runChanges({
     EVENT_NAME: 'push',
     REF: 'refs/heads/main',
-    CHANGED_FILES: 'kits/claude/Dockerfile',
+    CHANGED_FILES: 'catalog/kits/claude/Dockerfile',
   });
   assert.deepEqual(r.images, ['kit/claude']);
   assert.deepEqual(r.publish_images, ['kit/claude']);
@@ -125,7 +125,7 @@ test('single kit change builds/publishes only that kit with zero toolchain rebui
   const cf = runChanges({
     EVENT_NAME: 'push',
     REF: 'refs/heads/main',
-    CHANGED_FILES: 'kits/cloudflare/kit.json',
+    CHANGED_FILES: 'catalog/kits/cloudflare/kit.json',
   });
   assert.deepEqual(cf.images, ['kit/cloudflare']);
   assert.deepEqual(cf.publish_images, ['kit/cloudflare']);
@@ -137,7 +137,7 @@ test('sidecar and addon-builder changes build/publish only that target and trigg
   const proxy = runChanges({
     EVENT_NAME: 'push',
     REF: 'refs/heads/main',
-    CHANGED_FILES: 'egress-proxy/proxy.go',
+    CHANGED_FILES: 'core/egress-proxy/proxy.go',
   });
   assert.deepEqual(proxy.images, ['sidecar/egress-proxy']);
   assert.deepEqual(proxy.publish_images, ['sidecar/egress-proxy']);
@@ -186,7 +186,7 @@ test('pull_request never sets publish_images or publish_kits', () => {
   const r = runChanges({
     EVENT_NAME: 'pull_request',
     REF: 'refs/pull/42/merge',
-    CHANGED_FILES: 'toolchains/node/Dockerfile\nkits/claude/Dockerfile\negress-proxy/main.go\naddon-builder/cli.mjs',
+    CHANGED_FILES: 'catalog/toolchains/node/Dockerfile\ncatalog/kits/claude/Dockerfile\ncore/egress-proxy/main.go\ncore/addon-builder/cli.mjs',
   });
   assert.deepEqual(r.images, ['toolchain/node', 'sidecar/egress-proxy', 'kit/claude', 'addon-builder']);
   assert.equal(r.has_images, 'true');
@@ -226,7 +226,7 @@ test('writes outputs to GITHUB_OUTPUT when set', () => {
     runChanges({
       EVENT_NAME: 'push',
       REF: 'refs/heads/main',
-      CHANGED_FILES: 'toolchains/node/Dockerfile',
+      CHANGED_FILES: 'catalog/toolchains/node/Dockerfile',
       GITHUB_OUTPUT: outFile,
     });
     const text = readFileSync(outFile, 'utf8');

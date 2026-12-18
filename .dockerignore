@@ -1,5 +1,4 @@
 *
-!base/
-!kits/
-!addons/
-!toolchains/*/addons.json
+!core/base/
+!catalog/kits/
+!catalog/toolchains/*/addons.json

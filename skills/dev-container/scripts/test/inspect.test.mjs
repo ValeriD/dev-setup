@@ -404,7 +404,7 @@ test('plan-remove reads only the manifest: an entry whose pinned content is unre
 
 test('MIN_RELEASE_AGE_DAYS matches the image pnpm policy', async () => {
   const { MIN_RELEASE_AGE_DAYS } = await import('../inspect.mjs');
-  const minutes = readFileSync(join(REPO, 'toolchains/node/devcontainer.json'), 'utf8').match(/"pnpm_config_minimum_release_age":\s*"(\d+)"/)[1];
+  const minutes = readFileSync(join(REPO, 'catalog/toolchains/node/devcontainer.json'), 'utf8').match(/"pnpm_config_minimum_release_age":\s*"(\d+)"/)[1];
   assert.equal(MIN_RELEASE_AGE_DAYS * 24 * 60, Number(minutes));
 });
 

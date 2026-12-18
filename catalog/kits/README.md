@@ -1,6 +1,6 @@
 # Kits
 
-A **Kit** is a self-contained, composable capability declared under `kits/<name>/kit.json` and validated against [`kits/kit.schema.json`](./kit.schema.json) (Draft-07 JSON Schema, ADR-0008, ADR-0009).
+A **Kit** is a self-contained, composable capability declared under `catalog/kits/<name>/kit.json` and validated against [`catalog/kits/kit.schema.json`](./kit.schema.json) (Draft-07 JSON Schema, ADR-0008, ADR-0009).
 
 Directories prefixed with `_` (such as [`_template/`](./_template/)) are ignored by Kit discovery and CI publishing.
 
@@ -48,7 +48,7 @@ Rules:
 - `baseUrlEnv` is optional; when set, `dev` (and any stdio MCP declaring it in `env`) receives `<baseUrlEnv>=http://egress-proxy:8080/<routeId>`.
 - `egress-proxy` alone receives `${<name>:-}` from the host environment; `dev` and `mcp-gateway` receive `<name>=proxy-managed` (`INV-3`).
 - `upstream` is **not** auto-added to `allowDomains`: the `:8080` inject listener dials `upstream` directly without opening an unauthenticated `:3128` `CONNECT` tunnel that would bypass `allowedPathRegex`. Declare direct hosts explicitly in `egress[]` only if needed.
-- Missing host secrets are reported by `egress-proxy` `GET :8080/status` (names only, zero values) and surfaced at container start by `base/mcp/check-secrets.sh`.
+- Missing host secrets are reported by `egress-proxy` `GET :8080/status` (names only, zero values) and surfaced at container start by `core/base/mcp/check-secrets.sh`.
 
 ## `FROM scratch` OCI Kit Image Contract
 
@@ -75,4 +75,4 @@ Copy a starter from [`kits/_template/`](./_template/):
 - [`kits/_template/cli/`](./_template/cli/) — `kit.json` + `Dockerfile`
 - [`kits/_template/service/`](./_template/service/) — `kit.json`
 
-On `main`, CI builds changed `kits/*/Dockerfile` Kit Images for `linux/amd64` and `linux/arm64`, verifies the Kit Image prefix/setuid/symlink contract (`scripts/check-kit-image.sh`), publishes `ghcr.io/valerid/dev-setup/kits/<name>:<version>`, signs the digest with keyless `cosign`, and attaches SBOM + SLSA provenance attestations.
+On `main`, CI builds changed `catalog/kits/*/Dockerfile` Kit Images, verifies the Kit Image prefix/setuid/symlink contract (`scripts/check-kit-image.sh`), publishes `ghcr.io/valerid/dev-setup/kits/<name>:<version>`, signs the digest with keyless `cosign`, and attaches SBOM + SLSA provenance attestations.

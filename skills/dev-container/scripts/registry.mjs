@@ -33,7 +33,7 @@ export function repositoryOf(ref) {
 export function variantSource(repo, toolchain, ref) {
   const t = requireToolchain(repo, toolchain);
   const source = ref ?? t.image;
-  if (!source) throw new Error(`toolchains/${toolchain}/toolchain.json has no "image" field`);
+  if (!source) throw new Error(`catalog/toolchains/${toolchain}/toolchain.json has no "image" field`);
   return source;
 }
 
@@ -120,7 +120,7 @@ export function verifyImage([variant], { ref, current }, { repo }) {
 }
 
 /** Paths an image of `variant` is built from: what "Base-layer and Variant changes" means. */
-const imagePaths = (toolchain) => ['base', 'kits', 'addons', `toolchains/${toolchain}`];
+const imagePaths = (toolchain) => ['core/base', 'catalog/kits', `catalog/toolchains/${toolchain}`];
 
 /** Agent/pnpm version changes and the image-relevant git log between two labelled images. */
 export function imageChanges(repo, variant, from, to) {

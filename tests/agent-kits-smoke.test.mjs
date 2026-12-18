@@ -62,20 +62,20 @@ function devOk(script) {
 
 before(async () => {
   if (!process.env.DEV_SETUP_EGRESS_PROXY_IMAGE) {
-    must('docker', ['build', '-t', PROXY_IMAGE, join(REPO, 'egress-proxy')]);
+    must('docker', ['build', '-t', PROXY_IMAGE, join(REPO, 'core/egress-proxy')]);
   }
   if (!process.env.DEV_SETUP_TEST_IMAGE) {
-    must('docker', ['build', '-t', DEV_IMAGE, '-f', join(REPO, 'toolchains/node/Dockerfile'), REPO]);
+    must('docker', ['build', '-t', DEV_IMAGE, '-f', join(REPO, 'catalog/toolchains/node/Dockerfile'), REPO]);
   }
   if (!process.env.DEV_SETUP_EXT_BUILDER_IMAGE) {
-    must('docker', ['build', '-t', EXT_BUILDER_IMAGE, '-f', join(REPO, 'addon-builder/Dockerfile'), REPO]);
+    must('docker', ['build', '-t', EXT_BUILDER_IMAGE, '-f', join(REPO, 'core/addon-builder/Dockerfile'), REPO]);
   }
   if (!process.env.DEV_SETUP_CLAUDE_KIT_IMAGE) {
-    must('docker', ['build', '-t', CLAUDE_KIT_IMAGE, join(REPO, 'kits/claude')]);
+    must('docker', ['build', '-t', CLAUDE_KIT_IMAGE, join(REPO, 'catalog/kits/claude')]);
     must('sh', [join(REPO, 'scripts/check-kit-image.sh'), CLAUDE_KIT_IMAGE, 'claude']);
   }
   if (!process.env.DEV_SETUP_CODEX_KIT_IMAGE) {
-    must('docker', ['build', '-t', CODEX_KIT_IMAGE, join(REPO, 'kits/codex')]);
+    must('docker', ['build', '-t', CODEX_KIT_IMAGE, join(REPO, 'catalog/kits/codex')]);
     must('sh', [join(REPO, 'scripts/check-kit-image.sh'), CODEX_KIT_IMAGE, 'codex']);
   }
 
@@ -139,7 +139,7 @@ after(() => {
 });
 
 test('Claude-only container has working claude CLI, claude-yolo wrapper, managed policy, and login volume', () => {
-  const claudeKit = JSON.parse(readFileSync(join(REPO, 'kits/claude/kit.json'), 'utf8'));
+  const claudeKit = JSON.parse(readFileSync(join(REPO, 'catalog/kits/claude/kit.json'), 'utf8'));
   const ver = devOk('claude --version');
   assert.ok(ver.includes(claudeKit.version), `expected claude ${claudeKit.version}, got: ${ver}`);
 
@@ -196,7 +196,7 @@ test('slim base hardening holds: non-root node user, zero setuid/setgid binaries
   );
 });
 
-test('claude and codex overlays run on Node-free debian:bookworm-slim and bare toolchains/node ships zero Agents', () => {
+test('claude and codex overlays run on Node-free debian:bookworm-slim and bare catalog/toolchains/node ships zero Agents', () => {
   assert.notEqual(sh('docker', ['run', '--rm', DEV_IMAGE, 'sh', '-c', 'command -v claude || command -v codex']).code, 0);
   const probeDir = mkdtempSync(join(tmpdir(), 'dev-setup-nonode-'));
   const probeTag = `dev-setup-agents-nonode:${process.pid}`;

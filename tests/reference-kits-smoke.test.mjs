@@ -1,5 +1,5 @@
-// Tier 2 scoped smoke test for Ticket 07: Reference Kits (kits/playwright + kits/cloudflare).
-// Boots ONE shared Compose stack assembled from real kits/playwright and kits/cloudflare:
+// Tier 2 scoped smoke test for Ticket 07: Reference Kits (catalog/kits/playwright + catalog/kits/cloudflare).
+// Boots ONE shared Compose stack assembled from real catalog/kits/playwright and catalog/kits/cloudflare:
 // - Verifies CLOUDFLARE_API_TOKEN=proxy-managed in dev while egress-proxy injects the real token
 //   exclusively onto the cloudflare upstream HTTPS route (stripping any dummy header from dev).
 // - Verifies zero Chromium binaries inside dev, PW_TEST_CONNECT_WS_ENDPOINT=ws://playwright:3000/,
@@ -73,10 +73,10 @@ function devOk(script) {
 
 before(() => {
   if (!process.env.DEV_SETUP_EGRESS_PROXY_IMAGE) {
-    must('docker', ['build', '-t', PROXY_IMAGE, join(REPO, 'egress-proxy')]);
+    must('docker', ['build', '-t', PROXY_IMAGE, join(REPO, 'core/egress-proxy')]);
   }
   if (!process.env.DEV_SETUP_TEST_IMAGE) {
-    must('docker', ['build', '-t', DEV_IMAGE, '-f', join(REPO, 'toolchains/node/Dockerfile'), REPO]);
+    must('docker', ['build', '-t', DEV_IMAGE, '-f', join(REPO, 'catalog/toolchains/node/Dockerfile'), REPO]);
   }
 
   projectDir = mkdtempSync(join(tmpdir(), 'dev-setup-refkits-smoke-'));
@@ -148,7 +148,7 @@ srv.listen(3000, '0.0.0.0', () => console.log('mock-pw-ws ready'));
   );
   must('chmod', ['a+r', mockCfScript, mockPwScript]);
 
-  // Assemble the real .devcontainer/ using kits/playwright and kits/cloudflare.
+  // Assemble the real .devcontainer/ using catalog/kits/playwright and catalog/kits/cloudflare.
   const DUMMY_BUILDER_DIGEST = `ghcr.io/valerid/dev-setup/addon-builder@sha256:${'d'.repeat(64)}`;
   const pinnedKits = makePinnedKitsDir(REPO);
   try {
@@ -179,10 +179,10 @@ srv.listen(3000, '0.0.0.0', () => console.log('mock-pw-ws ready'));
     const claudeKitImg = process.env.DEV_SETUP_CLAUDE_KIT_IMAGE || 'dev-setup-kit-claude:smoke';
     const codexKitImg = process.env.DEV_SETUP_CODEX_KIT_IMAGE || 'dev-setup-kit-codex:smoke';
     const cfKitImg = process.env.DEV_SETUP_CF_KIT_IMAGE || 'dev-setup-kit-cloudflare:smoke';
-    if (!process.env.DEV_SETUP_EXT_BUILDER_IMAGE) must('docker', ['build', '-t', extBuilderImg, '-f', join(REPO, 'addon-builder/Dockerfile'), REPO]);
-    if (!process.env.DEV_SETUP_CLAUDE_KIT_IMAGE) must('docker', ['build', '-t', claudeKitImg, join(REPO, 'kits/claude')]);
-    if (!process.env.DEV_SETUP_CODEX_KIT_IMAGE) must('docker', ['build', '-t', codexKitImg, join(REPO, 'kits/codex')]);
-    if (!process.env.DEV_SETUP_CF_KIT_IMAGE) must('docker', ['build', '-t', cfKitImg, join(REPO, 'kits/cloudflare')]);
+    if (!process.env.DEV_SETUP_EXT_BUILDER_IMAGE) must('docker', ['build', '-t', extBuilderImg, '-f', join(REPO, 'core/addon-builder/Dockerfile'), REPO]);
+    if (!process.env.DEV_SETUP_CLAUDE_KIT_IMAGE) must('docker', ['build', '-t', claudeKitImg, join(REPO, 'catalog/kits/claude')]);
+    if (!process.env.DEV_SETUP_CODEX_KIT_IMAGE) must('docker', ['build', '-t', codexKitImg, join(REPO, 'catalog/kits/codex')]);
+    if (!process.env.DEV_SETUP_CF_KIT_IMAGE) must('docker', ['build', '-t', cfKitImg, join(REPO, 'catalog/kits/cloudflare')]);
 
     const claudeOverlay = JSON.parse(readFileSync(join(pinnedKits, 'claude/kit.json'), 'utf8')).image;
     const codexOverlay = JSON.parse(readFileSync(join(pinnedKits, 'codex/kit.json'), 'utf8')).image;
@@ -263,8 +263,8 @@ after(() => {
   }
 });
 
-test('kits/cloudflare: dev sees CLOUDFLARE_API_TOKEN=proxy-managed, wrangler works, and egress-proxy injects the real Bearer token on /cloudflare/*', () => {
-  const cfKit = JSON.parse(readFileSync(join(REPO, 'kits/cloudflare/kit.json'), 'utf8'));
+test('catalog/kits/cloudflare: dev sees CLOUDFLARE_API_TOKEN=proxy-managed, wrangler works, and egress-proxy injects the real Bearer token on /cloudflare/*', () => {
+  const cfKit = JSON.parse(readFileSync(join(REPO, 'catalog/kits/cloudflare/kit.json'), 'utf8'));
   const wranglerVer = devOk('wrangler --version');
   assert.ok(wranglerVer.includes(cfKit.version), `expected wrangler ${cfKit.version}, got: ${wranglerVer}`);
   const devEnv = devOk('env');
@@ -281,7 +281,7 @@ test('kits/cloudflare: dev sees CLOUDFLARE_API_TOKEN=proxy-managed, wrangler wor
   assert.equal(parsed.authorization, `Bearer ${FAKE_CF_TOKEN}`);
 });
 
-test('kits/playwright: zero Chromium in dev, PW_TEST_CONNECT_WS_ENDPOINT set, playwright sidecar isolated on internal-net and reachable over WS', () => {
+test('catalog/kits/playwright: zero Chromium in dev, PW_TEST_CONNECT_WS_ENDPOINT set, playwright sidecar isolated on internal-net and reachable over WS', () => {
   const devEnv = devOk('env');
   assert.match(devEnv, /^PW_TEST_CONNECT_WS_ENDPOINT=ws:\/\/playwright:3000\/$/m);
 

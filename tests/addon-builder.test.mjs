@@ -1,4 +1,4 @@
-// Tier 1 unit tests for addon-builder/cli.mjs and build-time extension rendering.
+// Tier 1 unit tests for core/addon-builder/cli.mjs and build-time extension rendering.
 // Uses local bare-git fixtures and an in-process HTTP server; zero Docker, zero internet.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -17,9 +17,9 @@ const requireFromSkill = createRequire(new URL('../skills/dev-container/scripts/
 const { parse: parseToml } = requireFromSkill('smol-toml');
 
 const REPO = fileURLToPath(new URL('..', import.meta.url));
-const CLI = join(REPO, 'addon-builder/cli.mjs');
-const CLAUDE_POLICY = join(REPO, 'kits/claude/managed-settings.json');
-const CODEX_BASE = join(REPO, 'kits/codex/config.toml');
+const CLI = join(REPO, 'core/addon-builder/cli.mjs');
+const CLAUDE_POLICY = join(REPO, 'catalog/kits/claude/managed-settings.json');
+const CODEX_BASE = join(REPO, 'catalog/kits/codex/config.toml');
 
 const root = mkdtempSync(join(tmpdir(), 'addon-builder-test-'));
 const gitBase = join(root, 'git');

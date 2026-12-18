@@ -1,5 +1,5 @@
 // Tier 1 unit & contract tests for Ticket 07:
-// Reference Kits kits/playwright and kits/cloudflare, local devFeature staging,
+// Reference Kits catalog/kits/playwright and catalog/kits/cloudflare, local devFeature staging,
 // @playwright/test auto-detection, proxy-managed CLOUDFLARE_API_TOKEN, and mcp-gateway wiring.
 // Zero Docker, zero network.
 import { test } from 'node:test';
@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assembleProject, loadKit } from '../skills/dev-container/scripts/assembler.mjs';
 import { run as runSkill } from '../skills/dev-container/scripts/commands.mjs';
-import { validateConfig as validateGatewayConfig } from '../mcp-gateway/config.mjs';
+import { validateConfig as validateGatewayConfig } from '../core/mcp-gateway/config.mjs';
 import { makePinnedKitsDir } from './kit-fixtures.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -36,7 +36,7 @@ function snapshotTree(dir, prefix = '') {
 
 const EXT_BUILDER_IMAGE = `ghcr.io/valerid/dev-setup/addon-builder@sha256:${'d'.repeat(64)}`;
 
-test('kits/playwright/kit.json validates as a typed service Kit with exact pins and internal-net hardening', () => {
+test('catalog/kits/playwright/kit.json validates as a typed service Kit with exact pins and internal-net hardening', () => {
   const kit = loadKit(REPO, 'playwright');
   assert.equal(kit.name, 'playwright');
   assert.equal(kit.type, 'service');
@@ -60,7 +60,7 @@ test('kits/playwright/kit.json validates as a typed service Kit with exact pins 
   assert.match(mcp.source.version, EXACT_SEMVER, '@playwright/mcp version must be an exact pinned semver');
 });
 
-test('kits/cloudflare/kit.json validates as a typed cli Kit with requiresToolchain and unified secrets[]', () => {
+test('catalog/kits/cloudflare/kit.json validates as a typed cli Kit with requiresToolchain and unified secrets[]', () => {
   const kit = loadKit(REPO, 'cloudflare');
   assert.equal(kit.name, 'cloudflare');
   assert.equal(kit.type, 'cli');
@@ -87,14 +87,14 @@ test('kits/cloudflare/kit.json validates as a typed cli Kit with requiresToolcha
   assert.equal(mcp.source.npm, '@cloudflare/mcp-server-cloudflare');
   assert.match(mcp.source.version, EXACT_SEMVER, '@cloudflare/mcp-server-cloudflare version must be an exact pinned semver');
 
-  assert.ok(!existsSync(join(REPO, 'kits/cloudflare/feature')), 'kits/cloudflare/feature/ must be removed');
-  const cfDockerfile = readFileSync(join(REPO, 'kits/cloudflare/Dockerfile'), 'utf8');
-  assert.ok(cfDockerfile.includes(`ARG VERSION=${kit.version}`), 'kits/cloudflare/Dockerfile ARG VERSION must match kit.json');
+  assert.ok(!existsSync(join(REPO, 'catalog/kits/cloudflare/feature')), 'catalog/kits/cloudflare/feature/ must be removed');
+  const cfDockerfile = readFileSync(join(REPO, 'catalog/kits/cloudflare/Dockerfile'), 'utf8');
+  assert.ok(cfDockerfile.includes(`ARG VERSION=${kit.version}`), 'catalog/kits/cloudflare/Dockerfile ARG VERSION must match kit.json');
   assert.match(cfDockerfile, /--config\.node-linker=hoisted/);
   assert.match(cfDockerfile, /^FROM scratch$/m);
 });
 
-test('assembleProject with real kits/playwright and kits/cloudflare auto-detects version, tracks overlays, isolates secrets without widening allowDomains, wires mcp-gateway, and removes cleanly', () => {
+test('assembleProject with real catalog/kits/playwright and catalog/kits/cloudflare auto-detects version, tracks overlays, isolates secrets without widening allowDomains, wires mcp-gateway, and removes cleanly', () => {
   const proj = mkdtempSync(join(tmpdir(), 'dev-setup-ref-kits-'));
   const pinnedKits = makePinnedKitsDir(REPO);
   try {
@@ -220,7 +220,7 @@ test('assembleProject with real kits/playwright and kits/cloudflare auto-detects
   }
 });
 
-test('kits/playwright fails closed when @playwright/test is floating or missing without --param', () => {
+test('catalog/kits/playwright fails closed when @playwright/test is floating or missing without --param', () => {
   const proj = mkdtempSync(join(tmpdir(), 'dev-setup-pw-fail-'));
   const pinnedKits = makePinnedKitsDir(REPO);
   try {

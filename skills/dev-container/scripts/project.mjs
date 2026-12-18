@@ -24,7 +24,7 @@ const FOREIGN_LOCKFILES = LOCKFILES.filter((f) => f !== 'pnpm-lock.yaml');
 // ---------- Toolchains ----------
 
 export function listToolchains(repo) {
-  const root = join(repo, 'toolchains');
+  const root = join(repo, 'catalog/toolchains');
   return readdirSync(root, { withFileTypes: true })
     .filter((d) => d.isDirectory() && existsSync(join(root, d.name, 'toolchain.json')))
     .map((d) => {

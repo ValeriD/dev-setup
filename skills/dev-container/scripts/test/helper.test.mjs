@@ -216,16 +216,16 @@ test('first-lockfile refuses a project that already has a lockfile', () => {
 
 // ---------- Presets ----------
 
-/** A dev-setups checkout whose presets/ the test controls; everything else links to this one. */
+/** A dev-setups checkout whose catalog/presets/ the test controls; everything else links to this one. */
 function checkout(presetFiles) {
   const c = join(root, `checkout${n++}`);
-  for (const d of ['toolchains', 'kits', 'addons']) {
-    mkdirSync(c, { recursive: true });
+  mkdirSync(join(c, 'catalog'), { recursive: true });
+  for (const d of ['catalog/toolchains', 'catalog/kits', 'core']) {
     symlinkSync(join(REPO, d), join(c, d));
   }
   cpSync(SKILL, join(c, 'skills/dev-container'), { recursive: true });
-  mkdirSync(join(c, 'presets'));
-  for (const [f, v] of Object.entries(presetFiles)) writeFileSync(join(c, 'presets', f), typeof v === 'string' ? v : JSON.stringify(v));
+  mkdirSync(join(c, 'catalog/presets'), { recursive: true });
+  for (const [f, v] of Object.entries(presetFiles)) writeFileSync(join(c, 'catalog/presets', f), typeof v === 'string' ? v : JSON.stringify(v));
   return { dir: c, h: (args) => h(args, { via: join(c, 'skills/dev-container/scripts/dev-container.mjs') }) };
 }
 
@@ -272,7 +272,7 @@ test('presets lists every Preset with its description and reports invalid Preset
   assert.match(c.h(['presets', '--name', 'nope']).doc.error, /no Preset "nope"/);
 });
 
-test('this checkout has a presets/ directory whose Presets are all valid', () => {
+test('this checkout has a catalog/presets/ directory whose Presets are all valid', () => {
   const r = h(['presets']);
   assert.equal(r.code, 0, r.err);
   for (const p of r.doc.presets) assert.deepEqual(p.problems, [], p.name);
@@ -425,14 +425,14 @@ test('a project manifest saved as a Preset (tags and top-level egress removed, d
   const mf = JSON.parse(readFileSync(join(p, '.devcontainer/addons.json'), 'utf8'));
   const c = checkout({});
   const asIs = { ...mf, description: 'Saved.' };
-  writeFileSync(join(c.dir, 'presets/saved.json'), JSON.stringify(asIs));
+  writeFileSync(join(c.dir, 'catalog/presets/saved.json'), JSON.stringify(asIs));
   const problems = c.h(['presets', '--name', 'saved']).doc.preset.problems.join();
   assert.match(problems, /carry no "preset" tag/, 'tags must be stripped');
   assert.match(problems, /no top-level "egress"/, 'the project\'s own domains do not go into a Preset');
 
   const { egress, ...noEgress } = asIs;
   const saved = { ...noEgress, addons: mf.addons.map(({ preset, ...e }) => e) };
-  writeFileSync(join(c.dir, 'presets/saved.json'), JSON.stringify(saved));
+  writeFileSync(join(c.dir, 'catalog/presets/saved.json'), JSON.stringify(saved));
   const r = c.h(['presets', '--name', 'saved']);
   assert.equal(r.code, 0, r.out);
   assert.equal(r.doc.preset.addons.length, 4);
@@ -535,12 +535,12 @@ test('imageChanges lists Agent version changes and only the commits that touch t
     return git('rev-parse', 'HEAD');
   };
   git('init', '-q');
-  const from = change('base/a', 'start');
+  const from = change('core/base/a', 'start');
   change('docs/x.md', 'docs only');
-  change('base/egress/start.sh', 'tighten egress');
+  change('core/base/egress/start.sh', 'tighten egress');
   change('variants/other/Dockerfile', 'other variant');
-  change('kits/claude/install.sh', 'kit fix');
-  const to = change('toolchains/node/Dockerfile', 'bump codex');
+  change('catalog/kits/claude/install.sh', 'kit fix');
+  const to = change('catalog/toolchains/node/Dockerfile', 'bump codex');
 
   const v = (claudeCode, codex) => ({ claudeCode, codex, pnpm: '11.0.0' });
   const c = imageChanges(repo, 'node', { revision: from, versions: v('2.1.0', '0.1.0') }, { revision: to, versions: v('2.1.0', '0.2.0') });

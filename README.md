@@ -72,10 +72,10 @@ GitHub Actions (`.github/workflows/ci.yml`) runs only the jobs a change needs:
 
 | Change | What runs |
 |---|---|
-| Docs, `presets/*`, `renovate.json`, or Tier-1 unit tests | `unit` only (~30s, zero Docker) |
-| Single `kits/<name>/*` | builds and checks only that Kit Image on PR; publishes + opens digest-sync PR on `main` |
-| Smoke tests, templates, or runtime skill scripts | `unit` + Docker `smoke` suites (nothing published) |
-| Toolchain / sidecar / Add-on Builder inputs, or manual `workflow_dispatch` | `unit`, `smoke`, and unified `publish` (build, push, cosign sign, SBOM + SLSA attest) |
+| Docs, `catalog/presets/*`, `renovate.json`, or Tier-1 unit tests | `unit` only (~30s, zero Docker) |
+| Single `catalog/kits/<name>/*` | builds and checks only that Kit Image on PR; publishes + opens digest-sync PR on `main` |
+| Smoke tests or runtime skill scripts | `unit` + Docker `smoke` suites (nothing published) |
+| Toolchain / `core/*` inputs, or manual `workflow_dispatch` | `unit`, `smoke`, and unified `publish` (build, push, cosign sign, SBOM + SLSA attest) |
 
 A publish produces signed `linux/amd64` images on GHCR (`ghcr.io/valerid/dev-setup/node`, `kits/<name>`, `egress-proxy`, `mcp-gateway`, `addon-builder`) with keyless cosign signatures and SBOM + SLSA provenance attestations.
 

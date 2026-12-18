@@ -225,9 +225,9 @@ export function countTags(entries) {
 
 const PRESET_NAME = new RegExp(schema.definitions.presetName.pattern);
 
-/** Every presets/*.json, parsed and checked. A Preset with problems carries no `extensions`. */
+/** Every catalog/presets/*.json, parsed and checked. A Preset with problems carries no `addons`. */
 export function listPresets(repo) {
-  const root = join(repo, 'presets');
+  const root = join(repo, 'catalog/presets');
   return readdirSync(root)
     .filter((f) => f.endsWith('.json'))
     .sort()

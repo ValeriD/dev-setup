@@ -19,7 +19,7 @@ let cachedValidateKitShape = null;
 /** Lazily load kits/kit.schema.json so importing commands.mjs works in minimal test checkouts without kits/. */
 export function getKitSchema() {
   if (!cachedKitSchema) {
-    cachedKitSchema = JSON.parse(readFileSync(new URL('../../../kits/kit.schema.json', import.meta.url), 'utf8'));
+    cachedKitSchema = JSON.parse(readFileSync(new URL('../../../catalog/kits/kit.schema.json', import.meta.url), 'utf8'));
   }
   return cachedKitSchema;
 }
@@ -278,7 +278,7 @@ export function validateKit(kit, label = '', { allowLocalImage = false } = {}) {
  * ignoring any `_`-prefixed directories (such as `_template`).
  */
 export function listKits(repo, { kitsDir } = {}) {
-  const baseDir = kitsDir ?? join(repo, 'kits');
+  const baseDir = kitsDir ?? join(repo, 'catalog/kits');
   if (!existsSync(baseDir)) return [];
   const names = [];
   for (const entry of readdirSync(baseDir, { withFileTypes: true })) {
@@ -299,7 +299,7 @@ export function loadKit(repo, name, { kitsDir, allowLocalImage = false } = {}) {
   if (typeof name !== 'string' || !KIT_NAME_RE.test(name)) {
     throw new ManifestError([`invalid kit name: ${JSON.stringify(name)}`]);
   }
-  const baseDir = kitsDir ?? join(repo, 'kits');
+  const baseDir = kitsDir ?? join(repo, 'catalog/kits');
   const file = join(baseDir, name, 'kit.json');
   if (!existsSync(file)) {
     throw new ManifestError([`unknown kit "${name}" (${file} not found)`]);
@@ -682,8 +682,8 @@ export function mergeAssembly({
     .filter((k) => Array.isArray(k.addons) && k.addons.length > 0)
     .map((k) => ({ label: `kit:${k.name}`, manifest: { addons: k.addons } }));
   const addonLayers = [
-    { label: 'base:addons/base.json', manifest: { addons: baseManifest.addons ?? [], egress: baseEgress ?? baseManifest.egress ?? [] } },
-    { label: `toolchain:toolchains/${toolchain}/addons.json`, manifest: { addons: toolchainManifest.addons ?? [], egress: toolchainEgress ?? toolchainManifest.egress ?? [] } },
+    { label: 'base:core/base/addons.json', manifest: { addons: baseManifest.addons ?? [], egress: baseEgress ?? baseManifest.egress ?? [] } },
+    { label: `toolchain:catalog/toolchains/${toolchain}/addons.json`, manifest: { addons: toolchainManifest.addons ?? [], egress: toolchainEgress ?? toolchainManifest.egress ?? [] } },
     ...kitAddonLayers,
     { label: 'project:.devcontainer/addons.json', manifest: projectManifest },
   ];

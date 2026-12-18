@@ -1,5 +1,5 @@
 *
-!addon-builder/cli.mjs
+!core/addon-builder/cli.mjs
 !skills/dev-container/scripts/package.json
 !skills/dev-container/scripts/pnpm-lock.yaml
 !skills/dev-container/scripts/pnpm-workspace.yaml

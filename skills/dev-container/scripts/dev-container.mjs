@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const SKILL_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 const REPO = dirname(dirname(SKILL_DIR));
-const REQUIRED = ['toolchains', 'kits', 'presets', 'skills/dev-container/scripts/addons/addons.schema.json', 'skills/dev-container/scripts/addons/index.mjs', 'skills/dev-container/SKILL.md'];
+const REQUIRED = ['catalog/toolchains', 'catalog/kits', 'catalog/presets', 'skills/dev-container/scripts/addons/addons.schema.json', 'skills/dev-container/scripts/addons/index.mjs', 'skills/dev-container/SKILL.md'];
 
 const relinkMessage = (why) =>
   `${why}\nRe-link the skill to a dev-setups checkout:\n  ln -sfn <path-to-dev-setups>/skills/dev-container ${linkPath()}`;

@@ -6,8 +6,8 @@ set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=${REPO_ROOT:-$(CDPATH= cd -- "${SCRIPT_DIR}/.." && pwd)}
-TOOLCHAINS_DIR=${TOOLCHAINS_DIR:-${REPO_ROOT}/toolchains}
-KITS_DIR=${KITS_DIR:-${REPO_ROOT}/kits}
+TOOLCHAINS_DIR=${TOOLCHAINS_DIR:-${REPO_ROOT}/catalog/toolchains}
+KITS_DIR=${KITS_DIR:-${REPO_ROOT}/catalog/kits}
 
 EVENT_NAME=${EVENT_NAME:-}
 REF=${REF:-}
@@ -92,16 +92,16 @@ if [ -n "$all_kits" ]; then
   all_kits=$(printf '%s\n' $all_kits | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')
 fi
 
-# Discover sidecars from <REPO_ROOT>/{egress-proxy,mcp-gateway}/Dockerfile
+# Discover sidecars from <REPO_ROOT>/core/{egress-proxy,mcp-gateway}/Dockerfile
 all_sidecars=""
 for s in egress-proxy mcp-gateway; do
-  if [ -f "${REPO_ROOT}/${s}/Dockerfile" ]; then
+  if [ -f "${REPO_ROOT}/core/${s}/Dockerfile" ]; then
     all_sidecars=$(add_unique "$s" "$all_sidecars")
   fi
 done
 
 has_addon_builder=false
-if [ -f "${REPO_ROOT}/addon-builder/Dockerfile" ]; then
+if [ -f "${REPO_ROOT}/core/addon-builder/Dockerfile" ]; then
   has_addon_builder=true
 fi
 
@@ -180,12 +180,12 @@ else
   for f in $files; do
     [ -n "$f" ] || continue
     case "$f" in
-      base/*|addons/*|.dockerignore)
+      core/base/*|.dockerignore)
         all_tc=true
         run_smoke=true
         ;;
-      toolchains/*)
-        rest=${f#toolchains/}
+      catalog/toolchains/*)
+        rest=${f#catalog/toolchains/}
         t=${rest%%/*}
         if in_list "$t" "$all_toolchains"; then
           build_targets=$(add_unique "toolchain/${t}" "$build_targets")
@@ -193,8 +193,8 @@ else
           run_smoke=true
         fi
         ;;
-      kits/*)
-        rest=${f#kits/}
+      catalog/kits/*)
+        rest=${f#catalog/kits/}
         k=${rest%%/*}
         if in_list "$k" "$all_kits"; then
           build_targets=$(add_unique "kit/${k}" "$build_targets")
@@ -202,15 +202,16 @@ else
           changed_kits=$(add_unique "$k" "$changed_kits")
         fi
         ;;
-      addon-builder/*|skills/dev-container/scripts/addons/*|skills/dev-container/scripts/package.json|skills/dev-container/scripts/pnpm-lock.yaml|skills/dev-container/scripts/pnpm-workspace.yaml)
+      core/addon-builder/*|skills/dev-container/scripts/addons/*|skills/dev-container/scripts/package.json|skills/dev-container/scripts/pnpm-lock.yaml|skills/dev-container/scripts/pnpm-workspace.yaml)
         if [ "$has_addon_builder" = true ]; then
           build_targets=$(add_unique "addon-builder" "$build_targets")
           publish_targets=$(add_unique "addon-builder" "$publish_targets")
         fi
         run_smoke=true
         ;;
-      egress-proxy/*|mcp-gateway/*)
-        s=${f%%/*}
+      core/egress-proxy/*|core/mcp-gateway/*)
+        rest=${f#core/}
+        s=${rest%%/*}
         if in_list "$s" "$all_sidecars"; then
           build_targets=$(add_unique "sidecar/${s}" "$build_targets")
           publish_targets=$(add_unique "sidecar/${s}" "$publish_targets")
