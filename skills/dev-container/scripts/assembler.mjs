@@ -89,31 +89,31 @@ export function assembleProject({
     throw new ManifestError([`unknown Toolchain "${toolchain}"`]);
   }
 
-  // Resolve defaults for sidecar/builder images, patEnvVar, githubRepo, and remoteUser when not explicitly passed
-  const tplManifestPath = join(repo, 'templates', toolchain, 'devcontainer-template.json');
-  const tplOptions = existsSync(tplManifestPath)
-    ? (JSON.parse(readFileSync(tplManifestPath, 'utf8')).options ?? {})
+  // Resolve defaults for core images (core/images.json) and toolchain remoteUser when not explicitly passed.
+  const coreImagesPath = join(repo, 'core/images.json');
+  const coreImages = existsSync(coreImagesPath)
+    ? JSON.parse(readFileSync(coreImagesPath, 'utf8'))
     : {};
-  const tplDcPath = join(repo, 'templates', toolchain, '.devcontainer/devcontainer.json');
+  const toolchainDcPath = join(toolchainDir, 'devcontainer.json');
   let toolchainUser = 'node';
-  if (existsSync(tplDcPath)) {
-    const m = readFileSync(tplDcPath, 'utf8').match(/"remoteUser"\s*:\s*"([^"]+)"/);
+  if (existsSync(toolchainDcPath)) {
+    const m = readFileSync(toolchainDcPath, 'utf8').match(/"remoteUser"\s*:\s*"([^"]+)"/);
     if (m) toolchainUser = m[1];
   }
   const resolvedProxyImage = requireDigestRef(
-    egressProxyImage ?? tplOptions.egressProxyImage?.default,
+    egressProxyImage ?? coreImages.egressProxy,
     '--egress-proxy-image',
   );
-  const resolvedGatewayImage = mcpGatewayImage ?? tplOptions.mcpGatewayImage?.default;
-  if (resolvedGatewayImage !== undefined) {
-    requireDigestRef(resolvedGatewayImage, '--mcp-gateway-image');
+  const resolvedGatewayImage = mcpGatewayImage ?? coreImages.mcpGateway;
+  if (mcpGatewayImage !== undefined) {
+    requireDigestRef(mcpGatewayImage, '--mcp-gateway-image');
   }
   const resolvedAddonBuilderImage = requireDigestRef(
-    addonBuilderImage ?? tplOptions.addonBuilderImage?.default,
+    addonBuilderImage ?? coreImages.addonBuilder,
     '--addon-builder-image',
   );
-  const resolvedPatEnvVar = patEnvVar ?? tplOptions.patEnvVar?.default ?? PAT_ENV;
-  const resolvedGithubRepo = githubRepo ?? tplOptions.githubRepo?.default ?? 'owner/repo';
+  const resolvedPatEnvVar = patEnvVar ?? PAT_ENV;
+  const resolvedGithubRepo = githubRepo ?? 'owner/repo';
 
   // Determine which Kits to load: unified `--kits` selection.
   // If no Agent Kit is explicitly named in `kits`, default to DEFAULT_AGENT_KITS (claude, codex).
