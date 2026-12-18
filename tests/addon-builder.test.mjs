@@ -3,7 +3,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { promisify } from 'node:util';
 
@@ -333,4 +333,13 @@ test('addon-builder fails closed on invalid manifest without mutating existing -
   );
   assert.throws(() => runCli(['--input', badInput, '--kits-etc', kitsEtc, '--out', outDir, '--git-base', gitBase]));
   assert.equal(readFileSync(join(outDir, 'etc/claude-code/managed-settings.json'), 'utf8'), beforeSettings);
+});
+
+test('addon-builder CLI executes when invoked through a symlink (as in the container image)', () => {
+  const link = join(root, 'cli-symlink.mjs');
+  symlinkSync(CLI, link);
+  assert.throws(
+    () => execFileSync(process.execPath, [link], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }),
+    (err) => err.status === 1 && /missing required flag/.test(err.stderr),
+  );
 });

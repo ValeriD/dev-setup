@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Thin CLI adapter for the `addon-builder` OCI stage (ADR-0009).
 // Delegates all validation, git fetching, and rendering to skills/dev-container/scripts/addons/.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { DEFAULT_GIT_BASE, ManifestError, renderBuildAddons } from '../../skills/dev-container/scripts/addons/index.mjs';
@@ -59,7 +59,7 @@ export function runAddonBuilder(argv) {
   });
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   try {
     runAddonBuilder(process.argv.slice(2));
   } catch (err) {
