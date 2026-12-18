@@ -129,8 +129,13 @@ function layersImage() {
 
 /** Point a project at a local image by tag (a locally built image has no registry digest; validate reports that, the plans and status read it anyway). */
 function pinImage(p, image) {
-  const compose = join(p, '.devcontainer/docker-compose.yml');
-  const target = existsSync(compose) ? compose : join(p, '.devcontainer/devcontainer.json');
+  const candidates = [
+    join(p, '.devcontainer/Dockerfile'),
+    join(p, '.devcontainer/docker-compose.yml'),
+    join(p, '.devcontainer/devcontainer.json'),
+  ];
+  const target = candidates.find((f) => existsSync(f) && readFileSync(f, 'utf8').includes(IMAGE));
+  assert.ok(target, `expected ${IMAGE} in one of ${candidates.join(', ')}`);
   writeFileSync(target, readFileSync(target, 'utf8').replace(IMAGE, image));
 }
 
