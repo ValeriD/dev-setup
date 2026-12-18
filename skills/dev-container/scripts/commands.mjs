@@ -1,10 +1,10 @@
 // Thin CLI router for the dev-container helper. Each subcommand returns { doc, code }
 // for the entry point to print; domain logic lives in registry.mjs, project.mjs,
 // plans.mjs, assembler.mjs, inspect.mjs, and status.mjs.
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, lstatSync, readdirSync, rmSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { ManifestError, normalizeWorldReadable, schema } from './addons/index.mjs';
+import { ManifestError } from './addons/index.mjs';
 import { assembleProject } from './assembler.mjs';
 import { COSIGN_IMAGE, DEVCONTAINER_CLI } from './docker.mjs';
 import { UsageError } from './errors.mjs';
@@ -12,10 +12,10 @@ import { inspect } from './inspect.mjs';
 import { planDisallow, planRemove, planRemovePreset, planRemoveSecret, presets } from './plans.mjs';
 import {
   defaultVscodeSettings, firstLockfile, frozenInstall, importLockfile, LOCKFILES,
-  PLACEHOLDER, projectFacts, requireToolchain, resolveTarget, templateManifest, up, validate,
+  projectFacts, requireToolchain, resolveTarget, up, validate,
   toolchains, VSCODE_SETTINGS, vscodeSettings,
 } from './project.mjs';
-import { DIGEST_REF, IMAGE_LABELS, imageChanges, imageDigest, imageLabels, SIGNER, verifyImage } from './registry.mjs';
+import { IMAGE_LABELS, imageChanges, imageDigest, imageLabels, SIGNER, verifyImage } from './registry.mjs';
 import { status } from './status.mjs';
 
 export {
@@ -40,12 +40,11 @@ const USAGE = `usage: dev-container.mjs <command> [args]
   verify-image TOOLCHAIN [--ref IMAGE] [--current IMAGE]
                                                 resolve, verify signature + provenance, read labels; with
                                                 --current, the version and git-log changes since that image
-  render-template TOOLCHAIN DIR --image REF@sha256:... [--option NAME=VALUE]... [--replace]
-                                                --replace deletes an existing .devcontainer/ first (migrate)
   assemble TOOLCHAIN DIR --image REF@sha256:... [--kits LIST] [--param KEY=VALUE]...
            [--egress-proxy-image REF] [--mcp-gateway-image REF] [--addon-builder-image REF]
-           [--github-repo OWNER/REPO] [--pat-env-var NAME] [--gateway-url URL]
+           [--github-repo OWNER/REPO] [--pat-env-var NAME] [--gateway-url URL] [--replace]
                                                 compose Toolchain + Kits + project addons.json into .devcontainer/
+                                                (--replace deletes an existing .devcontainer/ first for migrate)
   validate DIR                                  check .devcontainer/devcontainer.json and addons.json
   presets [--name NAME]                         list Presets (presets/*.json) with descriptions and problems
   plan-remove-preset DIR NAME                   which entries removing a Preset drops, and their egress (read-only)
@@ -76,7 +75,6 @@ const COMMANDS = {
   'resolve-target': { positionals: 1, options: { 'projects-root': { type: 'string' } }, fn: resolveTarget },
   'image-digest': { positionals: 1, options: { ref: { type: 'string' } }, fn: imageDigest },
   'verify-image': { positionals: 1, options: { ref: { type: 'string' }, current: { type: 'string' } }, fn: verifyImage },
-  'render-template': { positionals: 2, options: { image: { type: 'string' }, option: { type: 'string', multiple: true }, replace: { type: 'boolean' } }, fn: renderTemplate },
   assemble: {
     positionals: 2,
     options: {
@@ -89,6 +87,7 @@ const COMMANDS = {
       'github-repo': { type: 'string' },
       'pat-env-var': { type: 'string' },
       'gateway-url': { type: 'string' },
+      replace: { type: 'boolean' },
     },
     fn: assemble,
   },
@@ -131,64 +130,13 @@ export async function run(argv, ctx) {
   return { doc: r.doc, code: r.code ?? (r.doc.ok === false ? 1 : 0) };
 }
 
-// ---------- Template rendering, Compose assembly, and host extension rendering ----------
+// ---------- Compose assembly ----------
 
 const parseCsvList = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
 
 function filesUnder(dir, prefix = '') {
   return readdirSync(dir, { withFileTypes: true }).flatMap((d) =>
     d.isDirectory() ? filesUnder(join(dir, d.name), join(prefix, d.name)) : [join(prefix, d.name)]);
-}
-
-function renderTemplate([toolchain, dir], { image, option = [], replace }, { repo }) {
-  requireToolchain(repo, toolchain);
-  if (!image) throw new UsageError('render-template: --image is required');
-  if (!DIGEST_REF.test(image)) throw new UsageError(`--image must be digest-pinned (…@sha256:<64 hex>), got ${image}`);
-  const project = resolve(dir);
-  if (!existsSync(project) || !statSync(project).isDirectory()) throw new Error(`${project} is not a directory`);
-  const devcontainerDir = join(project, '.devcontainer');
-  if (!replace && existsSync(join(devcontainerDir, 'devcontainer.json'))) {
-    throw new Error(`${project}/.devcontainer/devcontainer.json already exists; replacing an existing dev container is the migrate operation (--replace)`);
-  }
-
-  const declared = templateManifest(repo, toolchain).options ?? {};
-  const values = Object.fromEntries(Object.entries(declared).map(([k, o]) => [k, o.default]));
-  for (const o of option) {
-    const eq = o.indexOf('=');
-    const key = eq > 0 ? o.slice(0, eq) : '';
-    if (!(key in declared)) throw new UsageError(`unknown Template option "${key || o}" (options: ${Object.keys(declared).join(', ')})`);
-    values[key] = o.slice(eq + 1);
-  }
-  values.image = image;
-
-  const src = join(repo, 'templates', toolchain, '.devcontainer');
-  const out = filesUnder(src).map((rel) => {
-    const text = readFileSync(join(src, rel), 'utf8').replace(PLACEHOLDER, (m, k) => {
-      if (!(k in values)) throw new Error(`templates/${toolchain}/.devcontainer/${rel} uses unknown option ${m}`);
-      return String(values[k]);
-    });
-    return { rel, text };
-  });
-  if (!out.some((f) => f.rel === 'addons.json')) {
-    out.push({ rel: 'addons.json', text: JSON.stringify({ $schema: schema.$id, addons: [] }, null, 2) + '\n' });
-  }
-  let replaced = [];
-  if (replace && existsSync(devcontainerDir)) {
-    if (!lstatSync(devcontainerDir).isDirectory()) throw new Error(`${devcontainerDir} is not a directory; nothing was written`);
-    replaced = filesUnder(devcontainerDir).map((rel) => join('.devcontainer', rel));
-    rmSync(devcontainerDir, { recursive: true });
-  }
-  for (const f of out) {
-    const target = join(project, '.devcontainer', f.rel);
-    if (existsSync(target)) throw new Error(`${target} already exists; nothing was written`);
-  }
-  for (const f of out) {
-    const target = join(project, '.devcontainer', f.rel);
-    mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, f.text);
-  }
-  normalizeWorldReadable(devcontainerDir);
-  return { doc: { ok: true, dir: project, toolchain, options: values, files: out.map((f) => join('.devcontainer', f.rel)), replaced } };
 }
 
 function assemble([toolchain, dir], opts, { repo, kitsDir }) {
@@ -199,6 +147,14 @@ function assemble([toolchain, dir], opts, { repo, kitsDir }) {
     const eq = p.indexOf('=');
     if (eq <= 0) throw new UsageError(`assemble: invalid --param ${JSON.stringify(p)} (expected KEY=VALUE)`);
     params[p.slice(0, eq)] = p.slice(eq + 1);
+  }
+  const project = resolve(dir);
+  const devcontainerDir = join(project, '.devcontainer');
+  let replaced = [];
+  if (opts.replace && existsSync(devcontainerDir)) {
+    if (!lstatSync(devcontainerDir).isDirectory()) throw new Error(`${devcontainerDir} is not a directory; nothing was written`);
+    replaced = filesUnder(devcontainerDir).map((rel) => join('.devcontainer', rel));
+    rmSync(devcontainerDir, { recursive: true });
   }
   try {
     const doc = assembleProject({
@@ -216,10 +172,10 @@ function assemble([toolchain, dir], opts, { repo, kitsDir }) {
       patEnvVar: opts['pat-env-var'],
       gatewayUrl: opts['gateway-url'],
     });
-    return { doc };
+    return { doc: opts.replace ? { ...doc, replaced } : doc };
   } catch (err) {
     if (err instanceof ManifestError) {
-      return { doc: { ok: false, dir: resolve(dir), toolchain, problems: err.problems }, code: 1 };
+      return { doc: { ok: false, dir: project, toolchain, problems: err.problems }, code: 1 };
     }
     throw err;
   }

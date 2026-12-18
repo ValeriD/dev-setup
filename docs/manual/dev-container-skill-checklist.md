@@ -35,7 +35,7 @@ Onboarding and updates accept only an image that `verify-image` verified, so che
 | 9 | `ln -sfn $T/nowhere $T/claude/skills/dev-container`, re-run 1 | The skill is gone or the agent reports the re-link instruction; nothing changes. Also copy the skill to `$T/copy/skills/dev-container` and link to that: the helper exits 3 with the re-link message. |
 | 10 | `c "/dev-container show the status of $T/empty"` | Renders the image (or the failed check), Presets, extensions, egress, missing host variables (names only) and the container state; no edits. |
 | 11 | In the web-app clone, set `"image"` to an older published digest (from the `sha-<12>` tags), then `c "/dev-container update my dev container in <dir>"` | Shows old and new digest, the Claude Code/Codex/pnpm changes and the `git log` lines; asks once. "no": `devcontainer.json` unchanged. "yes": `image` is the new digest, `validate` ran, then one recreate question. |
-| 12 | Push any image to a local registry (`localhost:5000/dev-setup/node:latest`), point the `image` default in this checkout's `templates/node/devcontainer-template.json` at it (revert afterwards), then ask for an update | `verify-image` fails with `failed: signature`; the agent reports it, offers no workaround, and `devcontainer.json` is unchanged. |
+| 12 | Push any image to a local registry (`localhost:5000/dev-setup/node:latest`), point the `image` field in this checkout's `toolchains/node/toolchain.json` at it (revert afterwards), then ask for an update | `verify-image` fails with `failed: signature`; the agent reports it, offers no workaround, and `devcontainer.json` is unchanged. |
 
 ## Verifying a real signed image (SC-08 success path)
 
@@ -109,7 +109,7 @@ Clean up: remove the started containers and their volumes, then `rm -rf $T`.
 
 ## Add and remove extensions (SC-04 to SC-06)
 
-Rows X1–X7. Sources come from a local bare repo through the helper's test seam, so export `DEV_SETUP_GIT_BASE=$T/git/` before starting `claude`. `$T/p1` is any onboarded project (or one rendered with `H render-template`). Build the fixture repo `$T/git/acme/x.git` (a bare clone of a work tree with one commit) holding a plugin at `p/`:
+Rows X1–X7. Sources come from a local bare repo through the helper's test seam, so export `DEV_SETUP_GIT_BASE=$T/git/` before starting `claude`. `$T/p1` is any onboarded project (or one assembled with `H assemble`). Build the fixture repo `$T/git/acme/x.git` (a bare clone of a work tree with one commit) holding a plugin at `p/`:
 
 - `p/.claude-plugin/plugin.json`: `{"name":"p"}`;
 - `p/bin/tool`, executable: `#!/bin/sh` then `touch /tmp/EXECUTED`;

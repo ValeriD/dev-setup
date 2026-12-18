@@ -8,6 +8,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { makePinnedKitsDir } from '../../../../tests/kit-fixtures.mjs';
 
 const SCRIPTS = dirname(dirname(fileURLToPath(import.meta.url)));
 const SKILL = dirname(SCRIPTS);
@@ -15,17 +16,24 @@ const REPO = dirname(dirname(SKILL));
 const HELPER = join(SCRIPTS, 'dev-container.mjs');
 const DIGEST = 'sha256:' + 'a'.repeat(64);
 const IMAGE = `ghcr.io/valerid/dev-setup/node@${DIGEST}`;
+const PROXY_IMAGE = `ghcr.io/valerid/dev-setup/egress-proxy@${DIGEST}`;
+const BUILDER_IMAGE = `ghcr.io/valerid/dev-setup/addon-builder@${DIGEST}`;
+const ASSEMBLE_IMGS = ['--egress-proxy-image', PROXY_IMAGE, '--addon-builder-image', BUILDER_IMAGE];
 const root = mkdtempSync(join(tmpdir(), 'dc-helper-test-'));
 const home = join(root, 'home');
+const pinnedKits = makePinnedKitsDir(REPO);
 
 before(() => mkdirSync(home));
-after(() => rmSync(root, { recursive: true, force: true }));
+after(() => {
+  rmSync(pinnedKits, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true });
+});
 
 /** Run the helper (optionally through another path) with the temp HOME. */
 function h(args, { via = HELPER, env = {} } = {}) {
   const r = spawnSync('node', [via, ...args], {
     encoding: 'utf8',
-    env: { ...process.env, HOME: home, CLAUDE_CONFIG_DIR: '', ...env },
+    env: { ...process.env, HOME: home, CLAUDE_CONFIG_DIR: '', DEV_SETUP_KITS_DIR: pinnedKits, ...env },
   });
   let doc;
   try {
@@ -91,9 +99,9 @@ test('resolve-target: URL goes under the projects root, new names too, local fol
   assert.equal(h(['resolve-target', 'https://github.com/acme/web-app/tree/main']).code, 2, 'a page URL is not a clone URL');
 });
 
-test('render-template writes a .devcontainer that validate accepts', () => {
+test('assemble writes a .devcontainer that validate accepts', () => {
   const p = dir({ 'package.json': '{}' });
-  const r = h(['render-template', 'node', p, '--image', IMAGE, '--option', 'patEnvVar=MY_PAT']);
+  const r = h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS, '--pat-env-var', 'MY_PAT']);
   assert.equal(r.code, 0, r.err);
   assert.deepEqual(r.doc.files.sort(), [
     '.devcontainer/Dockerfile',
@@ -103,11 +111,8 @@ test('render-template writes a .devcontainer that validate accepts', () => {
     '.devcontainer/docker-compose.yml',
     '.devcontainer/egress-proxy.json',
   ]);
-  const dc = readFileSync(join(p, '.devcontainer/devcontainer.json'), 'utf8');
   const compose = readFileSync(join(p, '.devcontainer/docker-compose.yml'), 'utf8');
   assert.match(compose, /\$\{MY_PAT:-\}/);
-  assert.doesNotMatch(dc, /templateOption/);
-  assert.doesNotMatch(compose, /templateOption/);
   const mf = JSON.parse(readFileSync(join(p, '.devcontainer/addons.json'), 'utf8'));
   assert.deepEqual(mf.addons, []);
   assert.match(mf.$schema, /addons\.schema\.json$/);
@@ -116,35 +121,29 @@ test('render-template writes a .devcontainer that validate accepts', () => {
   assert.equal(v.code, 0, v.out);
   assert.deepEqual(v.doc.problems, []);
   assert.equal(v.doc.image, IMAGE);
-  assert.equal(v.doc.toolchain, 'node', 'the Variant is read from the image repository');
+  assert.equal(v.doc.toolchain, 'node', 'the Toolchain is read from the image repository');
 });
 
-test('render-template refuses a tag-only image, unknown options and an existing dev container, writing nothing', () => {
+test('assemble refuses a tag-only image, unknown options and unknown toolchain, writing nothing', () => {
   const p = dir();
-  assert.equal(h(['render-template', 'node', p, '--image', 'ghcr.io/valerid/dev-setup/node:latest']).code, 2);
-  assert.equal(h(['render-template', 'node', p, '--image', IMAGE, '--option', 'nope=1']).code, 2);
-  assert.equal(h(['render-template', 'bogus', p, '--image', IMAGE]).code, 2);
+  assert.equal(h(['assemble', 'node', p, '--image', 'ghcr.io/valerid/dev-setup/node:latest', ...ASSEMBLE_IMGS]).code, 1);
+  assert.equal(h(['assemble', 'node', p, '--image', IMAGE, '--nope']).code, 2);
+  assert.equal(h(['assemble', 'bogus', p, '--image', IMAGE, ...ASSEMBLE_IMGS]).code, 2);
   assert.deepEqual(snapshot(p), []);
-
-  const existing = dir({ '.devcontainer/devcontainer.json': '{"image":"x"}' });
-  const r = h(['render-template', 'node', existing, '--image', IMAGE]);
-  assert.equal(r.code, 1);
-  assert.match(r.doc.error, /migrate/);
-  assert.deepEqual(snapshot(existing), ['.devcontainer', '.devcontainer/devcontainer.json']);
 });
 
-test('render-template --replace swaps an existing .devcontainer/ for the Template and lists what it removed', () => {
+test('assemble --replace swaps an existing .devcontainer/ and lists what it removed', () => {
   const p = dir({
     'package.json': '{}',
     '.devcontainer/devcontainer.json': '{ "image": "mcr.microsoft.com/devcontainers/javascript-node" }',
     '.devcontainer/Dockerfile': 'FROM node:24\n',
     '.devcontainer/scripts/setup.sh': 'echo hi\n',
   });
-  // A failing render (unknown option) keeps the old dev container.
-  assert.equal(h(['render-template', 'node', p, '--image', IMAGE, '--option', 'nope=1', '--replace']).code, 2);
+  // A failing assemble (unknown option) keeps the old dev container.
+  assert.equal(h(['assemble', 'node', p, '--image', IMAGE, '--nope', '--replace']).code, 2);
   assert.ok(existsSync(join(p, '.devcontainer/Dockerfile')));
 
-  const r = h(['render-template', 'node', p, '--image', IMAGE, '--replace']);
+  const r = h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS, '--replace']);
   assert.equal(r.code, 0, r.err);
   assert.deepEqual(r.doc.replaced.sort(), ['.devcontainer/Dockerfile', '.devcontainer/devcontainer.json', '.devcontainer/scripts/setup.sh']);
   assert.deepEqual(snapshot(join(p, '.devcontainer')), [
@@ -220,7 +219,7 @@ test('first-lockfile refuses a project that already has a lockfile', () => {
 /** A dev-setups checkout whose presets/ the test controls; everything else links to this one. */
 function checkout(presetFiles) {
   const c = join(root, `checkout${n++}`);
-  for (const d of ['toolchains', 'templates', 'installer']) {
+  for (const d of ['toolchains', 'kits', 'addons']) {
     mkdirSync(c, { recursive: true });
     symlinkSync(join(REPO, d), join(c, d));
   }
@@ -282,7 +281,7 @@ test('this checkout has a presets/ directory whose Presets are all valid', () =>
 /** A rendered project whose manifest holds the given entries and egress. */
 function project(addons, egress, secrets) {
   const p = dir();
-  assert.equal(h(['render-template', 'node', p, '--image', IMAGE]).code, 0);
+  assert.equal(h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS]).code, 0);
   const file = join(p, '.devcontainer/addons.json');
   const mf = JSON.parse(readFileSync(file, 'utf8'));
   writeFileSync(file, JSON.stringify({ ...mf, addons, ...(egress ? { egress } : {}), ...(secrets ? { secrets } : {}) }, null, 2));
@@ -325,10 +324,10 @@ test('a domain allowed in the project manifest is reported by validate; a URL is
   assert.match(url.doc.problems.join(), /egress\/0 must match pattern/);
 });
 
-test('validate passes a named secret with a ${localEnv:} remoteEnv entry and keeps the Template comments', () => {
+test('validate passes a named secret with a ${localEnv:} remoteEnv entry and preserves existing remoteEnv keys', () => {
   const p = project([stdioMcp('search', ['FOO']), { ...remoteMcp('docs', 'docs.example.com'), bearerTokenEnv: 'DOCS_TOKEN' }]);
   const text = addRemoteEnv(p, ['"FOO": "${localEnv:FOO}"', '"DOCS_TOKEN": "${localEnv:MY_DOCS_TOKEN}"']);
-  assert.match(text, /\/\/ Git identity from the host\./);
+  assert.match(text, /"GIT_AUTHOR_NAME": "\$\{localEnv:GIT_AUTHOR_NAME\}"/);
   const r = h(['validate', p]);
   assert.equal(r.code, 0, r.out);
   assert.deepEqual(r.doc.secrets, [
@@ -445,7 +444,7 @@ test('a copy of the skill outside a dev-setups checkout exits with the re-link m
   const link = join(root, 'link-to-fake');
   symlinkSync(fake, link);
   const p = dir();
-  const r = h(['render-template', 'node', p, '--image', IMAGE], { via: join(link, 'scripts/dev-container.mjs') });
+  const r = h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS], { via: join(link, 'scripts/dev-container.mjs') });
   assert.equal(r.code, 3);
   assert.equal(r.doc.relink, true);
   assert.match(r.doc.message, /not inside a dev-setups checkout[\s\S]*ln -sfn/);

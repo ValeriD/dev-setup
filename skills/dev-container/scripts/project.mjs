@@ -29,7 +29,7 @@ export function listToolchains(repo) {
     .filter((d) => d.isDirectory() && existsSync(join(root, d.name, 'toolchain.json')))
     .map((d) => {
       const t = JSON.parse(readFileSync(join(root, d.name, 'toolchain.json'), 'utf8'));
-      return { name: d.name, description: t.description, detect: t.detect ?? [], template: existsSync(join(repo, 'templates', d.name, '.devcontainer')) };
+      return { name: d.name, description: t.description, image: t.image ?? null, detect: t.detect ?? [] };
     })
     .sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -48,12 +48,7 @@ export function toolchains(_, { dir }, { repo }) {
 export function requireToolchain(repo, name) {
   const t = listToolchains(repo).find((x) => x.name === name);
   if (!t) throw new UsageError(`unknown Toolchain "${name}" (known: ${listToolchains(repo).map((x) => x.name).join(', ')})`);
-  if (!t.template) throw new Error(`Toolchain "${name}" has no Template at templates/${name}/.devcontainer`);
   return t;
-}
-
-export function templateManifest(repo, toolchain) {
-  return JSON.parse(readFileSync(join(repo, 'templates', toolchain, 'devcontainer-template.json'), 'utf8'));
 }
 
 // ---------- Target resolution ----------
@@ -100,11 +95,11 @@ export function resolveTarget([target], opts) {
 
 // ---------- Validation ----------
 
-/** The Toolchain whose Template points at the same image repository, or null. */
+/** The Toolchain whose `toolchain.json` points at the same image repository, or null. */
 export function toolchainOfImage(repo, image) {
   if (typeof image !== 'string') return null;
   const want = repositoryOf(image);
-  return listToolchains(repo).find((t) => t.template && repositoryOf(templateManifest(repo, t.name).options?.image?.default ?? '') === want)?.name ?? null;
+  return listToolchains(repo).find((t) => t.image && repositoryOf(t.image) === want)?.name ?? null;
 }
 
 export function validate([dir], _, { repo }) {

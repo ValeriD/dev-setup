@@ -11,12 +11,17 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { makePinnedKitsDir } from '../../../../tests/kit-fixtures.mjs';
 
 const SCRIPTS = dirname(dirname(fileURLToPath(import.meta.url)));
 const REPO = dirname(dirname(dirname(SCRIPTS)));
 const HELPER = join(SCRIPTS, 'dev-container.mjs');
-const IMAGE = `ghcr.io/valerid/dev-setup/node@sha256:${'a'.repeat(64)}`;
+const DIGEST = `sha256:${'a'.repeat(64)}`;
+const IMAGE = `ghcr.io/valerid/dev-setup/node@${DIGEST}`;
+const PROXY_IMAGE = `ghcr.io/valerid/dev-setup/egress-proxy@${DIGEST}`;
+const BUILDER_IMAGE = `ghcr.io/valerid/dev-setup/addon-builder@${DIGEST}`;
 const root = mkdtempSync(join(tmpdir(), 'dc-inspect-test-'));
+const pinnedKits = makePinnedKitsDir(REPO);
 const gitBase = join(root, 'git');
 const MARKER = join(root, 'EXECUTED');
 const home = join(root, 'home');
@@ -134,6 +139,7 @@ before(async () => {
 
 after(() => {
   stub?.kill();
+  rmSync(pinnedKits, { recursive: true, force: true });
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -141,7 +147,7 @@ function h(...args) {
   const r = spawnSync('node', [HELPER, ...args], {
     encoding: 'utf8',
     env: {
-      ...process.env, HOME: home, CLAUDE_CONFIG_DIR: '', MARKER, DEV_SETUP_GIT_BASE: gitBase, TMPDIR: TMP,
+      ...process.env, HOME: home, CLAUDE_CONFIG_DIR: '', MARKER, DEV_SETUP_GIT_BASE: gitBase, DEV_SETUP_KITS_DIR: pinnedKits, TMPDIR: TMP,
       npm_config_registry: registry, npm_config_cache: join(root, 'npm-cache'), npm_config_update_notifier: 'false',
     },
   });
@@ -157,7 +163,7 @@ let n = 0;
 function project(addons = [], egress) {
   const p = join(root, `p${n++}`);
   mkdirSync(p);
-  assert.equal(h('render-template', 'node', p, '--image', IMAGE).code, 0);
+  assert.equal(h('assemble', 'node', p, '--image', IMAGE, '--egress-proxy-image', PROXY_IMAGE, '--addon-builder-image', BUILDER_IMAGE).code, 0);
   const file = join(p, '.devcontainer/addons.json');
   const mf = JSON.parse(readFileSync(file, 'utf8'));
   writeFileSync(file, JSON.stringify({ ...mf, addons, ...(egress ? { egress } : {}) }, null, 2));

@@ -22,8 +22,8 @@ Onboard step 2.
 
 ## 4. Replace the dev container
 
-1. `H image-digest <toolchain>`, and tell the user the digest is **unverified**, as in onboard step 3.
-2. `H render-template <toolchain> <path> --image <image> --replace` (plus `--option patEnvVar=<NAME>` as in onboard step 3). It deletes the old `.devcontainer/` and writes the Template's; `replaced` lists the deleted files. They stay in git history on the original branch.
+1. `H verify-image <toolchain>` (as in onboard step 3).
+2. `H assemble <toolchain> <path> --image <image> --replace` (plus `--pat-env-var <NAME>` / `--kits <list>` as in onboard step 3). It deletes the old `.devcontainer/` and writes the assembled files; `replaced` lists the deleted files. They stay in git history on the original branch.
 3. If the project root also has a `.devcontainer.json`, tell the user it is now unused and ask before deleting it.
 
 **Done when `H validate <path>` returns `ok: true`.** If it reports problems, show them and stop.

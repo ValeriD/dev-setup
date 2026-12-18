@@ -25,12 +25,12 @@ Run `H toolchains --dir <path>`.
 
 **Done when one Toolchain name is chosen.**
 
-## 3. Render the Template
+## 3. Assemble `.devcontainer/`
 
-1. `H verify-image <toolchain>` resolves the Toolchain's published image to a digest and verifies its signature and provenance. On `ok: false`, report `failed`, `error` and `detail`, and stop: nothing is rendered without a verified image. On success, `image` is the reference to use.
-2. `H render-template <toolchain> <path> --image <image>`. Add `--option patEnvVar=<NAME>` only if the user names a different host variable for their repository PAT.
+1. `H verify-image <toolchain>` resolves the Toolchain's published image to a digest and verifies its signature and provenance. On `ok: false`, report `failed`, `error` and `detail`, and stop: nothing is written without a verified image. On success, `image` is the reference to use.
+2. `H assemble <toolchain> <path> --image <image>`. Add `--pat-env-var <NAME>` only if the user names a different host variable for their repository PAT, and `--kits <list>` if they pick specific Kits.
 
-This writes `.devcontainer/devcontainer.json` and an empty Add-on Manifest `.devcontainer/addons.json`.
+This writes `.devcontainer/{Dockerfile,docker-compose.yml,devcontainer.json,addons.json,addons.resolved.json,egress-proxy.json}`.
 
 **Done when `H validate <path>` returns `ok: true`.** If it reports problems, show them and stop.
 

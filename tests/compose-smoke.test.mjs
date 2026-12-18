@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { run as runSkill } from '../skills/dev-container/scripts/commands.mjs';
+import { makePinnedKitsDir } from './kit-fixtures.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 const FAKE_PAT = 'ghp_REAL_SECRET_TEST_TOKEN_1234567890';
@@ -83,26 +84,42 @@ before(async () => {
   mkdirSync(join(projectDir, '.git/hooks'), { recursive: true });
   mkdirSync(join(projectDir, '.vscode'), { recursive: true });
 
-  // Render the real templates/node/ files (ADR-0009), then point Dockerfile FROM refs at local test builds.
-  const rendered = await runSkill(
-    [
-      'render-template', 'node', projectDir,
-      '--image', `ghcr.io/valerid/dev-setup/node@${DUMMY_DIGEST}`,
-      '--option', `egressProxyImage=${PROXY_IMAGE}`,
-      '--option', `addonBuilderImage=${EXT_BUILDER_IMAGE}`,
-      '--option', `claudeKitImage=${CLAUDE_KIT_IMAGE}`,
-      '--option', `codexKitImage=${CODEX_KIT_IMAGE}`,
-      '--option', 'githubRepo=ValeriD/demo-repo',
-    ],
-    { repo: REPO },
-  );
-  assert.equal(rendered.code, 0, JSON.stringify(rendered.doc));
+  // Assemble the real .devcontainer/ files (ADR-0009), then point Dockerfile/Compose refs at local test builds.
+  const DUMMY_PROXY_DIGEST = `ghcr.io/valerid/dev-setup/egress-proxy@sha256:${'b'.repeat(64)}`;
+  const DUMMY_BUILDER_DIGEST = `ghcr.io/valerid/dev-setup/addon-builder@sha256:${'d'.repeat(64)}`;
+  const pinnedKits = makePinnedKitsDir(REPO);
+  try {
+    const assembled = await runSkill(
+      [
+        'assemble', 'node', projectDir,
+        '--image', `ghcr.io/valerid/dev-setup/node@${DUMMY_DIGEST}`,
+        '--egress-proxy-image', DUMMY_PROXY_DIGEST,
+        '--addon-builder-image', DUMMY_BUILDER_DIGEST,
+        '--github-repo', 'ValeriD/demo-repo',
+      ],
+      { repo: REPO, kitsDir: pinnedKits },
+    );
+    assert.equal(assembled.code, 0, JSON.stringify(assembled.doc));
 
-  const dockerfilePath = join(projectDir, '.devcontainer/Dockerfile');
-  writeFileSync(
-    dockerfilePath,
-    readFileSync(dockerfilePath, 'utf8').replaceAll(`ghcr.io/valerid/dev-setup/node@${DUMMY_DIGEST}`, DEV_IMAGE),
-  );
+    const claudeOverlay = JSON.parse(readFileSync(join(pinnedKits, 'claude/kit.json'), 'utf8')).image;
+    const codexOverlay = JSON.parse(readFileSync(join(pinnedKits, 'codex/kit.json'), 'utf8')).image;
+    const dockerfilePath = join(projectDir, '.devcontainer/Dockerfile');
+    writeFileSync(
+      dockerfilePath,
+      readFileSync(dockerfilePath, 'utf8')
+        .replaceAll(`ghcr.io/valerid/dev-setup/node@${DUMMY_DIGEST}`, DEV_IMAGE)
+        .replaceAll(DUMMY_BUILDER_DIGEST, EXT_BUILDER_IMAGE)
+        .replaceAll(claudeOverlay, CLAUDE_KIT_IMAGE)
+        .replaceAll(codexOverlay, CODEX_KIT_IMAGE),
+    );
+    const composePath = join(projectDir, '.devcontainer/docker-compose.yml');
+    writeFileSync(
+      composePath,
+      readFileSync(composePath, 'utf8').replaceAll(DUMMY_PROXY_DIGEST, PROXY_IMAGE),
+    );
+  } finally {
+    rmSync(pinnedKits, { recursive: true, force: true });
+  }
 
   composeFile = join(projectDir, '.devcontainer/docker-compose.yml');
 

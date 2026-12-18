@@ -13,12 +13,18 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { makePinnedKitsDir } from '../../../../tests/kit-fixtures.mjs';
 
 const SCRIPTS = dirname(dirname(fileURLToPath(import.meta.url)));
 const SKILL = dirname(SCRIPTS);
 const REPO = dirname(dirname(SKILL));
-const IMAGE = `ghcr.io/valerid/dev-setup/node@sha256:${'a'.repeat(64)}`;
+const DIGEST = `sha256:${'a'.repeat(64)}`;
+const IMAGE = `ghcr.io/valerid/dev-setup/node@${DIGEST}`;
+const PROXY_IMAGE = `ghcr.io/valerid/dev-setup/egress-proxy@${DIGEST}`;
+const BUILDER_IMAGE = `ghcr.io/valerid/dev-setup/addon-builder@${DIGEST}`;
+const ASSEMBLE_IMGS = ['--egress-proxy-image', PROXY_IMAGE, '--addon-builder-image', BUILDER_IMAGE];
 const root = mkdtempSync(join(tmpdir(), 'dc-status-test-'));
+const pinnedKits = makePinnedKitsDir(REPO);
 const gitBase = join(root, 'git');
 const home = join(root, 'home');
 const SECRET_VALUE = 'do-not-print-me-0123456789';
@@ -63,16 +69,16 @@ before(async () => {
   c = checkout('checkout');
 });
 
-/** A checkout whose presets/ the tests control; everything else links to this one, or `templates` is a copy. */
+/** A checkout whose presets/ the tests control; everything else links to this one, or `toolchains` is a copy. */
 function checkout(name, { imageDefault } = {}) {
   const dir = join(root, name);
   mkdirSync(dir);
-  for (const d of ['toolchains', ...(imageDefault ? [] : ['templates'])]) symlinkSync(join(REPO, d), join(dir, d));
+  for (const d of ['kits', 'addons', ...(imageDefault ? [] : ['toolchains'])]) symlinkSync(join(REPO, d), join(dir, d));
   if (imageDefault) {
-    cpSync(join(REPO, 'templates'), join(dir, 'templates'), { recursive: true });
-    const f = join(dir, 'templates/node/devcontainer-template.json');
+    cpSync(join(REPO, 'toolchains'), join(dir, 'toolchains'), { recursive: true });
+    const f = join(dir, 'toolchains/node/toolchain.json');
     const t = JSON.parse(readFileSync(f, 'utf8'));
-    t.options.image.default = imageDefault;
+    t.image = imageDefault;
     writeFileSync(f, JSON.stringify(t));
   }
   cpSync(SKILL, join(dir, 'skills/dev-container'), { recursive: true });
@@ -83,6 +89,7 @@ function checkout(name, { imageDefault } = {}) {
 after(() => {
   stub?.kill();
   if (fixtureImage) spawnSync('docker', ['rmi', '-f', fixtureImage], { stdio: 'ignore' });
+  rmSync(pinnedKits, { recursive: true, force: true });
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -90,7 +97,7 @@ function h(args, env = {}, via = c) {
   const r = spawnSync('node', [via.helper, ...args], {
     encoding: 'utf8',
     env: {
-      ...process.env, HOME: home, CLAUDE_CONFIG_DIR: '', DEV_SETUP_GIT_BASE: gitBase, GIT_AUTHOR_NAME: '', GIT_AUTHOR_EMAIL: '',
+      ...process.env, HOME: home, CLAUDE_CONFIG_DIR: '', DEV_SETUP_GIT_BASE: gitBase, DEV_SETUP_KITS_DIR: pinnedKits, GIT_AUTHOR_NAME: '', GIT_AUTHOR_EMAIL: '',
       DEV_SETUP_GITHUB_PAT: '', MY_PAT: '',
       npm_config_registry: registry, npm_config_cache: join(root, 'npm-cache'), npm_config_update_notifier: 'false', ...env,
     },
@@ -145,7 +152,7 @@ let n = 0;
 function project(addons, egress, remoteEnv = {}, image = IMAGE) {
   const p = join(root, `p${n++}`);
   mkdirSync(p);
-  assert.equal(h(['render-template', 'node', p, '--image', image]).code, 0);
+  assert.equal(h(['assemble', 'node', p, '--image', image, ...ASSEMBLE_IMGS]).code, 0);
   const mf = join(p, '.devcontainer/addons.json');
   writeFileSync(mf, JSON.stringify({ ...JSON.parse(readFileSync(mf, 'utf8')), addons, ...(egress ? { egress } : {}) }, null, 2));
   const dc = join(p, '.devcontainer/devcontainer.json');
@@ -211,7 +218,7 @@ test('status reports Pinned Ref ages, egress, and unset host env names without p
 test('status notes an unset PAT host variable by name, never its value, and only when devcontainer.json passes one', () => {
   const p = join(root, `p${n++}`);
   mkdirSync(p);
-  assert.equal(h(['render-template', 'node', p, '--image', IMAGE, '--option', 'patEnvVar=MY_PAT']).code, 0);
+  assert.equal(h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS, '--pat-env-var', 'MY_PAT']).code, 0);
 
   const unset = h(['status', p, '--skip-image-check']);
   assert.equal(unset.code, 0, unset.log);

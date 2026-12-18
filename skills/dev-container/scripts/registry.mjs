@@ -2,7 +2,7 @@
 // verification, image label inspection, and image-relevant git-log diffing.
 import { spawnSync } from 'node:child_process';
 import { cosign, imagetools, pullCosignError, tail } from './docker.mjs';
-import { requireToolchain, templateManifest } from './project.mjs';
+import { requireToolchain } from './project.mjs';
 
 export const DIGEST_REF = /@sha256:[0-9a-f]{64}$/;
 
@@ -29,11 +29,11 @@ export function repositoryOf(ref) {
   return colon > slash ? noDigest.slice(0, colon) : noDigest;
 }
 
-/** The Toolchain image the Template points at, or `ref`. */
+/** The Toolchain image declared in toolchains/<name>/toolchain.json, or `ref`. */
 export function variantSource(repo, toolchain, ref) {
-  requireToolchain(repo, toolchain);
-  const source = ref ?? templateManifest(repo, toolchain).options?.image?.default;
-  if (!source) throw new Error(`templates/${toolchain} has no default image option`);
+  const t = requireToolchain(repo, toolchain);
+  const source = ref ?? t.image;
+  if (!source) throw new Error(`toolchains/${toolchain}/toolchain.json has no "image" field`);
   return source;
 }
 

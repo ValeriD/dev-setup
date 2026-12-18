@@ -89,7 +89,7 @@ export function assembleProject({
     throw new ManifestError([`unknown Toolchain "${toolchain}"`]);
   }
 
-  // Read Template defaults for sidecar/builder images, patEnvVar, githubRepo, and remoteUser when not explicitly passed
+  // Resolve defaults for sidecar/builder images, patEnvVar, githubRepo, and remoteUser when not explicitly passed
   const tplManifestPath = join(repo, 'templates', toolchain, 'devcontainer-template.json');
   const tplOptions = existsSync(tplManifestPath)
     ? (JSON.parse(readFileSync(tplManifestPath, 'utf8')).options ?? {})

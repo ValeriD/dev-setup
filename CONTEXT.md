@@ -30,10 +30,6 @@ _Avoid_: Template, profile, starter pack
 A project that develops inside an assembled Dev Container configured from this catalogue.
 _Avoid_: Client project, downstream repo
 
-**Template**:
-A pre-assembled default Dev Container scaffold packaged for registry discovery, rather than a separate composition layer.
-_Avoid_: Starter, boilerplate
-
 ### Dev Container & Boundary
 
 **Dev Container**:

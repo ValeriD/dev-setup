@@ -18,7 +18,7 @@ Inside the Dev Container:
 - **Secrets:** only their names are written down. You set the values on your host; the Egress Proxy injects them at the network boundary.
 - **Logins:** your Claude and Codex logins survive a rebuild, and each project has its own.
 
-Terms such as Toolchain, Kit, Kit Image, Agent Add-on, Template, and Preset are defined in [`CONTEXT.md`](CONTEXT.md). Why things work the way they do is recorded in [`docs/adr/`](docs/adr/).
+Terms such as Toolchain, Kit, Kit Image, Agent Add-on, and Preset are defined in [`CONTEXT.md`](CONTEXT.md). Why things work the way they do is recorded in [`docs/adr/`](docs/adr/).
 
 ## Use it in a project
 
@@ -43,7 +43,7 @@ It never commits. The skill finds this repository through the symlink, so if you
 ### By hand
 
 ```sh
-npx -y @devcontainers/cli@0.89.0 templates apply -w . -t ghcr.io/valerid/dev-setup/templates/node
+node /path/to/dev-setups/skills/dev-container/scripts/dev-container.mjs assemble node . --image ghcr.io/valerid/dev-setup/node@sha256:<digest>
 npx -y @devcontainers/cli@0.89.0 up --workspace-folder .
 ```
 
@@ -60,7 +60,7 @@ VS Code's "Reopen in Container" works too, but VS Code passes more of the host i
 | `npm run test:unit` | Tier 1 unit & contract tests (pins, Renovate, CI changes, Kits, assembler, Add-on library, `egress-proxy`, `mcp-gateway`) | Node 24, Go |
 | `npm run test:skill` | the skill's helper scripts and Agent Add-on library | Node 24 |
 | `npm run test:mcp-gateway` | the isolated MCP Gateway sidecar | Node 24 |
-| `npm test` | full acceptance & smoke suites: build, Template, hardening, Kits, Agent Add-ons | Docker, about 4 min |
+| `npm test` | full acceptance & smoke suites: build, hardening, Kits, Agent Add-ons | Docker, about 4 min |
 
 `npm test` deletes only the Docker containers, images and volumes it created. `DEV_SETUP_TEST_KEEP=1` keeps them so you can debug. Logins, VS Code and the skill's conversations are checked by hand: [`docs/manual/`](docs/manual/).
 
@@ -95,5 +95,5 @@ The skill runs a stricter version of this check before it writes any digest to a
 
 ### One-time setup still open
 
-1. Make the GHCR packages `dev-setup/node`, `dev-setup/templates/node` and `dev-setup/templates` public. Until then, nobody can pull them without logging in.
+1. Make the GHCR packages `dev-setup/node`, `dev-setup/egress-proxy`, `dev-setup/mcp-gateway`, `dev-setup/addon-builder`, and `dev-setup/kits/*` public. Until then, nobody can pull them without logging in.
 2. Install the [Renovate app](https://github.com/apps/renovate) on this repository only.

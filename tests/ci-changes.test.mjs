@@ -165,9 +165,8 @@ test('check-kit-image.sh builds all kits on PR without publishing them on main',
   assert.equal(r.run_smoke, 'false');
 });
 
-test('smoke tests, templates, and runtime scripts run smoke without publishing images', () => {
+test('smoke tests and runtime scripts run smoke without publishing images', () => {
   for (const file of [
-    'templates/node/.devcontainer/docker-compose.yml',
     'tests/compose-smoke.test.mjs',
     'skills/dev-container/scripts/assembler.mjs',
     '.github/workflows/ci.yml',

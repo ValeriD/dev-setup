@@ -220,7 +220,7 @@ else
       scripts/check-kit-image.sh)
         all_kit_checks=true
         ;;
-      templates/*|tests/*-smoke.test.mjs|tests/lib.mjs|tests/kit-fixtures.mjs|skills/dev-container/scripts/*.mjs|skills/dev-container/scripts/test/status.test.mjs|.github/workflows/ci.yml|.github/actions/*)
+      tests/*-smoke.test.mjs|tests/lib.mjs|tests/kit-fixtures.mjs|skills/dev-container/scripts/*.mjs|skills/dev-container/scripts/test/status.test.mjs|.github/workflows/ci.yml|.github/actions/*)
         run_smoke=true
         ;;
     esac

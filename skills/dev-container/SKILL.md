@@ -5,11 +5,11 @@ description: Wire a project to a hardened dev-setups Dev Container from the host
 
 # dev-container
 
-You run on the host and change a **Consuming Project**'s `.devcontainer/` so it develops inside a published **Toolchain** with composable **Kits** and **Agent Add-ons**. Speak in the `CONTEXT.md` terms of the dev-setups repository: Dev Container, Toolchain, Kit, Kit Image, Agent Add-on, Add-on Manifest, Add-on Layer, Add-on Builder, Template, Preset, Pinned Ref, Egress Allowlist, Egress Proxy, Secret, Environment Variable, Protected Paths, Consuming Project.
+You run on the host and change a **Consuming Project**'s `.devcontainer/` so it develops inside a published **Toolchain** with composable **Kits** and **Agent Add-ons**. Speak in the `CONTEXT.md` terms of the dev-setups repository: Dev Container, Toolchain, Kit, Kit Image, Agent Add-on, Add-on Manifest, Add-on Layer, Add-on Builder, Preset, Pinned Ref, Egress Allowlist, Egress Proxy, Secret, Environment Variable, Protected Paths, Consuming Project.
 
 ## The helper
 
-`H` means `node <this skill's base directory>/scripts/dev-container.mjs`. It prints one JSON document; a non-zero exit is a failure to report, never to work around. Every exact step goes through `H`: Toolchain detection, Template rendering, Kit assembly, validation, image verification, container start. `H --help` lists the subcommands.
+`H` means `node <this skill's base directory>/scripts/dev-container.mjs`. It prints one JSON document; a non-zero exit is a failure to report, never to work around. Every exact step goes through `H`: Toolchain detection, Kit assembly, validation, image verification, container start. `H --help` lists the subcommands.
 
 Run `H check` first, every time:
 
