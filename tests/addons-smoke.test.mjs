@@ -5,7 +5,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -66,6 +66,7 @@ before(async () => {
   }
 
   rootDir = mkdtempSync(join(tmpdir(), 'dev-setup-hostext-'));
+  chmodSync(rootDir, 0o755); // allow container `node` (UID 1000) to traverse under CI runner (UID 1001)
   const gitBase = join(rootDir, 'git');
   const work = join(rootDir, 'work/ext');
   for (const [rel, body] of Object.entries({
@@ -87,6 +88,7 @@ before(async () => {
 
   projectDir = join(rootDir, 'project');
   mkdirSync(join(projectDir, '.git/hooks'), { recursive: true });
+  chmodSync(projectDir, 0o777); // CI runner is UID 1001 while container `node` is UID 1000
   mkdirSync(join(projectDir, '.vscode'), { recursive: true });
   must('git', ['init', '-q'], { cwd: projectDir });
 

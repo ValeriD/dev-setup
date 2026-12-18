@@ -11,7 +11,7 @@
 // Playwright browser image.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -80,6 +80,7 @@ before(() => {
   }
 
   projectDir = mkdtempSync(join(tmpdir(), 'dev-setup-refkits-smoke-'));
+  chmodSync(projectDir, 0o777); // CI runner is UID 1001 while container `node` is UID 1000
   must('git', ['init', '-q'], { cwd: projectDir });
   mkdirSync(join(projectDir, '.git/hooks'), { recursive: true });
   mkdirSync(join(projectDir, '.vscode'), { recursive: true });

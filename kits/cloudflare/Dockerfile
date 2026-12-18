@@ -27,7 +27,6 @@ RUN mkdir -p /rootfs/usr/local/bin /rootfs/opt/dev-setup/kits/cloudflare \
  && printf '#!/bin/sh\nexec node /opt/dev-setup/kits/cloudflare/node_modules/.bin/wrangler "$@"\n' \
     > /rootfs/usr/local/bin/wrangler \
  && chmod 0755 /rootfs/usr/local/bin/wrangler \
- && find /rootfs/opt/dev-setup/kits/cloudflare/node_modules -type f \( -path '*/@esbuild/*/bin/esbuild' -o -path '*/@cloudflare/workerd-*/bin/workerd' \) -exec chmod 0755 {} + \
  && chmod -R u=rwX,go=rX /rootfs \
  && find /rootfs -type f \( -perm -4000 -o -perm -2000 \) -exec chmod a-s {} +
 
