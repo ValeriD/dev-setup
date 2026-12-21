@@ -15,7 +15,7 @@ import {
   projectFacts, requireToolchain, resolveTarget, up, validate,
   toolchains, VSCODE_SETTINGS, vscodeSettings,
 } from './project.mjs';
-import { IMAGE_LABELS, imageChanges, imageDigest, imageLabels, SIGNER, verifyImage } from './registry.mjs';
+import { IMAGE_LABELS, imageChanges, imageDigest, imageLabels, SIGNER, verifyImage, verifySignedImage } from './registry.mjs';
 import { status } from './status.mjs';
 
 export {
@@ -171,6 +171,7 @@ function assemble([toolchain, dir], opts, { repo, kitsDir }) {
       githubRepo: opts['github-repo'],
       patEnvVar: opts['pat-env-var'],
       gatewayUrl: opts['gateway-url'],
+      resolveImage: verifySignedImage,
     });
     return { doc: opts.replace ? { ...doc, replaced } : doc };
   } catch (err) {

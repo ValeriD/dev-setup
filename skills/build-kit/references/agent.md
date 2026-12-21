@@ -16,7 +16,7 @@ Follow the shared `FROM scratch` Kit Image contract, staging prefixes, and setui
    - Ship a POSIX `#!/bin/sh` full-autonomy wrapper at `/usr/local/bin/<name>-yolo` (`0755`) alongside `/usr/local/bin/<name>` (`0755`) and the default policy at `/etc/dev-setup/kits/<name>/<policy-file>` (`0644`).
 
 3. **Renovate**:
-   - Add a `customManagers` entry in [renovate.json](../../../renovate.json) tracking `ARG VERSION` in `Dockerfile` and `"version"` in `kit.json`, and add the upstream package to the `automerge: false` Agent CLI `packageRules` if applicable.
+   - Add a `customManagers` entry in [renovate.json](../../../renovate.json) tracking `ARG VERSION` in `Dockerfile`, `"version"` in `kit.json`, and the `"image"` tag in `kit.json`, and add the upstream package to the `automerge: false` Agent CLI `packageRules` if applicable.
 
 4. **Required Tier 2 non-Node smoke check**:
    - After `scripts/check-kit-image.sh` passes, verify the standalone binary runs with zero Node.js installed by layering the temporary Kit Image onto `debian:bookworm-slim` (matching [tests/agent-kits-smoke.test.mjs](../../../tests/agent-kits-smoke.test.mjs)) and executing `<name> --version` plus checking `/usr/local/bin/<name>-yolo` and `policyPath`. Clean up only the temporary image(s).

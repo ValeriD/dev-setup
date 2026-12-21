@@ -11,7 +11,8 @@
       "managerFilePatterns": ["/^catalog/kits/claude/Dockerfile$/", "/^catalog/kits/claude/kit\\.json$/"],
       "matchStrings": [
         "ARG VERSION=(?<currentValue>\\S+)",
-        "\"type\"\\s*:\\s*\"agent\",\\s*\\n\\s*\"version\"\\s*:\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+        "\"type\"\\s*:\\s*\"agent\",\\s*\\n\\s*\"version\"\\s*:\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\"",
+        "\"image\"\\s*:\\s*\"ghcr\\.io/valerid/dev-setup/kits/claude:(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
       ],
       "datasourceTemplate": "npm",
       "depNameTemplate": "@anthropic-ai/claude-code"
@@ -22,7 +23,8 @@
       "managerFilePatterns": ["/^catalog/kits/codex/Dockerfile$/", "/^catalog/kits/codex/kit\\.json$/"],
       "matchStrings": [
         "ARG VERSION=(?<currentValue>\\S+)",
-        "\"type\"\\s*:\\s*\"agent\",\\s*\\n\\s*\"version\"\\s*:\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+        "\"type\"\\s*:\\s*\"agent\",\\s*\\n\\s*\"version\"\\s*:\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\"",
+        "\"image\"\\s*:\\s*\"ghcr\\.io/valerid/dev-setup/kits/codex:(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
       ],
       "datasourceTemplate": "npm",
       "depNameTemplate": "@openai/codex"
@@ -33,19 +35,11 @@
       "managerFilePatterns": ["/^catalog/kits/cloudflare/Dockerfile$/", "/^catalog/kits/cloudflare/kit\\.json$/"],
       "matchStrings": [
         "ARG VERSION=(?<currentValue>\\S+)",
-        "\"type\"\\s*:\\s*\"cli\",\\s*\\n\\s*\"version\"\\s*:\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+        "\"type\"\\s*:\\s*\"cli\",\\s*\\n\\s*\"version\"\\s*:\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\"",
+        "\"image\"\\s*:\\s*\"ghcr\\.io/valerid/dev-setup/kits/cloudflare:(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
       ],
       "datasourceTemplate": "npm",
       "depNameTemplate": "wrangler"
-    },
-    {
-      "description": "Kit Image digests in catalog/kits/*/kit.json",
-      "customType": "regex",
-      "managerFilePatterns": ["/^catalog/kits/(?!_)[^/]+/kit\\.json$/"],
-      "matchStrings": [
-        "\"image\"\\s*:\\s*\"(?<depName>ghcr\\.io/valerid/dev-setup/kits/[a-z0-9-]+):(?<currentValue>[^@\\s\"]+)@(?<currentDigest>sha256:[0-9a-f]{64})\""
-      ],
-      "datasourceTemplate": "docker"
     },
     {
       "description": "pnpm version pinned as a Dockerfile ARG",

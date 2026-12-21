@@ -4,7 +4,7 @@
   "type": "cli",
   "version": "1.0.0",
   "description": "Template CLI tool Kit Image with optional Toolchain restriction and proxy-injected secret",
-  "image": "ghcr.io/valerid/dev-setup/kits/my-cli:1.0.0@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "image": "ghcr.io/valerid/dev-setup/kits/my-cli:1.0.0",
   "requiresToolchain": [
     "node"
   ],

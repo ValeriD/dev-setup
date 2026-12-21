@@ -4,7 +4,7 @@
   "type": "agent",
   "version": "1.0.0",
   "description": "Template AI Agent CLI, wrapper, default managed policy, login volume, and egress domains",
-  "image": "ghcr.io/valerid/dev-setup/kits/my-agent:1.0.0@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "image": "ghcr.io/valerid/dev-setup/kits/my-agent:1.0.0",
   "loginVolume": {
     "name": "my-agent-login",
     "target": ".my-agent"

@@ -4,7 +4,7 @@
   "type": "agent",
   "version": "2.1.310",
   "description": "Claude Code CLI, claude-yolo wrapper, managed policy, login volume, and Anthropic egress domains",
-  "image": "ghcr.io/valerid/dev-setup/kits/claude:2.1.310@sha256:797b4f009932994c58f43b09311cee1b95e588af959aae3c8a7e08f3f1709e65",
+  "image": "ghcr.io/valerid/dev-setup/kits/claude:2.1.310",
   "loginVolume": {
     "name": "claude-login",
     "target": ".claude"

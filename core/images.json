@@ -1,5 +1,5 @@
 {
-  "egressProxy": "ghcr.io/valerid/dev-setup/egress-proxy@sha256:39cfaa77a5ab6044a261ecfe2f4bf3e9d76f23c8670f7d90ef9a9c487eb1c881",
-  "mcpGateway": "ghcr.io/valerid/dev-setup/mcp-gateway@sha256:2a22b610d2674a26602b13586a73415a0dfe7ad0f0b04c5afa77d0286b889ad1",
-  "addonBuilder": "ghcr.io/valerid/dev-setup/addon-builder@sha256:958278be423c7109d3c8b6560222c73afb1d8eb0ad3d765e4885fd89b775d8de"
+  "egressProxy": "ghcr.io/valerid/dev-setup/egress-proxy:latest",
+  "mcpGateway": "ghcr.io/valerid/dev-setup/mcp-gateway:latest",
+  "addonBuilder": "ghcr.io/valerid/dev-setup/addon-builder:latest"
 }

@@ -64,9 +64,9 @@ Once approved, read [catalog/kits/README.md](../../catalog/kits/README.md) and *
 
 Then execute in order:
 
-1. **Scaffold** from `catalog/kits/_template/<type>/` into `catalog/kits/<name>/`. Fix `"$schema": "../kit.schema.json"` and keep the placeholder `@sha256:0000...` digest for new Kit Images (`release.yml` syncs the real digest on `main`).
+1. **Scaffold** from `catalog/kits/_template/<type>/` into `catalog/kits/<name>/`. Fix `"$schema": "../kit.schema.json"` and set `"image": "ghcr.io/valerid/dev-setup/kits/<name>:<version>"` for Kit Images (exact `@sha256:...` digests are resolved and `cosign`-verified at `assemble` time).
 2. **Implement** `kit.json`, `Dockerfile` (if applicable), and any wrappers/policy files. Document why each `egress[]` domain, `secrets[]` route, or local credential choice exists in `kit.json` `notes[]`.
-3. **Wire Renovate** in [renovate.json](../../renovate.json) for any `ARG VERSION` (or `ARG PNPM_VERSION`) in `Dockerfile` (`kit.json` Kit Image digests are already matched automatically).
+3. **Wire Renovate** in [renovate.json](../../renovate.json) for any `ARG VERSION` (matching `Dockerfile`, `kit.json` `"version"`, and `kit.json` `"image"` tag) or `ARG PNPM_VERSION` in `Dockerfile`.
 4. **Add & run Tier 1 tests**:
    - [tests/kits-contract.test.mjs](../../tests/kits-contract.test.mjs) automatically validates every Kit in `catalog/kits/` via `listKits()` (schema + `validateKit`, `EXACT_SEMVER`, `Dockerfile` `FROM scratch` + `ARG VERSION === kit.version`, and `assembleProject` using `makePinnedKitsDir`).
    - Add Kit-specific tests for custom params, secret routes, wrappers, or MCP gateway wiring: assert **invariants** (`EXACT_SEMVER`, `ARG VERSION === kit.version`, secrets absent from `dev` and `allowDomains` — avoid hardcoding literal version strings that break on Renovate bumps) and pass `kitsDir: makePinnedKitsDir(REPO)` from [tests/kit-fixtures.mjs](../../tests/kit-fixtures.mjs) when calling `assembleProject()`.

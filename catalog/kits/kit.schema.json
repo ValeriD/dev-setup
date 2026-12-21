@@ -35,7 +35,7 @@
       "type": "string",
       "minLength": 1,
       "pattern": "^[^\\s]+$",
-      "description": "Published FROM scratch Kit Image ref (ghcr.io/valerid/dev-setup/kits/<name>:<ver>@sha256:...)."
+      "description": "Published FROM scratch Kit Image ref (ghcr.io/valerid/dev-setup/kits/<name>:<ver>, resolved and cosign-verified to @sha256:... at assemble time)."
     },
     "loginVolume": {
       "type": "object",

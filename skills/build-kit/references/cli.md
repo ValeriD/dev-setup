@@ -19,5 +19,5 @@ Follow the shared `FROM scratch` Kit Image contract, staging prefixes, setuid-st
      - Expose the minimal POSIX wrapper at `/rootfs/usr/local/bin/<tool>` as shown in [catalog/kits/README.md](../../../catalog/kits/README.md).
 
 3. **Renovate**:
-   - Add a `customManagers` entry in [renovate.json](../../../renovate.json) tracking `ARG VERSION` in `Dockerfile` and `"version"` in `kit.json`.
+   - Add a `customManagers` entry in [renovate.json](../../../renovate.json) tracking `ARG VERSION` in `Dockerfile`, `"version"` in `kit.json`, and the `"image"` tag in `kit.json`.
    - If the `Dockerfile` declares `ARG PNPM_VERSION`, add `/^catalog/kits/<name>/Dockerfile$/` to the existing `pnpm version pinned as a Dockerfile ARG` manager in [renovate.json](../../../renovate.json).
