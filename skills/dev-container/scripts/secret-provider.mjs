@@ -103,3 +103,36 @@ export function resolveBinding({ configText, projectPath, originSlug, configPath
   }
   return { binding };
 }
+
+/**
+ * Pure: the text of secrets.json with `fields` bound to this project, or { error } (nothing to write).
+ * The key is the project's existing entry (path first, then origin slug, matched as resolveBinding does),
+ * else the origin slug, else the canonical path. Other entries are kept as they are. Only the binding
+ * fields the provider knows are accepted, and the result must validate and resolve for this project.
+ */
+export function withBinding({ configText, projectPath, originSlug, fields, configPath = 'secrets.json' }) {
+  let doc = { version: CONFIG_VERSION, projects: {} };
+  if (configText !== null && configText !== undefined) {
+    try { doc = JSON.parse(configText); } catch (e) { return { error: `${configPath}: not valid JSON (${e.message}); nothing was written` }; }
+    const bad = validateConfig(doc);
+    if (bad) return { error: `${configPath}: ${bad}; nothing was written` };
+  }
+  const provider = PROVIDERS[fields.provider];
+  if (!provider) return { error: `unknown provider "${fields.provider}" (known: ${Object.keys(PROVIDERS).join(', ')})` };
+  const binding = Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined));
+  for (const k of Object.keys(binding)) {
+    if (!provider.fields.includes(k)) return { error: `provider "${provider.name}" takes no "${k}"` };
+  }
+  const projects = { ...(doc.projects ?? {}) };
+  const slug = originSlug?.toLowerCase();
+  const key = (projectPath in projects && projectPath)
+    || (slug && Object.keys(projects).find((k) => k.toLowerCase() === slug))
+    || originSlug
+    || projectPath;
+  projects[key] = binding;
+  const next = { ...doc, projects };
+  const text = `${JSON.stringify(next, null, 2)}\n`;
+  const resolved = resolveBinding({ configText: text, projectPath, originSlug, configPath });
+  if (resolved.error) return { error: `${resolved.error}; nothing was written` };
+  return { text, key, binding: resolved.binding };
+}

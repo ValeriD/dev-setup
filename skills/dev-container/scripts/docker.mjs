@@ -1,10 +1,10 @@
 // Unified Docker, devcontainer CLI, and cosign subprocess adapter for the skill helper.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PROVIDERS, resolveBinding, spawnArgv } from './secret-provider.mjs';
+import { PROVIDERS, resolveBinding, spawnArgv, withBinding } from './secret-provider.mjs';
 
 /** Same pin as CI (CLI_VERSION) and README.md. */
 export const DEVCONTAINER_CLI = '@devcontainers/cli@0.89.0';
@@ -32,13 +32,16 @@ function originSlug(project) {
 
 const providers = new Map();
 
+/** `${XDG_CONFIG_HOME:-~/.config}/dev-setups/secrets.json`: host-only, non-secret bindings. */
+const secretsConfigPath = () => join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'dev-setups', 'secrets.json');
+
 /**
  * The project's resolved Secret Provider (config read and check() run once per helper invocation).
  * Returns { provider, binding } or { error, hint } (fail closed: never falls back to `env`).
  */
 export function providerFor(project) {
   if (providers.has(project)) return providers.get(project);
-  const configPath = join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'dev-setups', 'secrets.json');
+  const configPath = secretsConfigPath();
   const configText = existsSync(configPath) ? readFileSync(configPath, 'utf8') : null;
   const resolved = resolveBinding({ configText, projectPath: existsSync(project) ? realpathSync(project) : project, originSlug: configText ? originSlug(project) : null, configPath });
   let result;
@@ -53,6 +56,31 @@ export function providerFor(project) {
   }
   providers.set(project, result);
   return result;
+}
+
+/**
+ * `H bind-secrets`: writes the project's binding into secrets.json (atomically, keeping every other
+ * entry), then runs the provider's check(). Returns { key, config, binding, provider: { name, ok, hint? } }
+ * or { error } when nothing was written. Only non-secret binding fields are ever written or returned.
+ */
+export function bindSecrets(project, fields) {
+  const configPath = secretsConfigPath();
+  const projectPath = realpathSync(project);
+  const r = withBinding({
+    configText: existsSync(configPath) ? readFileSync(configPath, 'utf8') : null,
+    projectPath, originSlug: originSlug(projectPath), fields, configPath,
+  });
+  if (r.error) return { error: r.error, config: configPath };
+  mkdirSync(dirname(configPath), { recursive: true });
+  const tmp = `${configPath}.${process.pid}.tmp`;
+  writeFileSync(tmp, r.text);
+  renameSync(tmp, configPath);
+  providers.delete(project);
+  const resolved = providerFor(project);
+  const provider = resolved.error
+    ? { name: resolved.name ?? r.binding.provider, ok: false, hint: resolved.hint }
+    : { name: resolved.provider.name, ok: true };
+  return { key: r.key, config: configPath, binding: r.binding, provider };
 }
 
 const HELPER = join(dirname(fileURLToPath(import.meta.url)), 'dev-container.mjs');

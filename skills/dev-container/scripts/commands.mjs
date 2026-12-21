@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { ManifestError } from './addons/index.mjs';
 import { assembleProject } from './assembler.mjs';
-import { COSIGN_IMAGE, DEVCONTAINER_CLI, ENV_NAME } from './docker.mjs';
+import { bindSecrets, COSIGN_IMAGE, DEVCONTAINER_CLI, ENV_NAME } from './docker.mjs';
 import { UsageError } from './errors.mjs';
 import { inspect } from './inspect.mjs';
 import { planDisallow, planRemove, planRemovePreset, planRemoveSecret, presets } from './plans.mjs';
@@ -64,6 +64,10 @@ const USAGE = `usage: dev-container.mjs <command> [args]
                                                 Toolchain read from the pinned image, never run or pulled), unset host env
                                                 names, pending recreate; --domain: whether D is already allowed (read-only)
   vscode-settings [--settings FILE]             check the host VS Code settings ADR 0003 relies on
+  bind-secrets DIR --provider P [--project-id ID] [--env E] [--path P] [--domain URL]
+                                                bind the project to a Secret Provider in the host's
+                                                ~/.config/dev-setups/secrets.json (non-secret fields only),
+                                                then check the provider can be used (names only, no values)
   env-presence --names A,B                      internal: booleans for which of these variables are set in this process
   up DIR [--recreate]                           start (or recreate) the project's container
   first-lockfile DIR                            create the first pnpm lockfile inside the container
@@ -109,12 +113,31 @@ const COMMANDS = {
   'plan-remove-secret': { positionals: 2, options: {}, fn: planRemoveSecret },
   status: { positionals: 1, options: { 'skip-image-check': { type: 'boolean' }, domain: { type: 'string' } }, fn: status },
   'vscode-settings': { positionals: 0, options: { settings: { type: 'string' } }, fn: vscodeSettings },
+  'bind-secrets': {
+    positionals: 1,
+    options: { provider: { type: 'string' }, 'project-id': { type: 'string' }, env: { type: 'string' }, path: { type: 'string' }, domain: { type: 'string' } },
+    fn: bindSecretsCommand,
+  },
   'env-presence': { positionals: 0, options: { names: { type: 'string' } }, fn: envPresence },
   up: { positionals: 1, options: { recreate: { type: 'boolean' } }, fn: (a, o, ctx) => withWarnings(up(a, o, ctx), a[0]) },
   'first-lockfile': { positionals: 1, options: {}, fn: firstLockfile },
   'import-lockfile': { positionals: 1, options: {}, fn: importLockfile },
   'frozen-install': { positionals: 1, options: {}, fn: frozenInstall },
 };
+
+/** Writes the project's Secret Provider binding, then reports the provider's check(); ok only when both succeed. */
+function bindSecretsCommand([dir], opts) {
+  if (!opts.provider) throw new UsageError('bind-secrets: --provider is required');
+  const project = resolve(dir);
+  if (!existsSync(project)) throw new UsageError(`bind-secrets: ${project} does not exist`);
+  const r = bindSecrets(project, {
+    provider: opts.provider, projectId: opts['project-id'], env: opts.env, path: opts.path, domain: opts.domain,
+  });
+  if (r.error) return { doc: { ok: false, dir: project, written: false, ...r }, code: 1 };
+  const doc = { ok: r.provider.ok, dir: project, written: true, ...r };
+  if (!r.provider.ok) doc.error = `the binding was written, but secret provider "${r.provider.name}" is not usable`;
+  return { doc };
+}
 
 /** Internal: prints `{ NAME: true|false }` from this process's own environment, never a value. `H status` and `H up` re-run it under the Secret Provider. */
 function envPresence(_, { names }) {

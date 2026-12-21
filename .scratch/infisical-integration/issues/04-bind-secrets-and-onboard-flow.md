@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved
 Type: task
 Model: Opus
 Blocked by: 01, 02
@@ -26,15 +26,15 @@ Onboarding a project on a host with a Secret Provider binds it in one step, veri
 
 ## Acceptance Criteria
 
-- [ ] `bind-secrets` covered by Tier 1 tests:
-  - [ ] slug key;
-  - [ ] path key;
-  - [ ] preserves other entries;
-  - [ ] rejects invalid fields;
-  - [ ] returns the `check()` result.
-- [ ] The onboard reference covers the three steps above. Missing names warn; only a failed `check()` blocks.
-- [ ] `references/secret-providers.md` exists and is linked from the three references.
-- [ ] No skill text asks for, reads, or prints a secret value.
+- [x] `bind-secrets` covered by Tier 1 tests:
+  - [x] slug key;
+  - [x] path key;
+  - [x] preserves other entries;
+  - [x] rejects invalid fields;
+  - [x] returns the `check()` result.
+- [x] The onboard reference covers the three steps above. Missing names warn; only a failed `check()` blocks.
+- [x] `references/secret-providers.md` exists and is linked from the three references.
+- [x] No skill text asks for, reads, or prints a secret value.
 
 ## Testing
 
@@ -44,3 +44,11 @@ Plug into the existing test setup; don't alter it. Add no new test files, helper
 - For the slug key, use a git fixture repo with an `origin` remote. For the `check()` result, use the fake `infisical` pattern from ticket 01.
 - Skill text has no automated test. Check it against `/writing-for-agents`.
 - Run only `node --test skills/dev-container/scripts/test/helper.test.mjs`.
+
+## Comments
+
+Built. `withBinding` in `secret-provider.mjs` (pure: validates with 01's `validateConfig`/`resolveBinding`, rejects fields the provider does not take, keeps other entries) and `bindSecrets` in `docker.mjs` (reads/writes `secrets.json` atomically via temp file + rename, creates the directory, then re-runs `providerFor`, i.e. `check()`). `H bind-secrets` in `commands.mjs` returns `{ ok, written, key, config, binding, provider: { name, ok, hint? } }`; `ok: false, written: true` means the binding was written but `check()` failed (the binding stays so `H up` fails closed until the user fixes login, and a rerun replaces it). Key choice: the project's existing entry (path, then slug, case-insensitive), else the `origin` slug, else the canonical path, so a rebind never leaves a stale entry that wins resolution.
+
+Skill text: new `references/secret-providers.md`; `onboard.md` step 3b (after Presets, so the Kit Secrets are known; detects a non-`env` `default.provider` by reading `secrets.json`, which holds no values) and fail-closed notes in steps 5 and 6; links from `status.md` and `egress-and-secrets.md`. `ARCHITECTURE.md` notes `bind-secrets` as the only subcommand writing outside the project.
+
+Tests: four in `helper.test.mjs` (slug key with a git `origin` fixture, path key + preserved entries + rebind, invalid fields leave the file untouched, failed `check()` with hint); `providerRig` now also returns its `xdg`. Spawn guard unchanged. Not run: real Infisical, container suites. Code review skipped on instruction.
