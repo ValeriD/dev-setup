@@ -15,7 +15,7 @@ Every `kit.json` requires `"name"`, `"type"`, `"version"` (exact semver), and `"
 | `service` | `sidecar` | `image`, `requiresToolchain`, `params`, `devEnv`, `egress`, `secrets`, `addons`, `notes` | Isolated Compose sidecar on `internal-net` (e.g. `playwright`, `postgres`, `redis`) |
 
 Field highlights:
-- **`image`**: Digest-pinned OCI Kit Image ref `ghcr.io/valerid/dev-setup/kits/<name>:<version>@sha256:<64 hex>`.
+- **`image`**: Published OCI Kit Image ref `ghcr.io/valerid/dev-setup/kits/<name>:<version>` (resolved and `cosign`-verified to `@sha256:<64 hex>` when assembling a Consuming Project).
 - **`loginVolume`**: `{ "name": "<vol>", "target": ".<dir>" }` — mounted at `/home/<toolchainUser>/<target>`.
 - **`policyPath`**: Absolute path strictly under `/etc/dev-setup/kits/<name>/`.
 - **`requiresToolchain`**: Non-empty array of compatible Toolchain names (e.g. `["node"]` for JS-only CLIs). Assembly fails closed on mismatch.

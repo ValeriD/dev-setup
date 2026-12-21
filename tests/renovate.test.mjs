@@ -43,19 +43,10 @@ test('regex managers match Dockerfile ARG pins across variants, Agent Kit overla
     const dfHits = run(m, read(kitDockerfile));
     const jsonHits = run(m, read(kitJson));
     assert.equal(dfHits.length, 1, `${kitDockerfile} must have exactly 1 version match for ${dep}`);
-    assert.equal(jsonHits.length, 1, `${kitJson} must have exactly 1 top-level version match for ${dep} (never nested extension versions)`);
+    assert.equal(jsonHits.length, 2, `${kitJson} must match top-level version and Kit Image tag for ${dep} (never nested addon versions)`);
     assert.match(dfHits[0].currentValue, /^\d+\.\d+\.\d+$/);
-    assert.equal(dfHits[0].currentValue, jsonHits[0].currentValue, `${kitDockerfile} and ${kitJson} versions must match`);
-  }
-
-  const overlayMgr = config.customManagers.find((x) => x.datasourceTemplate === 'docker' && patternMatches(x, 'catalog/kits/claude/kit.json'));
-  assert.ok(overlayMgr, 'Kit overlay docker digest manager should cover catalog/kits/*/kit.json');
-  assert.ok(!patternMatches(overlayMgr, 'catalog/kits/_template/agent/kit.json'), 'overlay manager should ignore _template');
-  for (const kitName of ['claude', 'codex', 'cloudflare']) {
-    const [hit] = run(overlayMgr, read(`catalog/kits/${kitName}/kit.json`));
-    assert.ok(hit, `overlay digest hit for ${kitName}`);
-    assert.equal(hit.depName, `ghcr.io/valerid/dev-setup/kits/${kitName}`);
-    assert.match(hit.currentDigest, /^sha256:[0-9a-f]{64}$/);
+    assert.equal(dfHits[0].currentValue, jsonHits[0].currentValue, `${kitDockerfile} and ${kitJson} version must match`);
+    assert.equal(dfHits[0].currentValue, jsonHits[1].currentValue, `${kitDockerfile} and ${kitJson} image tag must match`);
   }
 
   assert.doesNotMatch(nodeDocker, /CLAUDE_CODE_VERSION|CODEX_VERSION|AGENT_KITS/, 'catalog/toolchains/node/Dockerfile must stay pure (no baked-in Agents)');

@@ -65,7 +65,7 @@ test('catalog/kits/cloudflare/kit.json validates as a typed cli Kit with require
   assert.equal(kit.name, 'cloudflare');
   assert.equal(kit.type, 'cli');
   assert.match(kit.version, EXACT_SEMVER);
-  assert.ok(kit.image.startsWith(`ghcr.io/valerid/dev-setup/kits/cloudflare:${kit.version}@sha256:`));
+  assert.equal(kit.image, `ghcr.io/valerid/dev-setup/kits/cloudflare:${kit.version}`);
   assert.deepEqual(kit.requiresToolchain, ['node']);
   assert.deepEqual(kit.egress, []);
   assert.deepEqual(kit.secrets, [

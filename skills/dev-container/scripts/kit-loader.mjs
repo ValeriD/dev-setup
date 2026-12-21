@@ -38,7 +38,7 @@ const KIT_NAME_RE = /^[a-z0-9][a-z0-9-]*$/;
 const DOMAIN_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
 const EXACT_VERSION_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/;
 const GITHUB_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const OVERLAY_REF_RE = /^ghcr\.io\/valerid\/dev-setup\/kits\/[a-z0-9-]+:[^@\s]+@sha256:[0-9a-f]{64}$/;
+const OVERLAY_REF_RE = /^ghcr\.io\/valerid\/dev-setup\/kits\/[a-z0-9-]+:[^@\s]+(@sha256:[0-9a-f]{64})?$/;
 const PARAM_PLACEHOLDER_RE = /\$\{param:([a-zA-Z][a-zA-Z0-9_-]*)\}/g;
 const RESERVED_SERVICES = new Set(['dev', 'egress-proxy', 'mcp-gateway']);
 const RESERVED_ROUTE_IDS = new Set(['healthz', 'status']);
@@ -162,14 +162,14 @@ export function validateKit(kit, label = '', { allowLocalImage = false } = {}) {
     }
   }
 
-  // Kit Image digest pinning (relaxed only when allowLocalImage is explicitly enabled)
+  // Kit Image ref validation (relaxed only when allowLocalImage is explicitly enabled)
   if (typeof kit.image === 'string' && !allowLocalImage) {
     if (!OVERLAY_REF_RE.test(kit.image)) {
-      problems.push(`image ${JSON.stringify(kit.image)} must be a digest-pinned ghcr.io/valerid/dev-setup/kits/<name>:<version>@sha256:<64 hex> reference`);
+      problems.push(`image ${JSON.stringify(kit.image)} must be a ghcr.io/valerid/dev-setup/kits/<name>:<version>[@sha256:<64 hex>] reference`);
     } else if (typeof kit.name === 'string' && typeof kit.version === 'string') {
-      const expectedPrefix = `ghcr.io/valerid/dev-setup/kits/${kit.name}:${kit.version}@sha256:`;
-      if (!kit.image.startsWith(expectedPrefix)) {
-        problems.push(`image ${JSON.stringify(kit.image)} must match kit name and version (${expectedPrefix}<64 hex>)`);
+      const expectedBase = `ghcr.io/valerid/dev-setup/kits/${kit.name}:${kit.version}`;
+      if (kit.image !== expectedBase && !kit.image.startsWith(`${expectedBase}@sha256:`)) {
+        problems.push(`image ${JSON.stringify(kit.image)} must match kit name and version (${expectedBase}[@sha256:<64 hex>])`);
       }
     }
   }

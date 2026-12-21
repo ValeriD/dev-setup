@@ -76,37 +76,56 @@ export function imageLabels(image) {
 }
 
 /**
- * Fails closed: any resolve error, missing tool, missing or foreign signature,
- * or missing provenance is `ok: false`. There is deliberately no option to skip a check.
+ * Resolve a tag or digest reference and verify its keyless cosign signature and
+ * SLSA provenance attestation from this repository's release workflow on main.
+ * Fails closed on any error.
  */
-export function verifyImage([variant], { ref, current }, { repo }) {
-  const source = variantSource(repo, variant, ref);
-  const fail = (failed, error, extra = {}) => ({ doc: { ok: false, verified: false, variant, ref: source, failed, error, ...extra } });
+export function verifySignedImage(source) {
+  const fail = (failed, error, extra = {}) => ({ ok: false, verified: false, ref: source, failed, error, ...extra });
 
   const resolved = resolveDigest(source);
   if (resolved.error) return fail('resolve', resolved.error);
-  const { digest, image } = resolved;
+  const { digest, image: digestImage } = resolved;
   const pullError = pullCosignError();
-  if (pullError) return fail('cosign', pullError, { image });
+  if (pullError) return fail('cosign', pullError, { image: digestImage });
 
-  const sig = cosign(['verify', image, ...SIGNER_ARGS, '--output', 'json']);
+  const sig = cosign(['verify', digestImage, ...SIGNER_ARGS, '--output', 'json']);
   let payloads = [];
   try {
     payloads = JSON.parse(sig.out);
   } catch { /* no JSON: treated as no signature */ }
   if (sig.code !== 0 || !Array.isArray(payloads) || !payloads.length) {
-    return fail('signature', `${image} has no valid signature from this repository's release workflow`, { image, detail: tail(sig.err, 5) });
+    return fail('signature', `${digestImage} has no valid signature from this repository's release workflow`, { image: digestImage, detail: tail(sig.err, 5) });
   }
   if (!payloads.every((p) => p?.critical?.image?.['docker-manifest-digest'] === digest)) {
-    return fail('signature', `the signature does not cover ${digest}`, { image });
+    return fail('signature', `the signature does not cover ${digest}`, { image: digestImage });
   }
-  const prov = cosign(['verify-attestation', '--type', 'slsaprovenance1', image, ...SIGNER_ARGS]);
+  const prov = cosign(['verify-attestation', '--type', 'slsaprovenance1', digestImage, ...SIGNER_ARGS]);
   if (prov.code !== 0 || !prov.out.trim()) {
-    return fail('provenance', `${image} has no valid SLSA provenance attestation from this repository's release workflow`, { image, detail: tail(prov.err, 5) });
+    return fail('provenance', `${digestImage} has no valid SLSA provenance attestation from this repository's release workflow`, { image: digestImage, detail: tail(prov.err, 5) });
   }
 
+  // Preserve concrete non-:latest version tags (e.g. kits/claude:2.1.310@sha256:...) for readability.
+  const noDigest = source.replace(/@.*$/, '');
+  const slash = noDigest.lastIndexOf('/');
+  const colon = noDigest.lastIndexOf(':');
+  const tag = colon > slash ? noDigest.slice(colon + 1) : '';
+  const pinnedImage = tag && tag !== 'latest' ? `${noDigest}@${digest}` : digestImage;
+  return { ok: true, verified: true, ref: source, image: pinnedImage, digest, signer: SIGNER };
+}
+
+/**
+ * Fails closed: any resolve error, missing tool, missing or foreign signature,
+ * or missing provenance is `ok: false`. There is deliberately no option to skip a check.
+ */
+export function verifyImage([variant], { ref, current }, { repo }) {
+  const source = variantSource(repo, variant, ref);
+  const v = verifySignedImage(source);
+  if (!v.ok) return { doc: { ...v, variant } };
+  const { digest, image } = v;
+
   const labels = imageLabels(image);
-  if (labels.error) return fail('labels', labels.error, { image });
+  if (labels.error) return { doc: { ok: false, verified: false, variant, ref: source, failed: 'labels', error: labels.error, image } };
   const doc = { ok: true, verified: true, variant, ref: source, image, digest, ...labels, signer: SIGNER };
   if (current) {
     const cur = DIGEST_REF.test(current) ? { image: current, digest: current.split('@').pop() } : resolveDigest(current);

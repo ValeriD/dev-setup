@@ -1,7 +1,7 @@
-// Test-only helper: copies real repo catalog/kits/ into a temp directory with non-zero
-// fixture digests so unit and offline smoke tests exercise strict fail-closed
-// assembleProject() without any production relaxation flag.
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+// Test-only helper: copies real repo catalog/kits/ into a temp directory and pins
+// each Kit's `image` tag to a deterministic fixture digest so offline unit and
+// smoke tests exercise strict fail-closed assembleProject() without GHCR/cosign.
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -15,8 +15,11 @@ export function makePinnedKitsDir(repo, digest = FIXTURE_OVERLAY_DIGEST) {
     if (!entry.isDirectory() || entry.name.startsWith('_')) continue;
     const kitFile = join(dir, entry.name, 'kit.json');
     if (!existsSync(kitFile)) continue;
-    const raw = readFileSync(kitFile, 'utf8');
-    writeFileSync(kitFile, raw.replaceAll('sha256:' + '0'.repeat(64), digest));
+    const parsed = JSON.parse(readFileSync(kitFile, 'utf8'));
+    if (typeof parsed.image === 'string') {
+      parsed.image = `${parsed.image.replace(/@sha256:[0-9a-f]{64}$/, '')}@${digest}`;
+      writeFileSync(kitFile, `${JSON.stringify(parsed, null, 2)}\n`);
+    }
   }
   return dir;
 }

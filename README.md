@@ -66,6 +66,16 @@ VS Code's "Reopen in Container" works too, but VS Code passes more of the host i
 
 Work is tracked as tickets in `.scratch/<feature>/issues/`. The code layout is in [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
+### Authoring a new Kit (`/build-kit`)
+
+Install the Kit authoring skill from this checkout (zero extra dependencies):
+
+```sh
+ln -s "$PWD/skills/build-kit" ~/.claude/skills/build-kit
+```
+
+Run `/build-kit` inside this repository to research a target tool/service, review the proposed Kit manifest and `INV-1`–`INV-9` check, scaffold `catalog/kits/<name>/`, wire Renovate and tests, and verify with `scripts/check-pins.sh` and `scripts/check-kit-image.sh`.
+
 ## How releases work
 
 GitHub Actions splits PR verification (`.github/workflows/ci.yml`, read-only) from `main` publishing (`.github/workflows/release.yml`), running only the jobs a change needs:
@@ -73,7 +83,7 @@ GitHub Actions splits PR verification (`.github/workflows/ci.yml`, read-only) fr
 | Change | What runs |
 |---|---|
 | Docs, `catalog/presets/*`, `renovate.json`, or Tier-1 unit tests | `unit` only (~30s, zero Docker) |
-| Single `catalog/kits/<name>/*` | builds and checks only that Kit Image on PR; publishes + opens digest-sync PR on `main` |
+| Single `catalog/kits/<name>/*` | builds and checks only that Kit Image on PR; publishes + signs on `main` |
 | Smoke tests or runtime skill scripts | `unit` + Docker `smoke` suites (nothing published) |
 | Toolchain / `core/*` inputs, or manual `workflow_dispatch` | PRs run `unit` + `build-images` + `smoke`; merges to `main` go straight to `publish` (build from cache, push, cosign sign, SBOM + SLSA attest); `workflow_dispatch` runs everything |
 

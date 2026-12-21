@@ -85,9 +85,10 @@ test('catalog/kits/claude and catalog/kits/codex are FROM scratch overlays, lega
     assert.equal(kit.name, name);
     assert.equal(kit.type, 'agent');
     assert.match(kit.version, /^\d+\.\d+\.\d+$/);
-    assert.ok(
-      kit.image.startsWith(`ghcr.io/valerid/dev-setup/kits/${name}:${kit.version}@sha256:`),
-      `catalog/kits/${name}/kit.json overlay must be digest-pinned for ${name}:${kit.version}`,
+    assert.equal(
+      kit.image,
+      `ghcr.io/valerid/dev-setup/kits/${name}:${kit.version}`,
+      `catalog/kits/${name}/kit.json image must match ${name}:${kit.version}`,
     );
 
     const kitDockerfile = readFileSync(join(kitDir, 'Dockerfile'), 'utf8');

@@ -1,0 +1,80 @@
+{
+  "$schema": "https://raw.githubusercontent.com/ValeriD/dev-setup/main/skills/dev-container/scripts/addons/addons.schema.json",
+  "description": "Frontend development: browser testing, architecture, design, Cloudflare and security-audit skills.",
+  "addons": [
+    {
+      "kind": "plugin",
+      "agents": [
+        "claude"
+      ],
+      "source": {
+        "github": "pbakaus/impeccable",
+        "path": ".",
+        "sha": "5e745ace7e151feb2a93d360d0281fe39448b857"
+      },
+      "egress": [
+        "github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com"
+      ]
+    },
+    {
+      "kind": "skill",
+      "agents": [
+        "claude",
+        "codex"
+      ],
+      "source": {
+        "github": "microsoft/playwright-cli",
+        "path": "skills/playwright-cli",
+        "sha": "b1a5903c5b633b8c9f843ad7b629c2a78437040c"
+      },
+      "egress": [
+        "cdn.playwright.dev",
+        "playwright.download.prss.microsoft.com",
+        "storage.googleapis.com"
+      ]
+    },
+    {
+      "kind": "skill",
+      "agents": [
+        "codex"
+      ],
+      "source": {
+        "github": "pbakaus/impeccable",
+        "path": ".agents/skills/impeccable",
+        "sha": "5af4319c4e7a7ee3e5e2b9fe899bcfb21c6190cb"
+      },
+      "egress": [
+        "impeccable.style",
+        "raw.githubusercontent.com"
+      ]
+    },
+    {
+      "kind": "plugin",
+      "agents": [
+        "claude"
+      ],
+      "source": {
+        "github": "cloudflare/skills",
+        "path": ".",
+        "sha": "1f2cd0a19588e2c6197c91dd7c71729df1fb6156"
+      },
+      "egress": [
+        "mcp.cloudflare.com"
+      ]
+    },
+    {
+      "kind": "skill",
+      "agents": [
+        "claude",
+        "codex"
+      ],
+      "source": {
+        "github": "cloudflare/security-audit-skill",
+        "path": "skills/security-audit",
+        "sha": "c1c8a8c1471069fb0e188eeaff69b8e8db6564a8"
+      }
+    }
+  ]
+}

@@ -77,6 +77,7 @@ export function assembleProject({
   kits = [],
   params = {},
   gatewayUrl = DEFAULT_MCP_GATEWAY_URL,
+  resolveImage,
 }) {
   const project = resolve(projectDir);
   if (!existsSync(project) || !statSync(project).isDirectory()) {
@@ -100,18 +101,26 @@ export function assembleProject({
     const m = readFileSync(toolchainDcPath, 'utf8').match(/"remoteUser"\s*:\s*"([^"]+)"/);
     if (m) toolchainUser = m[1];
   }
-  const resolvedProxyImage = requireDigestRef(
-    egressProxyImage ?? coreImages.egressProxy,
-    '--egress-proxy-image',
-  );
-  const resolvedGatewayImage = mcpGatewayImage ?? coreImages.mcpGateway;
-  if (mcpGatewayImage !== undefined) {
-    requireDigestRef(mcpGatewayImage, '--mcp-gateway-image');
-  }
-  const resolvedAddonBuilderImage = requireDigestRef(
-    addonBuilderImage ?? coreImages.addonBuilder,
-    '--addon-builder-image',
-  );
+  const resolveCatalogImage = (ref, flagName, suffix = '') => {
+    if (typeof ref === 'string' && !DIGEST_REF.test(ref) && typeof resolveImage === 'function') {
+      const r = resolveImage(ref);
+      if (!r || (typeof r === 'object' && !r.ok)) {
+        throw new ManifestError([`${flagName}: failed to resolve/verify ${JSON.stringify(ref)}: ${r?.error ?? 'unknown error'}`]);
+      }
+      return requireDigestRef(typeof r === 'string' ? r : r.image, flagName, suffix);
+    }
+    return requireDigestRef(ref, flagName, suffix);
+  };
+
+  const resolvedProxyImage = egressProxyImage !== undefined
+    ? requireDigestRef(egressProxyImage, '--egress-proxy-image')
+    : resolveCatalogImage(coreImages.egressProxy, '--egress-proxy-image');
+  const resolvedGatewayImage = mcpGatewayImage !== undefined
+    ? requireDigestRef(mcpGatewayImage, '--mcp-gateway-image')
+    : coreImages.mcpGateway;
+  const resolvedAddonBuilderImage = addonBuilderImage !== undefined
+    ? requireDigestRef(addonBuilderImage, '--addon-builder-image')
+    : resolveCatalogImage(coreImages.addonBuilder, '--addon-builder-image');
   const resolvedPatEnvVar = patEnvVar ?? PAT_ENV;
   const resolvedGithubRepo = githubRepo ?? 'owner/repo';
 
@@ -178,10 +187,12 @@ export function assembleProject({
   });
 
   if (plan.hasGateway) {
-    requireDigestRef(plan.mcpGatewayImage, '--mcp-gateway-image', ' when stdio MCP servers are declared');
+    plan.mcpGatewayImage = mcpGatewayImage !== undefined
+      ? requireDigestRef(plan.mcpGatewayImage, '--mcp-gateway-image', ' when stdio MCP servers are declared')
+      : resolveCatalogImage(plan.mcpGatewayImage, '--mcp-gateway-image', ' when stdio MCP servers are declared');
   }
   for (const kitImg of plan.kitImages) {
-    requireDigestRef(kitImg.image, `kit "${kitImg.name}" image`);
+    kitImg.image = resolveCatalogImage(kitImg.image, `kit "${kitImg.name}" image`);
   }
 
   // Prepare .devcontainer/ and atomically write declarative ADR-0009 files

@@ -189,9 +189,9 @@ test('validateKit enforces discriminated agent/cli/service rules, overlay pinnin
     assert.ok(errs.some((p) => expected.test(p)), `${label}: expected ${expected}, got ${errs.join('\n')}`);
   }
 
-  // Unpinned overlay rejected by default, allowed with allowLocalImage; mismatched overlay name/version rejected
+  // Foreign/unscoped overlay rejected by default, allowed with allowLocalImage; mismatched overlay name/version rejected
   const localCli = { name: 'local-cli', type: 'cli', version: '1.0.0', description: 'local', image: 'local/my-cli:dev' };
-  assert.ok(validateKit(localCli).some((p) => /digest-pinned/i.test(p)));
+  assert.ok(validateKit(localCli).some((p) => /ghcr\.io\/valerid\/dev-setup\/kits/i.test(p)));
   assert.deepEqual(validateKit(localCli, '', { allowLocalImage: true }), []);
   const mismatchedOverlay = validateKit({ name: 'c', type: 'cli', version: '2.0.0', description: 'c', image: overlayFor('c', '1.0.0') });
   assert.ok(mismatchedOverlay.some((p) => /must match kit name and version/i.test(p)), mismatchedOverlay.join('\n'));
@@ -698,12 +698,48 @@ test('assembleProject omits mcp-gateway when zero stdio MCPs exist, adds Kits cl
     /mcp-gateway-image.*digest-pinned/i,
   );
   assert.throws(
-    () => assembleProject({ ...common, addonBuilderImage: undefined, kits: [] }),
+    () => assembleProject({ ...common, addonBuilderImage: 'ghcr.io/valerid/dev-setup/addon-builder:latest', kits: [] }),
     /addon-builder-image.*digest-pinned/i,
   );
   assert.throws(
     () => assembleProject({ ...common, addonBuilderImage: `ghcr.io/valerid/dev-setup/addon-builder@sha256:${'0'.repeat(64)}`, kits: [] }),
     /addon-builder-image.*digest-pinned/i,
+  );
+
+  // Tagged core/images.json and catalog/kits/*/kit.json refs resolve via resolveImage and fail closed on resolver error
+  const resolveProj = mkdtempSync(join(root, 'resolve-proj-'));
+  const resolvedCalls = [];
+  const resolvedRes = assembleProject({
+    repo: REPO,
+    toolchain: 'node',
+    projectDir: resolveProj,
+    image: DEV_IMAGE,
+    githubRepo: 'ValeriD/demo-app',
+    kits: ['claude'],
+    resolveImage: (ref) => {
+      resolvedCalls.push(ref);
+      const base = ref.replace(/:latest$/, '');
+      return { ok: true, image: `${base}@sha256:${'e'.repeat(64)}` };
+    },
+  });
+  assert.equal(resolvedRes.ok, true);
+  assert.ok(resolvedCalls.some((r) => r.includes('egress-proxy:latest')));
+  assert.ok(resolvedCalls.some((r) => r.includes('addon-builder:latest')));
+  assert.ok(resolvedCalls.some((r) => r.includes('kits/claude:')));
+  assert.match(readFileSync(join(resolveProj, '.devcontainer/Dockerfile'), 'utf8'), /kits\/claude:[^@\s]+@sha256:e{64}/);
+
+  assert.throws(
+    () =>
+      assembleProject({
+        repo: REPO,
+        toolchain: 'node',
+        projectDir: resolveProj,
+        image: DEV_IMAGE,
+        githubRepo: 'ValeriD/demo-app',
+        kits: ['claude'],
+        resolveImage: () => ({ ok: false, error: 'cosign signature missing' }),
+      }),
+    /cosign signature missing/,
   );
 });
 
@@ -828,10 +864,18 @@ test('renderDevDockerfile and compose-render emit conditional git_pat secrets an
   );
 
   // Zero-digest Kit overlay always fails closed
+  const zeroKits = mkdtempSync(join(root, 'zero-kits-'));
+  mkdirSync(join(zeroKits, 'claude'), { recursive: true });
+  const claudeKitRaw = readFileSync(join(REPO, 'catalog/kits/claude/kit.json'), 'utf8');
+  writeFileSync(
+    join(zeroKits, 'claude/kit.json'),
+    claudeKitRaw.replace(/@sha256:[0-9a-f]{64}/, `@sha256:${'0'.repeat(64)}`),
+  );
   assert.throws(
     () =>
       assembleProject({
         repo: REPO,
+        kitsDir: zeroKits,
         toolchain: 'node',
         projectDir: proj,
         image: DEV_IMAGE,
