@@ -163,16 +163,23 @@ export function readComposeServiceEnv(file, service) {
   return Object.keys(env).length ? env : null;
 }
 
-/** `services.<service>.environment` of the project's compose files, merged: { NAME: expression }. */
-function composeServiceEnv(project, service) {
+/**
+ * The one reader of a project's compose service environments: null when there is no readable
+ * devcontainer.json or no compose file on disk, else `service => { NAME: expression }` with the
+ * files merged in order, so the last file wins (Docker Compose semantics).
+ */
+function composeEnvReader(project) {
   const dcFile = join(project, '.devcontainer/devcontainer.json');
-  if (!existsSync(dcFile)) return {};
+  if (!existsSync(dcFile)) return null;
   const { value, errors } = readJsonc(dcFile);
-  if (errors.length) return {};
-  const env = {};
-  for (const rel of composeFiles(value).reverse()) Object.assign(env, readComposeServiceEnv(join(project, '.devcontainer', rel), service));
-  return env;
+  if (errors.length) return null;
+  const files = composeFiles(value).map((rel) => join(project, '.devcontainer', rel)).filter((f) => existsSync(f));
+  if (!files.length) return null;
+  return (service) => files.reduce((acc, f) => ({ ...acc, ...readComposeServiceEnv(f, service) }), {});
 }
+
+/** `services.<service>.environment` of the project's compose files, merged: { NAME: expression }. */
+const composeServiceEnv = (project, service) => composeEnvReader(project)?.(service) ?? {};
 
 /** The host variable a compose service's `environment` passes for `name` (e.g. `${VAR:-}`), or null. */
 export function composeEnvName(project, service, name) {
@@ -202,14 +209,8 @@ export function envExpressionsHash(dev, proxy) {
 
 /** The same hash read back from the project's compose files, or null when there is no compose file to read. */
 export function composeEnvExpressionsHash(project) {
-  const dcFile = join(project, '.devcontainer/devcontainer.json');
-  if (!existsSync(dcFile)) return null;
-  const { value, errors } = readJsonc(dcFile);
-  if (errors.length) return null;
-  const files = composeFiles(value).map((rel) => join(project, '.devcontainer', rel)).filter((f) => existsSync(f));
-  if (!files.length) return null;
-  const read = (service) => files.reduce((acc, f) => ({ ...acc, ...readComposeServiceEnv(f, service) }), {});
-  return envExpressionsHash(read('dev'), read('egress-proxy'));
+  const read = composeEnvReader(project);
+  return read ? envExpressionsHash(read('dev'), read('egress-proxy')) : null;
 }
 
 /** A project's devcontainer.json `remoteEnv` object, or null when it is missing or unreadable. */

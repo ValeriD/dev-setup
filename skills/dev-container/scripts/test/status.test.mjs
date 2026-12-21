@@ -386,6 +386,28 @@ esac
   assert.ok(!/Config\.Env|\.Env\b/.test(log), `no command reads the container env:\n${log}`);
 });
 
+test('with several compose files, the last file wins for the env name, the passed list and the expressions hash', async () => {
+  const p = project([], undefined);
+  const dir = join(p, '.devcontainer');
+  const dc = join(dir, 'devcontainer.json');
+  const { composeEnvName, composeEnvPassed, composeEnvExpressionsHash } = await import('../manifests.mjs');
+  const single = composeEnvExpressionsHash(p);
+  const svc = (v) => `services:\n  dev:\n    environment:\n      GIT_AUTHOR_NAME: \${${v}:-}\n`;
+  writeFileSync(join(dir, 'a.yml'), svc('FIRST_NAME'));
+  writeFileSync(join(dir, 'b.yml'), svc('SECOND_NAME'));
+  const only = (files) => writeFileSync(dc, JSON.stringify({ ...JSON.parse(readFileSync(dc, 'utf8')), dockerComposeFile: files }));
+  only(['a.yml', 'b.yml']);
+  const ab = composeEnvExpressionsHash(p);
+  assert.equal(composeEnvName(p, 'dev', 'GIT_AUTHOR_NAME'), 'SECOND_NAME');
+  assert.deepEqual(composeEnvPassed(p, 'dev'), [{ name: 'GIT_AUTHOR_NAME', hostEnv: 'SECOND_NAME' }]);
+  only(['b.yml']);
+  assert.equal(composeEnvExpressionsHash(p), ab, 'the last file alone gives the same hash as the pair');
+  only(['b.yml', 'a.yml']);
+  assert.equal(composeEnvName(p, 'dev', 'GIT_AUTHOR_NAME'), 'FIRST_NAME');
+  assert.notEqual(composeEnvExpressionsHash(p), ab);
+  assert.notEqual(single, ab);
+});
+
 test('SC-09: after a Preset edit, status reports drift with a per-entry diff and the exact resync entries', () => {
   const v1 = { description: 'Web.', addons: [withEgress(lint(sha.skills[0]), ['cdn.example.com']), remote] };
   setPreset('site', v1);

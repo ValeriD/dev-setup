@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved
 Type: task
 Model: Sonnet
 Blocked by: none
@@ -22,10 +22,14 @@ Docker Compose itself lets later files override earlier ones. Today every genera
 
 ## Acceptance Criteria
 
-- [ ] Exactly one place reads and merges compose service environments.
-- [ ] A test with a two-file `dockerComposeFile` array, where both files set the same name, shows the later file winning for `composeEnvName`/`composeEnvPassed` and for the expressions hash.
-- [ ] The single-file hash is unchanged: the existing assembler/status tests pass untouched.
+- [x] Exactly one place reads and merges compose service environments.
+- [x] A test with a two-file `dockerComposeFile` array, where both files set the same name, shows the later file winning for `composeEnvName`/`composeEnvPassed` and for the expressions hash.
+- [x] The single-file hash is unchanged: the existing assembler/status tests pass untouched.
 
 ## Testing
 
 Plug into the existing test setup: add the two-file case to `skills/dev-container/scripts/test/status.test.mjs` or `assembler.test.mjs`, wherever compose fixtures already live. No new test files, helper modules, npm scripts or containers. Run only `node --test skills/dev-container/scripts/test/helper.test.mjs skills/dev-container/scripts/test/status.test.mjs skills/dev-container/scripts/test/assembler.test.mjs`.
+
+## Comments
+
+Built one private `composeEnvReader` in manifests.mjs (last compose file wins); `composeServiceEnv`, `composeEnvName`, `composeEnvPassed` and `composeEnvExpressionsHash` all use it. Added a two-file test in status.test.mjs; single-file hash unchanged, existing tests untouched and passing (64/64). Code review skipped by instruction.
