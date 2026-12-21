@@ -14,6 +14,8 @@ The same rule as for host variables: only **names** pass through you. Never ask 
 
 ## Bind a project
 
+Writing the binding is a host change outside the project, so ask once first, naming the file and the entry: "Write this project's Secret Provider binding (`<provider>`, project `<id>`) to `<path to secrets.json>`? It replaces this project's entry and keeps every other one." On no, skip `bind-secrets`: `secrets.json` stays as it is, and the provider is not set up for this project. A re-run with corrected fields for the same binding needs no second question.
+
 `H bind-secrets <dir> --provider <name> [--project-id <id>] [--env <env>] [--path <path>] [--domain <url>]` writes the project's entry (replacing its old one, keeping every other entry), then runs the provider's check: a dry run that reads only the exit code. Pass only what the user gave; `env` and `path` fall back to the `default` binding, then to `dev` and `/`. Read the result:
 
 - `ok: true`: bound under `key`, and the provider is usable.
@@ -28,7 +30,7 @@ Once a project resolves to a provider other than `env`, every `H` command that r
 |---|---|
 | install the Infisical CLI | `infisical` is not on the host `PATH`. |
 | run `infisical login` and check projectId/env/path/domain | The session expired, or the binding points at the wrong project, environment, path or domain. |
-| fix `<path to secrets.json>` | The config is invalid or the binding lacks a required field (`error` names it). Re-run `H bind-secrets` with the field. |
+| fix `<path to secrets.json>` | The config is invalid or the binding lacks a required field (`error` names it). Re-run `H bind-secrets` with the field ([Bind a project](#bind-a-project), asking first). |
 
 `H status` keeps working: `env.provider.ok` is `false`, every `set` is `null` (unknown), and the `hint` is what to show ([status.md](status.md)).
 

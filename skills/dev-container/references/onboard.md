@@ -45,10 +45,11 @@ Read [presets.md](presets.md) and follow its **Adopt** section for this project.
 Read `${XDG_CONFIG_HOME:-~/.config}/dev-setups/secrets.json` if it exists. Take this step when its `default.provider` is set and is not `env`, or when the user names a Secret Provider; otherwise skip to step 4. [secret-providers.md](secret-providers.md) has the rules and every result this step reads.
 
 1. Ask for the provider's project ID (it is not a secret), and the environment, path or self-hosted domain only if the user wants other than the defaults.
-2. Run `H bind-secrets <path> --provider <provider> --project-id <id>` plus those options. On `ok: false`, show `error`, or `provider.hint` when `written` is true, and stop this step: continue with step 4, and list the provider as not set up in the summary (the container cannot start until it is).
-3. Run `H status <path> --skip-image-check` and read `env.missing`: the Kit Secrets plus `GIT_AUTHOR_NAME` and `GIT_AUTHOR_EMAIL` that neither the host nor the provider sets. Report each missing **name** as a warning: add it in the secret manager, then start the container. Missing names never block onboarding.
+2. Ask the one binding question from [secret-providers.md](secret-providers.md#bind-a-project), naming `secrets.json` and this project's entry. On no, leave `secrets.json` untouched, continue with step 4 (Host VS Code settings), and list the provider as not set up in the summary.
+3. Run `H bind-secrets <path> --provider <provider> --project-id <id>` plus those options. On `ok: false`, show `error`, or `provider.hint` when `written` is true, and stop this step: continue with step 4 (Host VS Code settings), and list the provider as not set up in the summary (the container cannot start until it is).
+4. Run `H status <path> --skip-image-check` and read `env.missing`: the Kit Secrets plus `GIT_AUTHOR_NAME` and `GIT_AUTHOR_EMAIL` that neither the host nor the provider sets. Report each missing **name** as a warning: add it in the secret manager, then start the container. Missing names never block onboarding.
 
-**Done when the binding is written and the provider is usable (with any missing names reported), the provider check failed and its hint was shown, or no provider applies.**
+**Done when the binding is written and the provider is usable (with any missing names reported), the provider check failed and its hint was shown, the user declined the binding, or no provider applies.**
 
 ## 4. Host VS Code settings
 

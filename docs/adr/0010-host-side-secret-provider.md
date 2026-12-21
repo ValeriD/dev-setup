@@ -17,8 +17,8 @@ ADR-0006 and ADR-0009 deliver Secrets to `egress-proxy` from host environment va
 
 ## Considered Options
 
-- **Auto-detect `.infisical.json`:** rejected. A project file would let a Consuming Project choose which secret store, project and environment the host reads.
-- **An Infisical token or machine identity in the containers:** rejected. It puts a credential that can read every Secret next to the code ADR-0006 isolates.
+- **Auto-detect `.infisical.json`:** rejected. A project file would let a Consuming Project choose which secret manager, project and environment the host reads.
+- **An Infisical token or machine identity in the containers:** rejected. It puts a token that can read every Secret next to the code ADR-0006 isolates.
 - **Git identity through `remoteEnv`:** rejected. A VS Code attach is unwrapped and would blank it; it moves to compose `environment` (a later ticket).
 
 ## Consequences
