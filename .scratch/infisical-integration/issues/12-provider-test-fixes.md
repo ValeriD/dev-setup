@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved
 Type: task
 Model: Sonnet
 Blocked by: 11
@@ -20,11 +20,15 @@ Follow-up from the second branch code review (Design: validation-plan gap; Stand
 
 ## Acceptance Criteria
 
-- [ ] `fakeInfisicalRig` lives in `tests/provider-fixtures.mjs`, and `kit-fixtures.mjs` holds only Kit fixtures again.
-- [ ] Pending-recreate env-expression outcomes (match, changed, missing label) are asserted through `H status` with the fake `docker`.
-- [ ] The duplicate `noInfisical` run is gone, and the install-hint assertion is kept.
-- [ ] `Config.Env` is never read, and `SECRET_VALUE` never printed.
+- [x] `fakeInfisicalRig` lives in `tests/provider-fixtures.mjs`, and `kit-fixtures.mjs` holds only Kit fixtures again.
+- [x] Pending-recreate env-expression outcomes (match, changed, missing label) are asserted through `H status` with the fake `docker`.
+- [x] The duplicate `noInfisical` run is gone, and the install-hint assertion is kept.
+- [x] `Config.Env` is never read, and `SECRET_VALUE` never printed.
 
 ## Testing
 
 Run only `node --test skills/dev-container/scripts/test/helper.test.mjs skills/dev-container/scripts/test/status.test.mjs skills/dev-container/scripts/test/assembler.test.mjs tests/kits-contract.test.mjs tests/agent-kits.test.mjs tests/reference-kits.test.mjs`. No containers, smoke suites or `npm test`. The spawn guard stays unchanged.
+
+## Comments
+
+Resolved. fakeInfisicalRig moved to tests/provider-fixtures.mjs (kit-fixtures.mjs is Kit-only again). Pending-recreate env-expression outcomes (match, edited, no label) are asserted on their specific reasons/unknown entries through H status with a label-serving fake docker; envExpressionsChanged was inlined into containerStatus with no output change. The duplicate noInfisical run is gone and the install hint is asserted in the loop. Tests: the six-file node --test set, 75 pass. Code review skipped by instruction.

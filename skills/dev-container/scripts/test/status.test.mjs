@@ -13,7 +13,8 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fakeInfisicalRig, makePinnedKitsDir } from '../../../../tests/kit-fixtures.mjs';
+import { makePinnedKitsDir } from '../../../../tests/kit-fixtures.mjs';
+import { fakeInfisicalRig } from '../../../../tests/provider-fixtures.mjs';
 
 const SCRIPTS = dirname(dirname(fileURLToPath(import.meta.url)));
 const SKILL = dirname(SCRIPTS);
@@ -355,18 +356,10 @@ test('git identity comes from the dev service compose environment, and pending r
   assert.match(h(['status', p, '--skip-image-check']).doc.env.gitIdentity[1].note, /no GIT_AUTHOR_EMAIL/);
   writeFileSync(compose, original);
 
-  // The pending-recreate comparison is a pure function of the label and the compose file's current hash.
-  const { envExpressionsChanged } = await import('../status.mjs');
   const { composeEnvExpressionsHash } = await import('../manifests.mjs');
   assert.equal(composeEnvExpressionsHash(p), label, 'the label written at assembly matches the compose file');
-  assert.equal(envExpressionsChanged(label, composeEnvExpressionsHash(p)), false);
-  assert.equal(envExpressionsChanged(undefined, label), null, 'no label on the container: unknown, not a guess');
-  assert.equal(envExpressionsChanged(label, null), null, 'no expressions to compare: unknown');
-  writeFileSync(compose, original.replace('GIT_AUTHOR_EMAIL: ${GIT_AUTHOR_EMAIL:-}', 'GIT_AUTHOR_EMAIL: ${MY_EMAIL:-}'));
-  assert.equal(envExpressionsChanged(label, composeEnvExpressionsHash(p)), true);
-  writeFileSync(compose, original);
 
-  // A thin fake `docker` first on PATH: whatever status asks, it never reads the container env (which holds values).
+  // A thin fake `docker` first on PATH serves the container's labels (FAKE_LABELS) and logs every call: status never reads the container env (which holds values).
   const bin = join(root, 'docker-spy');
   const calls = join(root, 'docker-calls');
   mkdirSync(bin, { recursive: true });
@@ -374,13 +367,33 @@ test('git identity comes from the dev service compose environment, and pending r
 echo "$@" >> "${calls}"
 case "$1" in
   ps) printf 'abc123\\trunning\\n' ;;
-  inspect) printf '{"dev-setups.env-expressions":"${label}"}\\tsha256:img\\n' ;;
+  inspect) printf '%s\\tsha256:img\\n' "$FAKE_LABELS" ;;
   *) exit 1 ;;
 esac
 `, { mode: 0o755 });
-  const r = h(['status', p, '--skip-image-check'], { PATH: `${bin}:${process.env.PATH}` });
-  assert.equal(r.code, 0, r.log);
-  assert.equal(r.doc.container.found, true);
+  const exprNeedle = /compose environment/;
+  const status = (labels) => {
+    const r = h(['status', p, '--skip-image-check'], { PATH: `${bin}:${process.env.PATH}`, FAKE_LABELS: JSON.stringify(labels) });
+    assert.equal(r.code, 0, r.log);
+    assert.equal(r.doc.container.found, true);
+    return r.doc.container;
+  };
+  const exprEntries = (list) => list.filter((x) => exprNeedle.test(x));
+
+  const match = status({ 'dev-setups.env-expressions': label });
+  assert.deepEqual(exprEntries(match.reasons), [], 'label matches the compose file: no env-expression reason');
+  assert.deepEqual(exprEntries(match.unknown), []);
+
+  writeFileSync(compose, original.replace('GIT_AUTHOR_EMAIL: ${GIT_AUTHOR_EMAIL:-}', 'GIT_AUTHOR_EMAIL: ${MY_EMAIL:-}'));
+  const edited = status({ 'dev-setups.env-expressions': label });
+  assert.equal(exprEntries(edited.reasons).length, 1, 'an edited ${VAR:-} expression is a pending-recreate reason');
+  assert.deepEqual(exprEntries(edited.unknown), []);
+  writeFileSync(compose, original);
+
+  const unlabelled = status({});
+  assert.deepEqual(exprEntries(unlabelled.reasons), [], 'no label: not a guess');
+  assert.equal(exprEntries(unlabelled.unknown).length, 1, 'no label on the container: unknown');
+
   const log = readFileSync(calls, 'utf8');
   assert.ok(/inspect/.test(log), 'the fake docker was consulted');
   assert.ok(!/Config\.Env|\.Env\b/.test(log), `no command reads the container env:\n${log}`);

@@ -310,12 +310,6 @@ const layers = (ref) => {
   return r.code === 0 ? JSON.parse(r.out) : null;
 };
 
-/** Whether the compose environment expressions changed since the container was created: null when either hash is missing (not comparable), else true or false. */
-export function envExpressionsChanged(was, now) {
-  if (!was || !now) return null;
-  return was !== now;
-}
-
 /**
  * The project's container, found by its devcontainer.local_folder label, and whether
  * it runs the current config: the applied manifest hash written by the start-up step,
@@ -357,9 +351,10 @@ function containerStatus(project, configured, remoteEnv) {
   } else unknown.push('the container has no devcontainer metadata to compare remoteEnv with');
 
   // Compose environment: a hash of the `${NAME:-}` expressions on the dev container's own label. Never Config.Env, which holds values.
-  const exprChanged = envExpressionsChanged(labels[ENV_EXPRESSIONS_LABEL], composeEnvExpressionsHash(project));
-  if (exprChanged === null) unknown.push('the container has no record of its compose environment expressions to compare (created before they were recorded); recreate to compare');
-  else if (exprChanged) reasons.push('the compose environment of dev or egress-proxy (git identity, the PAT) changed since the container was created');
+  const exprWas = labels[ENV_EXPRESSIONS_LABEL];
+  const exprNow = composeEnvExpressionsHash(project);
+  if (!exprWas || !exprNow) unknown.push('the container has no record of its compose environment expressions to compare (created before they were recorded); recreate to compare');
+  else if (exprWas !== exprNow) reasons.push('the compose environment of dev or egress-proxy (git identity, the PAT) changed since the container was created');
 
   // Running: read as node. Stopped: copy the file out (a start would re-apply the manifest).
   const appliedHash = state === 'running' ? execRead(id) : copyFileFromContainer(id, APPLIED_HASH_PATH);

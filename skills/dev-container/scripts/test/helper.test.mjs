@@ -8,7 +8,8 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fakeInfisicalRig, makePinnedKitsDir } from '../../../../tests/kit-fixtures.mjs';
+import { makePinnedKitsDir } from '../../../../tests/kit-fixtures.mjs';
+import { fakeInfisicalRig } from '../../../../tests/provider-fixtures.mjs';
 
 const SCRIPTS = dirname(dirname(fileURLToPath(import.meta.url)));
 const SKILL = dirname(SCRIPTS);
@@ -644,15 +645,15 @@ test('with a fake infisical, every devcontainer call site runs wrapped and no pr
 });
 
 test('a failed check or a bad binding fails closed before any devcontainer call', () => {
-  for (const rig of [providerRig({ failDry: true }), providerRig({ noInfisical: true }), providerRig({ config: { version: 1, default: { provider: 'infisical' } } })]) {
+  for (const [opts, hint] of [[{ failDry: true }], [{ noInfisical: true }, /install the Infisical CLI/], [{ config: { version: 1, default: { provider: 'infisical' } } }]]) {
+    const rig = providerRig(opts);
     const r = rig.run('up', dir());
     assert.equal(r.doc.ok, false);
     assert.ok(r.doc.error && r.doc.hint, r.out);
+    if (hint) assert.match(r.doc.hint, hint);
     assert.doesNotMatch(r.out + r.err, /PROVIDER-OUTPUT-LEAK/);
     assert.equal(rig.read('npx.args'), '', 'no devcontainer call was made');
   }
-  const noCli = providerRig({ noInfisical: true }).run('up', dir());
-  assert.match(noCli.doc.hint, /install the Infisical CLI/);
 });
 
 test('without a secrets.json nothing changes: the devcontainer CLI runs unwrapped', () => {
