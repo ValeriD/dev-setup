@@ -4,7 +4,7 @@
   "type": "agent",
   "version": "0.164.0",
   "description": "OpenAI Codex CLI, codex-yolo wrapper, system config template, login volume, and OpenAI egress domains",
-  "image": "ghcr.io/valerid/dev-setup/kits/codex:0.164.0@sha256:a7e1334d415ecba79a9863475f59ecc2f12dc8a501ba2a0bb3bf51bf3dfe44de",
+  "image": "ghcr.io/valerid/dev-setup/kits/codex:0.164.0@sha256:4f8160f8c4732dee024d39cad6504093a73fbdade1f8b407ddb0582e371fc1cb",
   "loginVolume": {
     "name": "codex-login",
     "target": ".codex"
