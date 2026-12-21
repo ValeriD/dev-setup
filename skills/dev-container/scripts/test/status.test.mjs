@@ -324,6 +324,37 @@ test('status notes an unset PAT host variable by name, never its value, and only
   assert.equal(none.doc.env.pat, null, 'no PAT line, no note');
 });
 
+test('a Kit Secret only egress-proxy receives is reported in env.secrets and env.missing, warned on when shadowed, and the PAT stays under env.pat', () => {
+  const p = join(root, `p${n++}`);
+  mkdirSync(p);
+  assert.equal(h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS, '--pat-env-var', 'MY_PAT']).code, 0);
+  const compose = join(p, '.devcontainer/docker-compose.yml');
+  const patLine = readFileSync(compose, 'utf8').match(/^(\s*)DEV_SETUP_GITHUB_PAT:.*$/m);
+  writeFileSync(compose, readFileSync(compose, 'utf8').replace(patLine[0], `${patLine[0]}\n${patLine[1]}KIT_API_TOKEN: \${KIT_API_TOKEN:-}`));
+  const kit = (d) => d.env.secrets.find((x) => x.name === 'KIT_API_TOKEN');
+
+  const unset = h(['status', p, '--skip-image-check'], providerEnv());
+  assert.equal(unset.code, 0, unset.log);
+  assert.deepEqual(kit(unset.doc), { name: 'KIT_API_TOKEN', hostEnv: 'KIT_API_TOKEN', layer: 'kit', neededBy: 'egress-proxy', set: false });
+  assert.ok(unset.doc.env.missing.includes('KIT_API_TOKEN'));
+  assert.ok(!unset.doc.env.secrets.some((x) => x.name === 'DEV_SETUP_GITHUB_PAT'), 'the PAT is not a Kit Secret entry');
+  assert.equal(unset.doc.env.pat.hostEnv, 'MY_PAT');
+
+  const held = h(['status', p, '--skip-image-check'], providerEnv({ set: ['KIT_API_TOKEN'] }));
+  assert.equal(kit(held.doc).set, true);
+  assert.ok(!held.doc.env.missing.includes('KIT_API_TOKEN'));
+
+  const both = h(['status', p, '--skip-image-check'], { ...providerEnv({ set: ['KIT_API_TOKEN'] }), KIT_API_TOKEN: SECRET_VALUE });
+  assert.deepEqual(both.doc.env.warnings, ['KIT_API_TOKEN is set on the host and overridden by infisical']);
+
+  const rig = providerEnv({ set: ['KIT_API_TOKEN'] });
+  writeFileSync(join(rig.PATH.split(':')[0], 'npx'), '#!/bin/sh\necho \'{"outcome":"success","containerId":"x"}\'\n', { mode: 0o755 });
+  const up = h(['up', p], { ...rig, KIT_API_TOKEN: SECRET_VALUE });
+  assert.equal(up.code, 0, up.log);
+  assert.deepEqual(up.doc.warnings, ['KIT_API_TOKEN is set on the host and overridden by infisical']);
+  for (const r of [unset, held, both, up]) assert.doesNotMatch(r.out, new RegExp(SECRET_VALUE), 'a secret value never reaches the output');
+});
+
 test('git identity comes from the dev service compose environment, and pending recreate compares only its ${NAME:-} expressions', () => {
   const p = project([], undefined);
   assert.doesNotMatch(readFileSync(join(p, '.devcontainer/devcontainer.json'), 'utf8'), /GIT_/, 'no git remoteEnv');

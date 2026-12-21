@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved
 Type: task
 Model: Sonnet
 Blocked by: none
@@ -22,12 +22,16 @@ Kit Secrets (e.g. `CLOUDFLARE_API_TOKEN`) are rendered only into `egress-proxy`'
 
 ## Acceptance Criteria
 
-- [ ] A Kit Secret that only `egress-proxy` receives appears in `env.secrets` and in `env.missing` when unset, and is set when the fake provider supplies it.
-- [ ] A Kit Secret set on the host and by the provider produces the shadow warning in both `H status` and `H up`.
-- [ ] The PAT is still reported only under `env.pat`.
-- [ ] `SECRET_VALUE` never appears in any output.
-- [ ] Guide and status reference corrected.
+- [x] A Kit Secret that only `egress-proxy` receives appears in `env.secrets` and in `env.missing` when unset, and is set when the fake provider supplies it.
+- [x] A Kit Secret set on the host and by the provider produces the shadow warning in both `H status` and `H up`.
+- [x] The PAT is still reported only under `env.pat`.
+- [x] `SECRET_VALUE` never appears in any output.
+- [x] Guide and status reference corrected.
 
 ## Testing
 
 Plug into the existing test setup; don't alter it. Add tests to `skills/dev-container/scripts/test/status.test.mjs`, using a fixture project whose compose `egress-proxy` environment has a Kit Secret, its `h()` helper and its existing fake `infisical`. Run only `node --test skills/dev-container/scripts/test/status.test.mjs skills/dev-container/scripts/test/helper.test.mjs`.
+
+## Comments
+
+Resolved. `manifests.mjs` gains `composeEnvPassed` (shares one compose reader with `composeEnvName`); `status.mjs` collects egress-proxy `${NAME:-}` host variables except the PAT into the single `envPresence` call, `env.secrets` (`layer: kit`, `neededBy: egress-proxy`), `env.missing` and the shadow warnings of both `H status` and `H up`. One test added to `status.test.mjs`. Guide section 2 and `references/status.md` corrected. Code review skipped by instruction. Ran only status.test.mjs and helper.test.mjs (54 pass).

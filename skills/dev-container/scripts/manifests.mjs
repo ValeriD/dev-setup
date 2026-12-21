@@ -163,19 +163,29 @@ export function readComposeServiceEnv(file, service) {
   return Object.keys(env).length ? env : null;
 }
 
+/** `services.<service>.environment` of the project's compose files, merged: { NAME: expression }. */
+function composeServiceEnv(project, service) {
+  const dcFile = join(project, '.devcontainer/devcontainer.json');
+  if (!existsSync(dcFile)) return {};
+  const { value, errors } = readJsonc(dcFile);
+  if (errors.length) return {};
+  const env = {};
+  for (const rel of composeFiles(value).reverse()) Object.assign(env, readComposeServiceEnv(join(project, '.devcontainer', rel), service));
+  return env;
+}
+
 /** The host variable a compose service's `environment` passes for `name` (e.g. `${VAR:-}`), or null. */
 export function composeEnvName(project, service, name) {
-  const dcFile = join(project, '.devcontainer/devcontainer.json');
-  if (!existsSync(dcFile)) return null;
-  const { value, errors } = readJsonc(dcFile);
-  if (errors.length) return null;
-  for (const rel of composeFiles(value)) {
-    const env = readComposeServiceEnv(join(project, '.devcontainer', rel), service);
-    const val = env?.[name];
+  const val = composeServiceEnv(project, service)[name];
+  return (typeof val === 'string' && val.match(COMPOSE_ENV_REF)?.[1]) || null;
+}
+
+/** Every `NAME: ${HOST:-}` line of a compose service's `environment`, as { name, hostEnv }. */
+export function composeEnvPassed(project, service) {
+  return Object.entries(composeServiceEnv(project, service)).flatMap(([name, val]) => {
     const ref = typeof val === 'string' ? val.match(COMPOSE_ENV_REF) : null;
-    if (ref) return ref[1];
-  }
-  return null;
+    return ref ? [{ name, hostEnv: ref[1] }] : [];
+  });
 }
 
 /** The compose label the `dev` service carries: a hash of the env expressions it and `egress-proxy` were created from. */

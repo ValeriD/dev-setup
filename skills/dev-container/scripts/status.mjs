@@ -17,7 +17,7 @@ import { copyFileFromContainer, docker, envPresence, shadowWarnings } from './do
 import { lastObject, npmView } from './inspect.mjs';
 import { PROJECT, projectLayers } from './image-layers.mjs';
 import {
-  allowing, canon, composeEnvExpressionsHash, composeEnvName, ENV_EXPRESSIONS_LABEL, egressCoverage, egressDeclarations, extensionIdentity, listPresets, localEnvName, PAT_ENV, readProjectManifest, readRemoteEnv, secretDeclarations,
+  allowing, canon, composeEnvExpressionsHash, composeEnvName, composeEnvPassed, ENV_EXPRESSIONS_LABEL, egressCoverage, egressDeclarations, extensionIdentity, listPresets, localEnvName, PAT_ENV, readProjectManifest, readRemoteEnv, secretDeclarations,
 } from './manifests.mjs';
 import { validate } from './project.mjs';
 import { verifyImage } from './registry.mjs';
@@ -222,11 +222,12 @@ function addonAges(addons) {
  * git identity. Names only: a value is never read into the output.
  */
 function hostEnv(project, projectSecrets, image, remoteEnv) {
+  const kitSecrets = kitSecretsOf(project, remoteEnv);
   const layerSecrets = image.known ? secretDeclarations(image.layers) : [];
   const patVar = patHostVar(project, remoteEnv);
   // Every host variable this status looks at, asked of the Secret Provider once.
   const wanted = new Set([...GIT_IDENTITY.map((n) => gitHostVar(project, n)), ...layerSecrets.map((s) => localEnvName(remoteEnv, s.name)),
-    ...projectSecrets.map((s) => s.hostEnv), patVar].filter(Boolean));
+    ...projectSecrets.map((s) => s.hostEnv), ...kitSecrets.map((s) => s.hostEnv), patVar].filter(Boolean));
   const presence = envPresence(project, [...wanted]);
   const isSet = (name) => presence.set[name];
   /** A variable passed by a remoteEnv `${localEnv:…}` line: its host variable, whether that is set, or why it is not passed. */
@@ -237,6 +238,7 @@ function hostEnv(project, projectSecrets, image, remoteEnv) {
   const secretDocs = [
     ...layerSecrets.map(({ name, layer, neededBy }) => ({ name, layer, neededBy, ...passed(name, ', so the container does not receive it') })),
     ...projectSecrets.map((s) => ({ name: s.name, layer: PROJECT, neededBy: s.neededBy, hostEnv: s.hostEnv, set: s.hostEnv ? isSet(s.hostEnv) : false })),
+    ...kitSecrets.map((s) => ({ ...s, layer: KIT_LAYER, neededBy: 'egress-proxy', set: isSet(s.hostEnv) })),
   ];
   const gitDocs = GIT_IDENTITY.map((name) => {
     const hostVar = gitHostVar(project, name);
@@ -251,6 +253,15 @@ function hostEnv(project, projectSecrets, image, remoteEnv) {
     ...(shadowed.length ? { warnings: shadowWarnings(presence.provider.name, shadowed) } : {}),
   };
 }
+
+/** `layer` of a Kit Secret in `env.secrets`: a name only the `egress-proxy` service receives (kit-loader renders it as `NAME: ${NAME:-}`). */
+const KIT_LAYER = 'kit';
+
+/** Kit Secrets: every `${NAME:-}` host variable in egress-proxy's compose environment except the PAT (reported under `env.pat`). */
+const kitSecretsOf = (project, remoteEnv) => {
+  const pat = patHostVar(project, remoteEnv);
+  return composeEnvPassed(project, 'egress-proxy').filter((s) => s.name !== PAT_ENV && s.hostEnv !== pat);
+};
 
 /** The host variable git identity `name` comes from: the `dev` service's compose environment, or null. */
 const gitHostVar = (project, name) => composeEnvName(project, 'dev', name);
@@ -268,10 +279,10 @@ function patStatus(hostVar, isSet) {
   return { name: PAT_ENV, hostEnv: hostVar, set, ...(set === false ? { note: `${hostVar} unset: \`git push\` from the container will fail` } : {}) };
 }
 
-/** Shadow warnings for `H up`: names behind the project's remoteEnv `${localEnv:…}` lines, git identity and the PAT, set both on the host and by the provider. */
+/** Shadow warnings for `H up`: names behind the project's remoteEnv `${localEnv:…}` lines, git identity, Kit Secrets and the PAT, set both on the host and by the provider. */
 export function shadowWarningsFor(project) {
   const remoteEnv = readRemoteEnv(project);
-  const names = [...new Set([...Object.keys(remoteEnv ?? {}).map((k) => localEnvName(remoteEnv, k)), ...GIT_IDENTITY.map((n) => gitHostVar(project, n)), patHostVar(project, remoteEnv)].filter(Boolean))];
+  const names = [...new Set([...Object.keys(remoteEnv ?? {}).map((k) => localEnvName(remoteEnv, k)), ...GIT_IDENTITY.map((n) => gitHostVar(project, n)), ...kitSecretsOf(project, remoteEnv).map((s) => s.hostEnv), patHostVar(project, remoteEnv)].filter(Boolean))];
   const { provider, shadowed } = envPresence(project, names);
   return shadowWarnings(provider.name, shadowed);
 }
