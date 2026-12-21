@@ -24,5 +24,6 @@ ADR-0006 and ADR-0009 deliver Secrets to `egress-proxy` from host environment va
 ## Consequences
 
 - Without any config nothing changes.
+- The human setup guide is [`docs/secret-providers.md`](../secret-providers.md).
 - Rotating a Secret or changing identity needs `H up --recreate`.
 - Launching an IDE through the provider is a separate feature (`.scratch/ide-launch/`).

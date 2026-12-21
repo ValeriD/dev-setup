@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved
 Type: task
 Model: Sonnet
 Blocked by: 01, 03
@@ -25,9 +25,13 @@ A person can set up Infisical once and onboard any project without exporting a v
 
 ## Acceptance Criteria
 
-- [ ] The guide exists and matches the shipped behavior of 01–03.
-- [ ] It contains no example values that look like real tokens.
+- [x] The guide exists and matches the shipped behavior of 01–03.
+- [x] It contains no example values that look like real tokens.
 
 ## Testing
 
 Documentation only; no tests. Check every command and key in the guide against the code shipped by 01–04.
+
+## Comments
+
+Written `docs/secret-providers.md` against the shipped code of 01-04 and linked it from the README Secrets bullet and ADR-0010 Consequences. Shipped behaviour differs from the design in that the guide documents `H bind-secrets` (design had the skill write the file), the compose-environment git identity with the `dev-setups.env-expressions` pending-recreate label, and the `env-presence` shadow warning. Infisical precedence is stated as unconfirmed. Not verified against real Infisical.
