@@ -4,7 +4,7 @@
   "type": "cli",
   "version": "4.171.0",
   "description": "Pinned Cloudflare wrangler CLI Kit Image + proxy-injected CLOUDFLARE_API_TOKEN + Cloudflare MCP server",
-  "image": "ghcr.io/valerid/dev-setup/kits/cloudflare:4.171.0@sha256:a10e49c8923e0f2796d6fdc3310663c799b8c7a1550e69d47aa8672987f5ee3e",
+  "image": "ghcr.io/valerid/dev-setup/kits/cloudflare:4.171.0@sha256:3e05261af10ca52085536c4a559049d29d6df1e497ccaed4f0d8436c6b11702d",
   "requiresToolchain": [
     "node"
   ],
