@@ -308,8 +308,8 @@ test('validate rejects a skill name declared twice, e.g. by two adopted Presets'
 function addRemoteEnv(p, lines) {
   const file = join(p, '.devcontainer/devcontainer.json');
   const text = readFileSync(file, 'utf8');
-  assert.match(text, /"remoteEnv": \{\n/);
-  writeFileSync(file, text.replace('"remoteEnv": {\n', `"remoteEnv": {\n${lines.map((l) => `    ${l},\n`).join('')}`));
+  assert.match(text, /"remoteEnv": \{\}/, 'rendered remoteEnv is empty: git identity is in compose');
+  writeFileSync(file, text.replace('"remoteEnv": {}', `"remoteEnv": {\n${lines.map((l) => `    ${l}`).join(',\n')}\n  }`));
   return readFileSync(file, 'utf8');
 }
 const stdioMcp = (name, env) => ({ kind: 'mcp', agents: ['claude', 'codex'], name, source: { npm: `@acme/${name}`, version: '1.2.3' }, env });
@@ -327,7 +327,7 @@ test('a domain allowed in the project manifest is reported by validate; a URL is
 test('validate passes a named secret with a ${localEnv:} remoteEnv entry and preserves existing remoteEnv keys', () => {
   const p = project([stdioMcp('search', ['FOO']), { ...remoteMcp('docs', 'docs.example.com'), bearerTokenEnv: 'DOCS_TOKEN' }]);
   const text = addRemoteEnv(p, ['"FOO": "${localEnv:FOO}"', '"DOCS_TOKEN": "${localEnv:MY_DOCS_TOKEN}"']);
-  assert.match(text, /"GIT_AUTHOR_NAME": "\$\{localEnv:GIT_AUTHOR_NAME\}"/);
+  assert.doesNotMatch(text, /GIT_AUTHOR_NAME/, 'git identity is no longer a remoteEnv line');
   const r = h(['validate', p]);
   assert.equal(r.code, 0, r.out);
   assert.deepEqual(r.doc.secrets, [

@@ -17,7 +17,7 @@ import { copyFileFromContainer, docker, envPresence, shadowWarnings } from './do
 import { lastObject, npmView } from './inspect.mjs';
 import { PROJECT, projectLayers } from './image-layers.mjs';
 import {
-  allowing, canon, composeEnvName, egressCoverage, egressDeclarations, extensionIdentity, listPresets, localEnvName, PAT_ENV, readProjectManifest, readRemoteEnv, secretDeclarations,
+  allowing, canon, composeEnvExpressionsHash, composeEnvName, ENV_EXPRESSIONS_LABEL, egressCoverage, egressDeclarations, extensionIdentity, listPresets, localEnvName, PAT_ENV, readProjectManifest, readRemoteEnv, secretDeclarations,
 } from './manifests.mjs';
 import { validate } from './project.mjs';
 import { verifyImage } from './registry.mjs';
@@ -225,7 +225,7 @@ function hostEnv(project, projectSecrets, image, remoteEnv) {
   const layerSecrets = image.known ? secretDeclarations(image.layers) : [];
   const patVar = patHostVar(project, remoteEnv);
   // Every host variable this status looks at, asked of the Secret Provider once.
-  const wanted = new Set([...GIT_IDENTITY.map((n) => localEnvName(remoteEnv, n)), ...layerSecrets.map((s) => localEnvName(remoteEnv, s.name)),
+  const wanted = new Set([...GIT_IDENTITY.map((n) => gitHostVar(project, n)), ...layerSecrets.map((s) => localEnvName(remoteEnv, s.name)),
     ...projectSecrets.map((s) => s.hostEnv), patVar].filter(Boolean));
   const presence = envPresence(project, [...wanted]);
   const isSet = (name) => presence.set[name];
@@ -238,7 +238,10 @@ function hostEnv(project, projectSecrets, image, remoteEnv) {
     ...layerSecrets.map(({ name, layer, neededBy }) => ({ name, layer, neededBy, ...passed(name, ', so the container does not receive it') })),
     ...projectSecrets.map((s) => ({ name: s.name, layer: PROJECT, neededBy: s.neededBy, hostEnv: s.hostEnv, set: s.hostEnv ? isSet(s.hostEnv) : false })),
   ];
-  const gitDocs = GIT_IDENTITY.map((name) => ({ name, ...passed(name) }));
+  const gitDocs = GIT_IDENTITY.map((name) => {
+    const hostVar = gitHostVar(project, name);
+    return { name, hostEnv: hostVar, set: hostVar ? isSet(hostVar) : false, ...(hostVar ? {} : { note: `the dev service's compose environment has no ${name}: \${${name}:-}` }) };
+  });
   // Unknown (null) is not reported as missing: the provider could not be asked.
   const missing = [...new Set([...secretDocs, ...gitDocs].filter((d) => d.set === false).map((d) => d.hostEnv ?? d.name))];
   const { shadowed } = presence;
@@ -248,6 +251,9 @@ function hostEnv(project, projectSecrets, image, remoteEnv) {
     ...(shadowed.length ? { warnings: shadowWarnings(presence.provider.name, shadowed) } : {}),
   };
 }
+
+/** The host variable git identity `name` comes from: the `dev` service's compose environment, or null. */
+const gitHostVar = (project, name) => composeEnvName(project, 'dev', name);
 
 /** The host variable behind DEV_SETUP_GITHUB_PAT (devcontainer.json remoteEnv or egress-proxy's compose environment), or null. */
 const patHostVar = (project, remoteEnv) => localEnvName(remoteEnv, PAT_ENV) ?? composeEnvName(project, 'egress-proxy', PAT_ENV);
@@ -262,10 +268,10 @@ function patStatus(hostVar, isSet) {
   return { name: PAT_ENV, hostEnv: hostVar, set, ...(set === false ? { note: `${hostVar} unset: \`git push\` from the container will fail` } : {}) };
 }
 
-/** Shadow warnings for `H up`: names behind the project's remoteEnv `${localEnv:…}` lines and the PAT, set both on the host and by the provider. */
+/** Shadow warnings for `H up`: names behind the project's remoteEnv `${localEnv:…}` lines, git identity and the PAT, set both on the host and by the provider. */
 export function shadowWarningsFor(project) {
   const remoteEnv = readRemoteEnv(project);
-  const names = [...new Set([...Object.keys(remoteEnv ?? {}).map((k) => localEnvName(remoteEnv, k)), patHostVar(project, remoteEnv)].filter(Boolean))];
+  const names = [...new Set([...Object.keys(remoteEnv ?? {}).map((k) => localEnvName(remoteEnv, k)), ...GIT_IDENTITY.map((n) => gitHostVar(project, n)), patHostVar(project, remoteEnv)].filter(Boolean))];
   const { provider, shadowed } = envPresence(project, names);
   return shadowWarnings(provider.name, shadowed);
 }
@@ -287,7 +293,7 @@ const layers = (ref) => {
  * The project's container, found by its devcontainer.local_folder label, and whether
  * it runs the current config: the applied manifest hash written by the start-up step,
  * the image (the CLI may run a derived `vsc-…-uid` image, so its layers must start
- * with the configured image's), and the remoteEnv it was created with.
+ * with the configured image's), the remoteEnv it was created with (Secrets), and the compose environment expressions (git identity, the PAT) it was created from.
  */
 function containerStatus(project, configured, remoteEnv) {
   const ps = docker(['ps', '-a', '--filter', `label=devcontainer.local_folder=${project}`, '--format', '{{.ID}}\t{{.State}}']);
@@ -320,8 +326,14 @@ function containerStatus(project, configured, remoteEnv) {
   } catch { /* unknown below */ }
   if (Array.isArray(meta) && meta.length) {
     const was = meta.at(-1)?.remoteEnv ?? null;
-    if (canon(was) !== canon(remoteEnv)) reasons.push('remoteEnv in devcontainer.json changed since the container was created (secrets or git identity)');
+    if (canon(was) !== canon(remoteEnv)) reasons.push('remoteEnv in devcontainer.json changed since the container was created (secrets)');
   } else unknown.push('the container has no devcontainer metadata to compare remoteEnv with');
+
+  // Compose environment: a hash of the `${NAME:-}` expressions on the dev container's own label. Never Config.Env, which holds values.
+  const wasExpr = labels[ENV_EXPRESSIONS_LABEL];
+  const nowExpr = composeEnvExpressionsHash(project);
+  if (!wasExpr || !nowExpr) unknown.push('the container has no record of its compose environment expressions to compare (created before they were recorded); recreate to compare');
+  else if (wasExpr !== nowExpr) reasons.push('the compose environment of dev or egress-proxy (git identity, the PAT) changed since the container was created');
 
   // Running: read as node. Stopped: copy the file out (a start would re-apply the manifest).
   const appliedHash = state === 'running' ? execRead(id) : copyFileFromContainer(id, APPLIED_HASH_PATH);

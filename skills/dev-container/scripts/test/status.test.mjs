@@ -8,7 +8,8 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -321,6 +322,61 @@ test('status notes an unset PAT host variable by name, never its value, and only
   const none = h(['status', p, '--skip-image-check']);
   assert.equal(none.code, 0, none.log);
   assert.equal(none.doc.env.pat, null, 'no PAT line, no note');
+});
+
+test('git identity comes from the dev service compose environment, and pending recreate compares only its ${NAME:-} expressions', () => {
+  const p = project([], undefined);
+  assert.doesNotMatch(readFileSync(join(p, '.devcontainer/devcontainer.json'), 'utf8'), /GIT_/, 'no git remoteEnv');
+  const compose = join(p, '.devcontainer/docker-compose.yml');
+  const original = readFileSync(compose, 'utf8');
+  const label = original.match(/dev-setups\.env-expressions: ([0-9a-f]{64})/)[1];
+
+  const named = h(['status', p, '--skip-image-check'], { GIT_AUTHOR_NAME: 'Dev' });
+  assert.deepEqual(named.doc.env.gitIdentity.map((g) => [g.name, g.hostEnv, g.set]), [['GIT_AUTHOR_NAME', 'GIT_AUTHOR_NAME', true], ['GIT_AUTHOR_EMAIL', 'GIT_AUTHOR_EMAIL', false]]);
+  assert.doesNotMatch(named.out, /"Dev"/, 'the identity value never reaches the output');
+  // A rename in compose is followed; without the dev line there is nothing to pass, with a note.
+  writeFileSync(compose, original.replace('GIT_AUTHOR_EMAIL: ${GIT_AUTHOR_EMAIL:-}', 'GIT_AUTHOR_EMAIL: ${MY_EMAIL:-}'));
+  assert.deepEqual(h(['status', p, '--skip-image-check'], { MY_EMAIL: 'x' }).doc.env.gitIdentity[1], { name: 'GIT_AUTHOR_EMAIL', hostEnv: 'MY_EMAIL', set: true });
+  writeFileSync(compose, original.replace(/^\s*GIT_AUTHOR_EMAIL: .*\n/m, ''));
+  assert.match(h(['status', p, '--skip-image-check']).doc.env.gitIdentity[1].note, /no GIT_AUTHOR_EMAIL/);
+  writeFileSync(compose, original);
+
+  // A fake `docker` first on PATH answers from canned labels and logs every call.
+  const bin = join(root, 'docker-spy');
+  const calls = join(root, 'docker-calls');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'docker'), `#!/bin/sh
+echo "$@" >> "${calls}"
+case "$1" in
+  ps) printf 'abc123\\trunning\\n' ;;
+  inspect) printf '{"devcontainer.metadata":"[{\\\\"remoteEnv\\\\":{}}]"%s}\\tsha256:img\\n' "$FAKE_LABEL" ;;
+  image) echo '["l1"]' ;;
+  exec) printf '%s' "$FAKE_APPLIED" ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
+  chmodSync(join(bin, 'docker'), 0o755);
+  const applied = `sha256:${createHash('sha256').update(readFileSync(join(p, '.devcontainer/addons.json'))).digest('hex')}`;
+  const pending = (labelValue) => {
+    rmSync(calls, { force: true });
+    const r = h(['status', p, '--skip-image-check'], { PATH: `${bin}:${process.env.PATH}`, FAKE_APPLIED: applied, FAKE_LABEL: labelValue ? `,"dev-setups.env-expressions":"${labelValue}"` : '' });
+    assert.equal(r.code, 0, r.log);
+    const log = readFileSync(calls, 'utf8');
+    assert.ok(!/Config\.Env|\.Env\b/.test(log), `no command reads the container env:\n${log}`);
+    return r.doc.container;
+  };
+
+  const unchanged = pending(label);
+  assert.equal(unchanged.pendingRecreate, false, JSON.stringify(unchanged));
+  assert.deepEqual(unchanged.unknown, []);
+  const none = pending('');
+  assert.equal(none.pendingRecreate, null, 'no comparable record: unknown, not a guess');
+  assert.match(none.unknown.join(), /compose environment expressions/);
+  writeFileSync(compose, original.replace('GIT_AUTHOR_EMAIL: ${GIT_AUTHOR_EMAIL:-}', 'GIT_AUTHOR_EMAIL: ${MY_EMAIL:-}'));
+  const changed = pending(label);
+  assert.equal(changed.pendingRecreate, true);
+  assert.match(changed.reasons.join(), /compose environment/);
+  writeFileSync(compose, original);
 });
 
 test('SC-09: after a Preset edit, status reports drift with a per-entry diff and the exact resync entries', () => {

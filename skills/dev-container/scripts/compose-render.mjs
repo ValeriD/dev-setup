@@ -1,6 +1,6 @@
 // Deterministic docker-compose.yml and devcontainer.json rendering for assembled
 // Dev Containers (ADR-0006, ADR-0007, ADR-0008, ADR-0009).
-import { PAT_ENV } from './manifests.mjs';
+import { ENV_EXPRESSIONS_LABEL, envExpressionsHash, PAT_ENV } from './manifests.mjs';
 
 function yamlScalar(value) {
   if (typeof value === 'boolean' || typeof value === 'number') return String(value);
@@ -118,6 +118,8 @@ export function renderComposeYaml(plan) {
       'egress-proxy': { condition: 'service_healthy' },
     },
     environment: plan.devEnv,
+    // Expressions only, never values: `status` compares it to detect a changed environment (pending recreate).
+    labels: { [ENV_EXPRESSIONS_LABEL]: envExpressionsHash(plan.devEnv, plan.egressProxyEnv) },
     volumes: devVolumes,
   };
 
@@ -160,12 +162,8 @@ export function renderDevcontainerJson(plan) {
     remoteUser: plan.toolchainUser,
     shutdownAction: 'stopCompose',
     initializeCommand: 'test -d .git || git init -q; mkdir -p .git/hooks .vscode .devcontainer; touch .git/config',
-    remoteEnv: {
-      GIT_AUTHOR_NAME: '${localEnv:GIT_AUTHOR_NAME}',
-      GIT_AUTHOR_EMAIL: '${localEnv:GIT_AUTHOR_EMAIL}',
-      GIT_COMMITTER_NAME: '${localEnv:GIT_AUTHOR_NAME}',
-      GIT_COMMITTER_EMAIL: '${localEnv:GIT_AUTHOR_EMAIL}',
-    },
+    // Git identity and Secrets pass through compose `environment`; project Secrets add their own lines here.
+    remoteEnv: {},
   };
   return `${JSON.stringify(dc, null, 2)}\n`;
 }

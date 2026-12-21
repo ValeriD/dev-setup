@@ -1,5 +1,6 @@
 // Reading and checking Extension Manifests and Presets, shared by the helper's
 // subcommands. Read-only: nothing here writes a file.
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse as parseJsonc, printParseErrorCode } from 'jsonc-parser';
@@ -175,6 +176,30 @@ export function composeEnvName(project, service, name) {
     if (ref) return ref[1];
   }
   return null;
+}
+
+/** The compose label the `dev` service carries: a hash of the env expressions it and `egress-proxy` were created from. */
+export const ENV_EXPRESSIONS_LABEL = 'dev-setups.env-expressions';
+
+/**
+ * Hash of the `${NAME:-}` expressions (never values) of the `dev` and `egress-proxy` environments:
+ * the record `status` compares to see that a compose environment changed since creation.
+ */
+export function envExpressionsHash(dev, proxy) {
+  const only = (env) => Object.fromEntries(Object.entries(env ?? {}).filter(([, v]) => typeof v === 'string' && v.includes('${')));
+  return createHash('sha256').update(canon({ dev: only(dev), 'egress-proxy': only(proxy) })).digest('hex');
+}
+
+/** The same hash read back from the project's compose files, or null when there is no compose file to read. */
+export function composeEnvExpressionsHash(project) {
+  const dcFile = join(project, '.devcontainer/devcontainer.json');
+  if (!existsSync(dcFile)) return null;
+  const { value, errors } = readJsonc(dcFile);
+  if (errors.length) return null;
+  const files = composeFiles(value).map((rel) => join(project, '.devcontainer', rel)).filter((f) => existsSync(f));
+  if (!files.length) return null;
+  const read = (service) => files.reduce((acc, f) => ({ ...acc, ...readComposeServiceEnv(f, service) }), {});
+  return envExpressionsHash(read('dev'), read('egress-proxy'));
 }
 
 /** A project's devcontainer.json `remoteEnv` object, or null when it is missing or unreadable. */

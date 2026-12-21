@@ -665,6 +665,14 @@ test('assembleProject omits mcp-gateway when zero stdio MCPs exist, adds Kits cl
   assert.equal(kitsDevcontainer.service, 'dev');
   assert.equal(kitsDevcontainer.features, undefined);
   assert.equal(kitsDevcontainer.remoteEnv.CLOUDFLARE_API_TOKEN, undefined, 'INV-3: real secret must never be in devcontainer.json remoteEnv');
+  // Git identity comes from the dev service's compose environment (fixed when the wrapped `H up` creates the container), not remoteEnv.
+  assert.deepEqual(kitsDevcontainer.remoteEnv, {}, 'no git identity (or anything else) in devcontainer.json remoteEnv');
+  for (const [k, v] of [['GIT_AUTHOR_NAME', 'GIT_AUTHOR_NAME'], ['GIT_AUTHOR_EMAIL', 'GIT_AUTHOR_EMAIL'], ['GIT_COMMITTER_NAME', 'GIT_AUTHOR_NAME'], ['GIT_COMMITTER_EMAIL', 'GIT_AUTHOR_EMAIL']]) {
+    assert.match(devSection, new RegExp(`${k}: \\$\\{${v}:-\\}`), `dev environment passes ${k}`);
+    assert.doesNotMatch(proxySection, new RegExp(k), `${k} stays out of egress-proxy`);
+  }
+  assert.match(devSection, /dev-setups\.env-expressions: [0-9a-f]{64}/, 'dev records a hash of the environment expressions, no values');
+  assert.doesNotMatch(kitsCompose.slice(kitsCompose.indexOf('  mcp-gateway:'), kitsCompose.indexOf('  playwright:') > 0 ? kitsCompose.indexOf('  playwright:') : undefined), /\$\{/, 'mcp-gateway holds no host expansions');
 
   const kitsProxy = JSON.parse(readFileSync(join(dcDir, 'egress-proxy.json'), 'utf8'));
   assert.ok(!kitsProxy.allowDomains.includes('api.cloudflare.com'), 'secrets[].upstream must not be auto-added to allowDomains');
