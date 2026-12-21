@@ -215,6 +215,90 @@ test('status reports Pinned Ref ages, egress, and unset host env names without p
   assert.equal(readFileSync(join(p, '.devcontainer/addons.json'), 'utf8'), before, 'status writes nothing');
 });
 
+/** A fake `infisical` first on PATH plus a secrets.json binding to it. It exports FAKE_PROVIDER_SET (comma-separated names, each given SECRET_VALUE), then runs everything after `--`. */
+function providerEnv({ set = [], failDry = false } = {}) {
+  const rig = join(root, `rig${n++}`);
+  const bin = join(rig, 'bin');
+  const xdg = join(rig, 'xdg');
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(join(xdg, 'dev-setups'), { recursive: true });
+  writeFileSync(join(xdg, 'dev-setups/secrets.json'), JSON.stringify({ version: 1, default: { provider: 'infisical', projectId: 'proj-1' } }));
+  writeFileSync(join(bin, 'infisical'), `#!/bin/sh
+[ "$1" = "--version" ] && exit 0
+while [ "$#" -gt 0 ]; do [ "$1" = "--" ] && { shift; break; }; shift; done
+${failDry ? '[ "$1" = "true" ] && exit 1' : ''}
+for n in $(echo "$FAKE_PROVIDER_SET" | tr ',' ' '); do export "$n=${SECRET_VALUE}"; done
+exec "$@"
+`, { mode: 0o755 });
+  return { PATH: `${bin}:${process.env.PATH}`, XDG_CONFIG_HOME: xdg, FAKE_PROVIDER_SET: set.join(',') };
+}
+
+test('env-presence prints booleans only and refuses anything but --names', () => {
+  const r = h(['env-presence', '--names', 'SEARCH_TOKEN,UNSET_ONE'], { SEARCH_TOKEN: SECRET_VALUE });
+  assert.equal(r.code, 0, r.log);
+  assert.deepEqual(r.doc, { SEARCH_TOKEN: true, UNSET_ONE: false });
+  assert.doesNotMatch(r.out, new RegExp(SECRET_VALUE), 'a value never reaches the output');
+  for (const args of [[], ['--names'], ['--names', 'A B'], ['--names', 'A', 'extra'], ['--names', 'A', '--values'], ['--names', '$(id)']]) {
+    const bad = h(['env-presence', ...args], { A: SECRET_VALUE });
+    assert.equal(bad.code, 2, bad.log);
+    assert.doesNotMatch(bad.out, new RegExp(SECRET_VALUE));
+  }
+});
+
+test('status counts names the Secret Provider supplies as set, and warns when the host also sets one', () => {
+  const p = project([searchMcp], ['api.search.example.com'], { SEARCH_TOKEN: '${localEnv:SEARCH_TOKEN}' });
+  const none = h(['status', p, '--skip-image-check'], providerEnv());
+  assert.equal(none.code, 0, none.log);
+  assert.deepEqual(none.doc.env.provider, { name: 'infisical', ok: true });
+  assert.equal(none.doc.env.secrets[0].set, false);
+  assert.ok(none.doc.env.missing.includes('SEARCH_TOKEN'));
+  assert.equal(none.doc.env.warnings, undefined);
+
+  const held = h(['status', p, '--skip-image-check'], providerEnv({ set: ['SEARCH_TOKEN', 'GIT_AUTHOR_NAME'] }));
+  assert.equal(held.doc.env.secrets[0].set, true, 'the provider holds it, the host does not');
+  assert.deepEqual(held.doc.env.gitIdentity.map((g) => [g.name, g.set]), [['GIT_AUTHOR_NAME', true], ['GIT_AUTHOR_EMAIL', false]]);
+  assert.deepEqual(held.doc.env.missing, ['GIT_AUTHOR_EMAIL']);
+  assert.equal(held.doc.env.warnings, undefined, 'set only by the provider: no warning');
+
+  const hostOnly = h(['status', p, '--skip-image-check'], { ...providerEnv(), SEARCH_TOKEN: SECRET_VALUE });
+  assert.equal(hostOnly.doc.env.secrets[0].set, true, 'set on the host only: still set');
+  assert.equal(hostOnly.doc.env.warnings, undefined, 'set only on the host: no warning');
+
+  const both = h(['status', p, '--skip-image-check'], { ...providerEnv({ set: ['SEARCH_TOKEN'] }), SEARCH_TOKEN: SECRET_VALUE });
+  assert.deepEqual(both.doc.env.warnings, ['SEARCH_TOKEN is set on the host and overridden by infisical']);
+  for (const r of [none, held, hostOnly, both]) assert.doesNotMatch(r.out, new RegExp(SECRET_VALUE), 'a secret value never reaches the output');
+
+  const env = h(['status', p, '--skip-image-check'], { SEARCH_TOKEN: SECRET_VALUE, XDG_CONFIG_HOME: join(root, 'no-config') });
+  assert.deepEqual(env.doc.env.provider, { name: 'env', ok: true });
+  assert.equal(env.doc.env.warnings, undefined, 'under env a host value shadows nothing');
+});
+
+test('status with an unusable Secret Provider still runs and reports set: null with a hint', () => {
+  const p = project([searchMcp], ['api.search.example.com'], { SEARCH_TOKEN: '${localEnv:SEARCH_TOKEN}' });
+  const r = h(['status', p, '--skip-image-check'], { ...providerEnv({ failDry: true }), SEARCH_TOKEN: SECRET_VALUE });
+  assert.equal(r.code, 0, r.log);
+  assert.equal(r.doc.ok, true);
+  assert.equal(r.doc.env.provider.ok, false);
+  assert.equal(r.doc.env.provider.name, 'infisical');
+  assert.ok(r.doc.env.provider.hint);
+  assert.equal(r.doc.env.secrets[0].set, null);
+  assert.ok(r.doc.env.gitIdentity.every((g) => g.set === null));
+  assert.deepEqual(r.doc.env.missing, [], 'unknown is not reported as missing');
+  assert.doesNotMatch(r.out, new RegExp(SECRET_VALUE));
+});
+
+test('up adds the shadow warning, by name only, for a name set on the host and by the provider', () => {
+  const p = project([searchMcp], ['api.search.example.com'], { SEARCH_TOKEN: '${localEnv:SEARCH_TOKEN}' });
+  const rig = providerEnv({ set: ['SEARCH_TOKEN'] });
+  writeFileSync(join(rig.PATH.split(':')[0], 'npx'), '#!/bin/sh\necho \'{"outcome":"success","containerId":"x"}\'\n', { mode: 0o755 });
+  const both = h(['up', p], { ...rig, SEARCH_TOKEN: SECRET_VALUE });
+  assert.equal(both.code, 0, both.log);
+  assert.deepEqual(both.doc.warnings, ['SEARCH_TOKEN is set on the host and overridden by infisical']);
+  const one = h(['up', p], rig);
+  assert.equal(one.doc.warnings, undefined);
+  assert.doesNotMatch(both.out + one.out, new RegExp(SECRET_VALUE));
+});
+
 test('status notes an unset PAT host variable by name, never its value, and only when devcontainer.json passes one', () => {
   const p = join(root, `p${n++}`);
   mkdirSync(p);

@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DEFAULT_GIT_BASE, describeEntry, fetchBySha, repoUrl } from './addons/index.mjs';
-import { copyFileFromContainer, docker } from './docker.mjs';
+import { copyFileFromContainer, docker, envPresence, shadowWarnings } from './docker.mjs';
 import { lastObject, npmView } from './inspect.mjs';
 import { PROJECT, projectLayers } from './image-layers.mjs';
 import {
@@ -31,7 +31,6 @@ export { PAT_ENV };
 const DAY = 86400e3;
 
 const gitBase = () => process.env.DEV_SETUP_GIT_BASE || DEFAULT_GIT_BASE;
-const isSet = (name) => typeof process.env[name] === 'string' && process.env[name] !== '';
 const ageDays = (iso) => (iso ? Math.floor((Date.now() - Date.parse(iso)) / DAY) : null);
 const sha256 = (buf) => `sha256:${createHash('sha256').update(buf).digest('hex')}`;
 
@@ -224,6 +223,12 @@ function addonAges(addons) {
  */
 function hostEnv(project, projectSecrets, image, remoteEnv) {
   const layerSecrets = image.known ? secretDeclarations(image.layers) : [];
+  const patVar = patHostVar(project, remoteEnv);
+  // Every host variable this status looks at, asked of the Secret Provider once.
+  const wanted = new Set([...GIT_IDENTITY.map((n) => localEnvName(remoteEnv, n)), ...layerSecrets.map((s) => localEnvName(remoteEnv, s.name)),
+    ...projectSecrets.map((s) => s.hostEnv), patVar].filter(Boolean));
+  const presence = envPresence(project, [...wanted]);
+  const isSet = (name) => presence.set[name];
   /** A variable passed by a remoteEnv `${localEnv:…}` line: its host variable, whether that is set, or why it is not passed. */
   const passed = (name, why = '') => {
     const hostVar = localEnvName(remoteEnv, name);
@@ -234,20 +239,35 @@ function hostEnv(project, projectSecrets, image, remoteEnv) {
     ...projectSecrets.map((s) => ({ name: s.name, layer: PROJECT, neededBy: s.neededBy, hostEnv: s.hostEnv, set: s.hostEnv ? isSet(s.hostEnv) : false })),
   ];
   const gitDocs = GIT_IDENTITY.map((name) => ({ name, ...passed(name) }));
-  const missing = [...new Set([...secretDocs, ...gitDocs].filter((d) => !d.set).map((d) => d.hostEnv ?? d.name))];
-  return { secrets: secretDocs, gitIdentity: gitDocs, missing, pat: patStatus(project, remoteEnv) };
+  // Unknown (null) is not reported as missing: the provider could not be asked.
+  const missing = [...new Set([...secretDocs, ...gitDocs].filter((d) => d.set === false).map((d) => d.hostEnv ?? d.name))];
+  const { shadowed } = presence;
+  return {
+    provider: presence.provider,
+    secrets: secretDocs, gitIdentity: gitDocs, missing, pat: patStatus(patVar, isSet),
+    ...(shadowed.length ? { warnings: shadowWarnings(presence.provider.name, shadowed) } : {}),
+  };
 }
 
+/** The host variable behind DEV_SETUP_GITHUB_PAT (devcontainer.json remoteEnv or egress-proxy's compose environment), or null. */
+const patHostVar = (project, remoteEnv) => localEnvName(remoteEnv, PAT_ENV) ?? composeEnvName(project, 'egress-proxy', PAT_ENV);
+
 /**
- * The host variable behind DEV_SETUP_GITHUB_PAT (either in devcontainer.json remoteEnv
- * or in egress-proxy's docker-compose.yml environment), by name only. An unset one is a
- * note, not a `missing` entry: only `git push` needs it. null without such a line.
+ * The PAT host variable, by name only. An unset one is a note, not a `missing` entry:
+ * only `git push` needs it. null without such a line.
  */
-function patStatus(project, remoteEnv) {
-  const hostVar = localEnvName(remoteEnv, PAT_ENV) ?? composeEnvName(project, 'egress-proxy', PAT_ENV);
+function patStatus(hostVar, isSet) {
   if (!hostVar) return null;
   const set = isSet(hostVar);
-  return { name: PAT_ENV, hostEnv: hostVar, set, ...(set ? {} : { note: `${hostVar} unset: \`git push\` from the container will fail` }) };
+  return { name: PAT_ENV, hostEnv: hostVar, set, ...(set === false ? { note: `${hostVar} unset: \`git push\` from the container will fail` } : {}) };
+}
+
+/** Shadow warnings for `H up`: names behind the project's remoteEnv `${localEnv:…}` lines and the PAT, set both on the host and by the provider. */
+export function shadowWarningsFor(project) {
+  const remoteEnv = readRemoteEnv(project);
+  const names = [...new Set([...Object.keys(remoteEnv ?? {}).map((k) => localEnvName(remoteEnv, k)), patHostVar(project, remoteEnv)].filter(Boolean))];
+  const { provider, shadowed } = envPresence(project, names);
+  return shadowWarnings(provider.name, shadowed);
 }
 
 // ---------- Container ----------

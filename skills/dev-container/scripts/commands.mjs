@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { ManifestError } from './addons/index.mjs';
 import { assembleProject } from './assembler.mjs';
-import { COSIGN_IMAGE, DEVCONTAINER_CLI } from './docker.mjs';
+import { COSIGN_IMAGE, DEVCONTAINER_CLI, ENV_NAME } from './docker.mjs';
 import { UsageError } from './errors.mjs';
 import { inspect } from './inspect.mjs';
 import { planDisallow, planRemove, planRemovePreset, planRemoveSecret, presets } from './plans.mjs';
@@ -16,7 +16,7 @@ import {
   toolchains, VSCODE_SETTINGS, vscodeSettings,
 } from './project.mjs';
 import { IMAGE_LABELS, imageChanges, imageDigest, imageLabels, SIGNER, verifyImage, verifySignedImage } from './registry.mjs';
-import { status } from './status.mjs';
+import { shadowWarningsFor, status } from './status.mjs';
 
 export {
   COSIGN_IMAGE,
@@ -64,6 +64,7 @@ const USAGE = `usage: dev-container.mjs <command> [args]
                                                 Toolchain read from the pinned image, never run or pulled), unset host env
                                                 names, pending recreate; --domain: whether D is already allowed (read-only)
   vscode-settings [--settings FILE]             check the host VS Code settings ADR 0003 relies on
+  env-presence --names A,B                      internal: booleans for which of these variables are set in this process
   up DIR [--recreate]                           start (or recreate) the project's container
   first-lockfile DIR                            create the first pnpm lockfile inside the container
   import-lockfile DIR                           convert an npm/yarn lockfile with pnpm import inside the container
@@ -108,11 +109,26 @@ const COMMANDS = {
   'plan-remove-secret': { positionals: 2, options: {}, fn: planRemoveSecret },
   status: { positionals: 1, options: { 'skip-image-check': { type: 'boolean' }, domain: { type: 'string' } }, fn: status },
   'vscode-settings': { positionals: 0, options: { settings: { type: 'string' } }, fn: vscodeSettings },
-  up: { positionals: 1, options: { recreate: { type: 'boolean' } }, fn: up },
+  'env-presence': { positionals: 0, options: { names: { type: 'string' } }, fn: envPresence },
+  up: { positionals: 1, options: { recreate: { type: 'boolean' } }, fn: (a, o, ctx) => withWarnings(up(a, o, ctx), a[0]) },
   'first-lockfile': { positionals: 1, options: {}, fn: firstLockfile },
   'import-lockfile': { positionals: 1, options: {}, fn: importLockfile },
   'frozen-install': { positionals: 1, options: {}, fn: frozenInstall },
 };
+
+/** Internal: prints `{ NAME: true|false }` from this process's own environment, never a value. `H status` and `H up` re-run it under the Secret Provider. */
+function envPresence(_, { names }) {
+  const list = (names ?? '').split(',').filter(Boolean);
+  if (!list.length || !list.every((n) => ENV_NAME.test(n))) throw new UsageError('env-presence: --names takes a comma-separated list of variable names');
+  return { doc: Object.fromEntries(list.map((n) => [n, typeof process.env[n] === 'string' && process.env[n] !== ''])), code: 0 };
+}
+
+/** Adds the shadow warnings to a successful `up`. */
+function withWarnings(r, dir) {
+  if (r.doc.ok === false) return r;
+  const warnings = shadowWarningsFor(resolve(dir));
+  return warnings.length ? { ...r, doc: { ...r.doc, warnings } } : r;
+}
 
 export async function run(argv, ctx) {
   const [name, ...rest] = argv;

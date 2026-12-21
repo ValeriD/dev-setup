@@ -2,7 +2,8 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { PROVIDERS, resolveBinding, spawnArgv } from './secret-provider.mjs';
 
 /** Same pin as CI (CLI_VERSION) and README.md. */
@@ -48,11 +49,54 @@ export function providerFor(project) {
     const checked = provider.check(resolved.binding);
     result = checked.ok
       ? { provider, binding: resolved.binding }
-      : { error: `secret provider "${provider.name}" is not usable`, hint: checked.hint };
+      : { error: `secret provider "${provider.name}" is not usable`, hint: checked.hint, name: provider.name };
   }
   providers.set(project, result);
   return result;
 }
+
+const HELPER = join(dirname(fileURLToPath(import.meta.url)), 'dev-container.mjs');
+const isSet = (name) => typeof process.env[name] === 'string' && process.env[name] !== '';
+
+/** Names are variable names only; the same rule guards `env-presence --names`. */
+export const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * Which of `names` are set, as { provider: { name, ok, hint? }, set: { NAME: true|false|null }, shadowed: [NAME] }.
+ * Under `env` this reads the helper's own environment. Under another provider the helper re-runs itself
+ * as `env-presence` wrapped by the provider, with the host's own values of these names removed from its
+ * environment, so a `true` there means the provider supplies it. A name is set when the host or the
+ * provider has it, and shadowed when both do. When the provider is unusable every name is null (unknown).
+ * Only booleans cross the process boundary: no value is read here.
+ */
+export function envPresence(project, names) {
+  const resolved = providerFor(project);
+  if (resolved.error) {
+    return { provider: { name: resolved.name ?? null, ok: false, hint: resolved.hint, error: resolved.error }, set: Object.fromEntries(names.map((n) => [n, null])), shadowed: [] };
+  }
+  const host = Object.fromEntries(names.map((n) => [n, isSet(n)]));
+  const info = { name: resolved.provider.name, ok: true };
+  if (resolved.provider.name === 'env' || !names.length) return { provider: info, set: host, shadowed: [] };
+  const env = { ...process.env };
+  for (const n of names) delete env[n];
+  const argv = resolved.provider.wrap(resolved.binding, [process.execPath, HELPER, 'env-presence', '--names', names.join(',')]);
+  const r = spawnArgv(argv, { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'ignore'] });
+  let held = null;
+  try {
+    held = JSON.parse(r.stdout);
+  } catch { /* unknown below */ }
+  if (r.status !== 0 || !held) {
+    return { provider: { ...info, ok: false, hint: 'the provider could not report which names it sets' }, set: Object.fromEntries(names.map((n) => [n, null])), shadowed: [] };
+  }
+  return {
+    provider: info,
+    set: Object.fromEntries(names.map((n) => [n, host[n] || held[n] === true])),
+    shadowed: names.filter((n) => host[n] && held[n] === true),
+  };
+}
+
+/** `H status` and `H up` warning text for names set on the host and overridden by the provider. */
+export const shadowWarnings = (providerName, shadowed) => shadowed.map((n) => `${n} is set on the host and overridden by ${providerName}`);
 
 /**
  * Run `npx -y @devcontainers/cli@... <args>` through the project's Secret Provider and return

@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved
 Type: task
 Model: Sonnet
 Blocked by: 01
@@ -21,11 +21,11 @@ With a provider configured, `H status` checks `env.missing` against what the pro
 
 ## Acceptance Criteria
 
-- [ ] `env-presence` emits booleans only. A Tier 1 test asserts that a value set in its env never appears in its stdout.
-- [ ] `status` with a fake provider reports provider-held names as set; with `env` its behavior is unchanged.
-- [ ] `check()` failure gives `env.provider.ok: false`, a hint, and `set: null`, not `false`.
-- [ ] The shadow warning appears for a name set in both places, and in no other case.
-- [ ] `references/status.md` updated.
+- [x] `env-presence` emits booleans only. A Tier 1 test asserts that a value set in its env never appears in its stdout.
+- [x] `status` with a fake provider reports provider-held names as set; with `env` its behavior is unchanged.
+- [x] `check()` failure gives `env.provider.ok: false`, a hint, and `set: null`, not `false`.
+- [x] The shadow warning appears for a name set in both places, and in no other case.
+- [x] `references/status.md` updated.
 
 ## Testing
 
@@ -39,3 +39,7 @@ Plug into the existing test setup; don't alter it. Add no new test files, helper
   - the shadow warning, including a name set on both sides, where `SECRET_VALUE` must not appear in the output;
   - `env-presence` refusing other arguments.
 - Run only `node --test skills/dev-container/scripts/test/status.test.mjs`.
+
+## Comments
+
+Resolved. `env-presence` (commands.mjs) prints booleans only. `envPresence()` and `shadowWarnings()` live in `docker.mjs` beside `providerFor`; `status.mjs` `hostEnv()` and `patStatus()` use them. The wrapped re-run removes the host's own values of the asked names from its environment, so a `true` there means the provider supplies it (otherwise `infisical run` inheriting the host value could not be told from a provider value); the shadow warning is host-set AND provider-set. The program spawned is `infisical` (the node helper is an argument after `--`), so `spawnArgv` and the spawn guard are unchanged. `H up` adds `warnings` through a wrapper in `commands.mjs` that checks the names behind the project's `remoteEnv` `${localEnv:...}` lines and the PAT. `providerFor` errors now carry the provider `name`. Tests are in `status.test.mjs` (fake infisical inline). Skipped: no real Infisical run; `up` warning covers only names reachable from `remoteEnv`.
