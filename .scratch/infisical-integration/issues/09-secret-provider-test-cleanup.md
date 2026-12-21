@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved
 Type: task
 Model: Sonnet
 Blocked by: 08
@@ -20,11 +20,15 @@ Follow-up from the branch code review (Standards: Duplicated Code in tests, Test
 
 ## Acceptance Criteria
 
-- [ ] The fake `infisical` rig is defined once, in `tests/kit-fixtures.mjs`.
-- [ ] The argv test keeps only the `--domain`/no-`--path` checks.
-- [ ] The expression check is tested in-process, and the fake `docker` test only asserts that `Config.Env` is never read.
-- [ ] `node --test skills/dev-container/scripts/test/helper.test.mjs skills/dev-container/scripts/test/status.test.mjs skills/dev-container/scripts/test/assembler.test.mjs` passes.
+- [x] The fake `infisical` rig is defined once, in `tests/kit-fixtures.mjs`.
+- [x] The argv test keeps only the `--domain`/no-`--path` checks.
+- [x] The expression check is tested in-process, and the fake `docker` test only asserts that `Config.Env` is never read.
+- [x] `node --test skills/dev-container/scripts/test/helper.test.mjs skills/dev-container/scripts/test/status.test.mjs skills/dev-container/scripts/test/assembler.test.mjs` passes.
 
 ## Testing
 
 Run the three files above only.
+
+## Comments
+
+Resolved. The fake `infisical` rig now lives once as `fakeInfisicalRig` in `tests/kit-fixtures.mjs`, and `helper.test.mjs` and `status.test.mjs` both use it. The `wrap` argv test keeps only the `--domain` forwarded and `--path` omitted checks. `status.mjs` exports the pure `envExpressionsChanged(was, now)` (null, false or true), which `containerStatus` now calls with the same messages. The pending-recreate test checks the null/false/true cases in-process. Its fake `docker` only answers `ps` and `inspect`, and the test asserts that no call reads `Config.Env` or `.Env`. The three-file run passes 63 of 63, the same count as before. `kits-contract`, `agent-kits` and `reference-kits` pass 10 of 10. The code-review step was skipped on the caller's instruction.

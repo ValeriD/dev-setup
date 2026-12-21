@@ -8,7 +8,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { makePinnedKitsDir } from '../../../../tests/kit-fixtures.mjs';
+import { fakeInfisicalRig, makePinnedKitsDir } from '../../../../tests/kit-fixtures.mjs';
 
 const SCRIPTS = dirname(dirname(fileURLToPath(import.meta.url)));
 const SKILL = dirname(SCRIPTS);
@@ -601,43 +601,21 @@ test('provider wrapping: env passes the command through, infisical builds its ru
   const { PROVIDERS } = await import('../secret-provider.mjs');
   const cmd = ['npx', '-y', 'cli', 'up'];
   assert.deepEqual(PROVIDERS.env.wrap({ provider: 'env' }, cmd), cmd);
-  assert.deepEqual(PROVIDERS.infisical.wrap({ projectId: 'p', env: 'dev' }, cmd),
-    ['infisical', 'run', '--projectId', 'p', '--env', 'dev', '--', ...cmd]);
-  assert.deepEqual(PROVIDERS.infisical.wrap({ projectId: 'p', env: 'dev', path: '/a', domain: 'https://s.example.com' }, cmd),
-    ['infisical', 'run', '--projectId', 'p', '--env', 'dev', '--path', '/a', '--domain', 'https://s.example.com', '--', ...cmd]);
+  const argv = PROVIDERS.infisical.wrap({ projectId: 'p', env: 'dev', domain: 'https://s.example.com' }, cmd);
+  assert.deepEqual(argv.slice(argv.indexOf('--domain'), argv.indexOf('--domain') + 2), ['--domain', 'https://s.example.com'], '--domain is forwarded');
+  assert.ok(!PROVIDERS.infisical.wrap({ projectId: 'p', env: 'dev' }, cmd).includes('--path'), '--path is omitted when unset');
 });
 
 /** A project, a fake provider config home, and fake `infisical`/`npx` first on PATH. */
-function providerRig({ failDry = false, noInfisical = false, config } = {}) {
-  const rig = join(root, `rig${n++}`);
-  const bin = join(rig, 'bin');
-  const rec = join(rig, 'rec');
-  const xdg = join(rig, 'xdg');
-  mkdirSync(bin, { recursive: true });
-  mkdirSync(rec);
-  mkdirSync(join(xdg, 'dev-setups'), { recursive: true });
-  if (config !== null) writeFileSync(join(xdg, 'dev-setups/secrets.json'), JSON.stringify(config ?? { version: 1, default: { provider: 'infisical', projectId: 'proj-1' } }));
-  if (!noInfisical) {
-    // On the dry run (`-- true`) it prints a marker to both streams, which must never reach H output.
-    // Provider values win over host variables, as `infisical run` does.
-    writeFileSync(join(bin, 'infisical'), `#!/bin/sh
-[ "$1" = "--version" ] && exit 0
-echo "$@" >> "${rec}/infisical.args"
-rest=""; while [ "$#" -gt 0 ]; do [ "$1" = "--" ] && { shift; break; }; shift; done
-if [ "$1" = "true" ]; then
-  echo "PROVIDER-OUTPUT-LEAK" ; echo "PROVIDER-OUTPUT-LEAK" >&2
-  ${failDry ? 'exit 1' : ''}
-fi
-FAKE_SECRET_MARKER=from-provider exec "$@"
-`, { mode: 0o755 });
-  }
+function providerRig(opts) {
+  const { bin, rec, xdg, env } = fakeInfisicalRig(join(root, `rig${n++}`), opts);
   writeFileSync(join(bin, 'npx'), `#!/bin/sh
 echo "$@" >> "${rec}/npx.args"
 env | cut -d= -f1 >> "${rec}/npx.names"
 echo "$FAKE_SECRET_MARKER" >> "${rec}/npx.marker"
 echo '{"outcome":"success","containerId":"x"}'
 `, { mode: 0o755 });
-  const run = (...args) => h(args, { env: { PATH: `${bin}:${process.env.PATH}`, XDG_CONFIG_HOME: xdg, FAKE_SECRET_MARKER: 'from-host' } });
+  const run = (...args) => h(args, { env: { ...env, FAKE_SECRET_MARKER: 'from-host' } });
   const read = (f) => (existsSync(join(rec, f)) ? readFileSync(join(rec, f), 'utf8') : '');
   return { run, read, xdg };
 }

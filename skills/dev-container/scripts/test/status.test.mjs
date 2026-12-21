@@ -8,13 +8,12 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { makePinnedKitsDir } from '../../../../tests/kit-fixtures.mjs';
+import { fakeInfisicalRig, makePinnedKitsDir } from '../../../../tests/kit-fixtures.mjs';
 
 const SCRIPTS = dirname(dirname(fileURLToPath(import.meta.url)));
 const SKILL = dirname(SCRIPTS);
@@ -216,23 +215,7 @@ test('status reports Pinned Ref ages, egress, and unset host env names without p
   assert.equal(readFileSync(join(p, '.devcontainer/addons.json'), 'utf8'), before, 'status writes nothing');
 });
 
-/** A fake `infisical` first on PATH plus a secrets.json binding to it. It exports FAKE_PROVIDER_SET (comma-separated names, each given SECRET_VALUE), then runs everything after `--`. */
-function providerEnv({ set = [], failDry = false } = {}) {
-  const rig = join(root, `rig${n++}`);
-  const bin = join(rig, 'bin');
-  const xdg = join(rig, 'xdg');
-  mkdirSync(bin, { recursive: true });
-  mkdirSync(join(xdg, 'dev-setups'), { recursive: true });
-  writeFileSync(join(xdg, 'dev-setups/secrets.json'), JSON.stringify({ version: 1, default: { provider: 'infisical', projectId: 'proj-1' } }));
-  writeFileSync(join(bin, 'infisical'), `#!/bin/sh
-[ "$1" = "--version" ] && exit 0
-while [ "$#" -gt 0 ]; do [ "$1" = "--" ] && { shift; break; }; shift; done
-${failDry ? '[ "$1" = "true" ] && exit 1' : ''}
-for n in $(echo "$FAKE_PROVIDER_SET" | tr ',' ' '); do export "$n=${SECRET_VALUE}"; done
-exec "$@"
-`, { mode: 0o755 });
-  return { PATH: `${bin}:${process.env.PATH}`, XDG_CONFIG_HOME: xdg, FAKE_PROVIDER_SET: set.join(',') };
-}
+const providerEnv = (opts) => fakeInfisicalRig(join(root, `rig${n++}`), { ...opts, secretValue: SECRET_VALUE }).env;
 
 test('env-presence prints booleans only and refuses anything but --names', () => {
   const r = h(['env-presence', '--names', 'SEARCH_TOKEN,UNSET_ONE'], { SEARCH_TOKEN: SECRET_VALUE });
@@ -355,7 +338,7 @@ test('a Kit Secret only egress-proxy receives is reported in env.secrets and env
   for (const r of [unset, held, both, up]) assert.doesNotMatch(r.out, new RegExp(SECRET_VALUE), 'a secret value never reaches the output');
 });
 
-test('git identity comes from the dev service compose environment, and pending recreate compares only its ${NAME:-} expressions', () => {
+test('git identity comes from the dev service compose environment, and pending recreate compares only its ${NAME:-} expressions', async () => {
   const p = project([], undefined);
   assert.doesNotMatch(readFileSync(join(p, '.devcontainer/devcontainer.json'), 'utf8'), /GIT_/, 'no git remoteEnv');
   const compose = join(p, '.devcontainer/docker-compose.yml');
@@ -372,7 +355,18 @@ test('git identity comes from the dev service compose environment, and pending r
   assert.match(h(['status', p, '--skip-image-check']).doc.env.gitIdentity[1].note, /no GIT_AUTHOR_EMAIL/);
   writeFileSync(compose, original);
 
-  // A fake `docker` first on PATH answers from canned labels and logs every call.
+  // The pending-recreate comparison is a pure function of the label and the compose file's current hash.
+  const { envExpressionsChanged } = await import('../status.mjs');
+  const { composeEnvExpressionsHash } = await import('../manifests.mjs');
+  assert.equal(composeEnvExpressionsHash(p), label, 'the label written at assembly matches the compose file');
+  assert.equal(envExpressionsChanged(label, composeEnvExpressionsHash(p)), false);
+  assert.equal(envExpressionsChanged(undefined, label), null, 'no label on the container: unknown, not a guess');
+  assert.equal(envExpressionsChanged(label, null), null, 'no expressions to compare: unknown');
+  writeFileSync(compose, original.replace('GIT_AUTHOR_EMAIL: ${GIT_AUTHOR_EMAIL:-}', 'GIT_AUTHOR_EMAIL: ${MY_EMAIL:-}'));
+  assert.equal(envExpressionsChanged(label, composeEnvExpressionsHash(p)), true);
+  writeFileSync(compose, original);
+
+  // A thin fake `docker` first on PATH: whatever status asks, it never reads the container env (which holds values).
   const bin = join(root, 'docker-spy');
   const calls = join(root, 'docker-calls');
   mkdirSync(bin, { recursive: true });
@@ -380,34 +374,16 @@ test('git identity comes from the dev service compose environment, and pending r
 echo "$@" >> "${calls}"
 case "$1" in
   ps) printf 'abc123\\trunning\\n' ;;
-  inspect) printf '{"devcontainer.metadata":"[{\\\\"remoteEnv\\\\":{}}]"%s}\\tsha256:img\\n' "$FAKE_LABEL" ;;
-  image) echo '["l1"]' ;;
-  exec) printf '%s' "$FAKE_APPLIED" ;;
+  inspect) printf '{"dev-setups.env-expressions":"${label}"}\\tsha256:img\\n' ;;
   *) exit 1 ;;
 esac
 `, { mode: 0o755 });
-  chmodSync(join(bin, 'docker'), 0o755);
-  const applied = `sha256:${createHash('sha256').update(readFileSync(join(p, '.devcontainer/addons.json'))).digest('hex')}`;
-  const pending = (labelValue) => {
-    rmSync(calls, { force: true });
-    const r = h(['status', p, '--skip-image-check'], { PATH: `${bin}:${process.env.PATH}`, FAKE_APPLIED: applied, FAKE_LABEL: labelValue ? `,"dev-setups.env-expressions":"${labelValue}"` : '' });
-    assert.equal(r.code, 0, r.log);
-    const log = readFileSync(calls, 'utf8');
-    assert.ok(!/Config\.Env|\.Env\b/.test(log), `no command reads the container env:\n${log}`);
-    return r.doc.container;
-  };
-
-  const unchanged = pending(label);
-  assert.equal(unchanged.pendingRecreate, false, JSON.stringify(unchanged));
-  assert.deepEqual(unchanged.unknown, []);
-  const none = pending('');
-  assert.equal(none.pendingRecreate, null, 'no comparable record: unknown, not a guess');
-  assert.match(none.unknown.join(), /compose environment expressions/);
-  writeFileSync(compose, original.replace('GIT_AUTHOR_EMAIL: ${GIT_AUTHOR_EMAIL:-}', 'GIT_AUTHOR_EMAIL: ${MY_EMAIL:-}'));
-  const changed = pending(label);
-  assert.equal(changed.pendingRecreate, true);
-  assert.match(changed.reasons.join(), /compose environment/);
-  writeFileSync(compose, original);
+  const r = h(['status', p, '--skip-image-check'], { PATH: `${bin}:${process.env.PATH}` });
+  assert.equal(r.code, 0, r.log);
+  assert.equal(r.doc.container.found, true);
+  const log = readFileSync(calls, 'utf8');
+  assert.ok(/inspect/.test(log), 'the fake docker was consulted');
+  assert.ok(!/Config\.Env|\.Env\b/.test(log), `no command reads the container env:\n${log}`);
 });
 
 test('SC-09: after a Preset edit, status reports drift with a per-entry diff and the exact resync entries', () => {
