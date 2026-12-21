@@ -51,7 +51,7 @@ const infisical = {
 
 export const PROVIDERS = { env, infisical };
 
-const BINDING_FIELDS = new Set(['provider', 'projectId', 'env', 'path', 'domain']);
+const BINDING_FIELDS = new Set(Object.values(PROVIDERS).flatMap((p) => p.fields));
 const VALUE_LIKE_KEY = /token|secret|key|password/i;
 const MAX_FIELD_LENGTH = 128;
 
@@ -113,7 +113,9 @@ export function resolveBinding({ configText, projectPath, originSlug, configPath
   const merged = { ...(doc.default ?? {}), ...(own ?? {}) };
   if (!merged.provider) return { binding: { provider: 'env' } };
   const provider = PROVIDERS[merged.provider];
-  const binding = { ...provider.defaults, ...merged };
+  // Only the chosen provider's declared fields survive: a default's fields for another provider do not leak.
+  const withDefaults = { ...provider.defaults, ...merged };
+  const binding = Object.fromEntries(provider.fields.filter((f) => f in withDefaults).map((f) => [f, withDefaults[f]]));
   for (const f of provider.required ?? []) {
     if (!binding[f]) return { error: `${configPath}: provider "${binding.provider}" needs "${f}" for ${projectPath}` };
   }

@@ -663,6 +663,17 @@ test('without a secrets.json nothing changes: the devcontainer CLI runs unwrappe
   assert.equal(read('npx.marker').trim(), 'from-host');
 });
 
+test('an env project under an infisical default resolves to env only, with no foreign fields', async () => {
+  const { resolveBinding } = await import('../secret-provider.mjs');
+  const configText = JSON.stringify({ version: 1, default: { provider: 'infisical', projectId: 'p', env: 'dev', domain: 'https://secrets.example.com' }, projects: { '/work/plain': { provider: 'env' } } });
+  assert.deepEqual(resolveBinding({ configText, projectPath: '/work/plain' }).binding, { provider: 'env' });
+  const rig = providerRig({ config: { version: 1, default: { provider: 'infisical', projectId: 'p', domain: 'https://secrets.example.com' } } });
+  const p = dir();
+  const r = rig.run('bind-secrets', p, '--provider', 'env');
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.deepEqual(r.doc.binding, { provider: 'env' });
+});
+
 // ---------- bind-secrets ----------
 
 const secretsFile = (xdg) => join(xdg, 'dev-setups/secrets.json');

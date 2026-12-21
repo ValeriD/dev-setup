@@ -227,9 +227,7 @@ function hostEnv(project, projectSecrets, image, remoteEnv) {
   const layerSecrets = image.known ? secretDeclarations(image.layers) : [];
   const patVar = patHostVar(project, remoteEnv);
   // Every host variable this status looks at, asked of the Secret Provider once.
-  const wanted = new Set([...GIT_IDENTITY.map((n) => gitHostVar(project, n)), ...layerSecrets.map((s) => localEnvName(remoteEnv, s.name)),
-    ...projectSecrets.map((s) => s.hostEnv), ...kitSecrets.map((s) => s.hostEnv), patVar].filter(Boolean));
-  const presence = envPresence(project, [...wanted]);
+  const presence = envPresence(project, hostNames(project, remoteEnv, layerSecrets.map((s) => s.name), projectSecrets));
   const isSet = (name) => presence.set[name];
   /** A variable passed by a remoteEnv `${localEnv:…}` line: its host variable, whether that is set, or why it is not passed. */
   const passed = (name, why = '') => {
@@ -264,6 +262,18 @@ const kitSecretsOf = (project, remoteEnv) => {
   return composeEnvPassed(project, 'egress-proxy').filter((s) => s.name !== PAT_ENV && s.hostEnv !== pat);
 };
 
+/**
+ * The one collector of host variable names a status looks at: git identity, the remoteEnv lines named in
+ * `remoteNames`, project secrets, Kit Secrets and the PAT. Deduplicated, falsy entries dropped.
+ */
+const hostNames = (project, remoteEnv, remoteNames, projectSecrets = []) => [...new Set([
+  ...GIT_IDENTITY.map((n) => gitHostVar(project, n)),
+  ...remoteNames.map((n) => localEnvName(remoteEnv, n)),
+  ...projectSecrets.map((s) => s.hostEnv),
+  ...kitSecretsOf(project, remoteEnv).map((s) => s.hostEnv),
+  patHostVar(project, remoteEnv),
+].filter(Boolean))];
+
 /** The host variable git identity `name` comes from: the `dev` service's compose environment, or null. */
 const gitHostVar = (project, name) => composeEnvName(project, 'dev', name);
 
@@ -283,8 +293,7 @@ function patStatus(hostVar, isSet) {
 /** Shadow warnings for `H up`: names behind the project's remoteEnv `${localEnv:…}` lines, git identity, Kit Secrets and the PAT, set both on the host and by the provider. */
 export function shadowWarningsFor(project) {
   const remoteEnv = readRemoteEnv(project);
-  const names = [...new Set([...Object.keys(remoteEnv ?? {}).map((k) => localEnvName(remoteEnv, k)), ...GIT_IDENTITY.map((n) => gitHostVar(project, n)), ...kitSecretsOf(project, remoteEnv).map((s) => s.hostEnv), patHostVar(project, remoteEnv)].filter(Boolean))];
-  const { provider, shadowed } = envPresence(project, names);
+  const { provider, shadowed } = envPresence(project, hostNames(project, remoteEnv, Object.keys(remoteEnv ?? {})));
   return shadowWarnings(provider.name, shadowed);
 }
 

@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved
 Type: task
 Model: Sonnet
 Blocked by: 10
@@ -15,11 +15,15 @@ Follow-up from the second branch code review (Standards: Duplicated Code ×2; Sp
 
 ## Acceptance Criteria
 
-- [ ] An `env` project under an `infisical` default resolves to `{ provider: "env" }` only, and `bind-secrets` output carries no foreign fields.
-- [ ] `BINDING_FIELDS` is derived from `PROVIDERS`.
-- [ ] One collector feeds both `hostEnv()` and `shadowWarningsFor()`.
-- [ ] The existing status/helper tests pass with no expectation changes, beyond the new leak test.
+- [x] An `env` project under an `infisical` default resolves to `{ provider: "env" }` only, and `bind-secrets` output carries no foreign fields.
+- [x] `BINDING_FIELDS` is derived from `PROVIDERS`.
+- [x] One collector feeds both `hostEnv()` and `shadowWarningsFor()`.
+- [x] The existing status/helper tests pass with no expectation changes, beyond the new leak test.
 
 ## Testing
 
 Plug into the existing test setup: put the leak test in `skills/dev-container/scripts/test/helper.test.mjs` (in-process `resolveBinding`, plus `bind-secrets` output). No new test files, helper modules, npm scripts or containers. The spawn guard stays unchanged. Run only `node --test skills/dev-container/scripts/test/helper.test.mjs skills/dev-container/scripts/test/status.test.mjs`.
+
+## Comments
+
+Resolved. resolveBinding keeps only the chosen provider's declared fields (after defaults); BINDING_FIELDS derives from PROVIDERS; status.mjs has one hostNames() collector used by hostEnv() and shadowWarningsFor(). Leak test added to helper.test.mjs (in-process and bind-secrets). helper and status tests: 56 pass. Code review skipped as instructed.
