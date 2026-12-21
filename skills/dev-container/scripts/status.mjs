@@ -13,7 +13,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DEFAULT_GIT_BASE, describeEntry, fetchBySha, repoUrl } from './addons/index.mjs';
-import { copyFileFromContainer, docker, envPresence, shadowWarnings } from './docker.mjs';
+import { copyFileFromContainer, docker } from './docker.mjs';
+import { envPresence, shadowWarnings } from './secret-provider.mjs';
 import { lastObject, npmView } from './inspect.mjs';
 import { PROJECT, projectLayers } from './image-layers.mjs';
 import {

@@ -2,6 +2,10 @@
 // environment of the command it wraps. No value ever passes through the helper: check() discards
 // all output and reads only an exit code.
 import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export const CONFIG_VERSION = 1;
 export const INFISICAL_INSTALL_HINT = 'install the Infisical CLI (https://infisical.com/docs/cli/overview)';
@@ -78,6 +82,20 @@ export function validateConfig(doc) {
   return null;
 }
 
+/** Pure: parses and validates the text of secrets.json. Returns { doc } or { error } (prefixed with the config path). */
+function parseConfig(configText, configPath) {
+  let doc;
+  try { doc = JSON.parse(configText); } catch (e) { return { error: `${configPath}: not valid JSON (${e.message})` }; }
+  const bad = validateConfig(doc);
+  return bad ? { error: `${configPath}: ${bad}` } : { doc };
+}
+
+/** Pure: the `projects` key matching an origin slug, case-insensitively, or undefined. */
+const slugKeyOf = (projects, originSlug) => {
+  const slug = originSlug?.toLowerCase();
+  return slug ? Object.keys(projects).find((k) => k.toLowerCase() === slug) : undefined;
+};
+
 /**
  * Pure: resolves the Secret Provider binding for a project from the text of secrets.json.
  * Order: canonical project path, then origin slug, then default; the default sits under the
@@ -86,13 +104,11 @@ export function validateConfig(doc) {
  */
 export function resolveBinding({ configText, projectPath, originSlug, configPath = 'secrets.json' }) {
   if (configText === null || configText === undefined) return { binding: { provider: 'env' } };
-  let doc;
-  try { doc = JSON.parse(configText); } catch (e) { return { error: `${configPath}: not valid JSON (${e.message})` }; }
-  const bad = validateConfig(doc);
-  if (bad) return { error: `${configPath}: ${bad}` };
+  const parsed = parseConfig(configText, configPath);
+  if (parsed.error) return parsed;
+  const { doc } = parsed;
   const projects = doc.projects ?? {};
-  const slug = originSlug?.toLowerCase();
-  const slugKey = slug && Object.keys(projects).find((k) => k.toLowerCase() === slug);
+  const slugKey = slugKeyOf(projects, originSlug);
   const own = projects[projectPath] ?? (slugKey ? projects[slugKey] : undefined);
   const merged = { ...(doc.default ?? {}), ...(own ?? {}) };
   if (!merged.provider) return { binding: { provider: 'env' } };
@@ -113,9 +129,9 @@ export function resolveBinding({ configText, projectPath, originSlug, configPath
 export function withBinding({ configText, projectPath, originSlug, fields, configPath = 'secrets.json' }) {
   let doc = { version: CONFIG_VERSION, projects: {} };
   if (configText !== null && configText !== undefined) {
-    try { doc = JSON.parse(configText); } catch (e) { return { error: `${configPath}: not valid JSON (${e.message}); nothing was written` }; }
-    const bad = validateConfig(doc);
-    if (bad) return { error: `${configPath}: ${bad}; nothing was written` };
+    const parsed = parseConfig(configText, configPath);
+    if (parsed.error) return { error: `${parsed.error}; nothing was written` };
+    doc = parsed.doc;
   }
   const provider = PROVIDERS[fields.provider];
   if (!provider) return { error: `unknown provider "${fields.provider}" (known: ${Object.keys(PROVIDERS).join(', ')})` };
@@ -124,9 +140,8 @@ export function withBinding({ configText, projectPath, originSlug, fields, confi
     if (!provider.fields.includes(k)) return { error: `provider "${provider.name}" takes no "${k}"` };
   }
   const projects = { ...(doc.projects ?? {}) };
-  const slug = originSlug?.toLowerCase();
   const key = (projectPath in projects && projectPath)
-    || (slug && Object.keys(projects).find((k) => k.toLowerCase() === slug))
+    || slugKeyOf(projects, originSlug)
     || originSlug
     || projectPath;
   projects[key] = binding;
@@ -136,3 +151,110 @@ export function withBinding({ configText, projectPath, originSlug, fields, confi
   if (resolved.error) return { error: `${resolved.error}; nothing was written` };
   return { text, key, binding: resolved.binding };
 }
+
+// ---------- Host I/O: config file, git slug, per-project resolution, presence ----------
+
+/** True when the named variable is set to a non-empty string in this process. */
+export const isSet = (name) => typeof process.env[name] === 'string' && process.env[name] !== '';
+
+/** `<owner>/<repo>` of the project's `origin` remote, or null. */
+function originSlug(project) {
+  const r = spawnSync('git', ['-C', project, 'remote', 'get-url', 'origin'], { encoding: 'utf8' });
+  return r.status === 0 ? (r.stdout.trim().match(/[:/]([^/:]+\/[^/]+?)(?:\.git)?\/?$/)?.[1] ?? null) : null;
+}
+
+const providers = new Map();
+
+/** `${XDG_CONFIG_HOME:-~/.config}/dev-setups/secrets.json`: host-only, non-secret bindings. */
+const secretsConfigPath = () => join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'dev-setups', 'secrets.json');
+
+/**
+ * The project's resolved Secret Provider (config read and check() run once per helper invocation).
+ * Returns { provider, binding } or { error, hint } (fail closed: never falls back to `env`).
+ */
+export function providerFor(project) {
+  if (providers.has(project)) return providers.get(project);
+  const configPath = secretsConfigPath();
+  const configText = existsSync(configPath) ? readFileSync(configPath, 'utf8') : null;
+  const resolved = resolveBinding({ configText, projectPath: existsSync(project) ? realpathSync(project) : project, originSlug: configText ? originSlug(project) : null, configPath });
+  let result;
+  if (resolved.error) {
+    result = { error: resolved.error, hint: `fix ${configPath}` };
+  } else {
+    const provider = PROVIDERS[resolved.binding.provider];
+    const checked = provider.check(resolved.binding);
+    result = checked.ok
+      ? { provider, binding: resolved.binding }
+      : { error: `secret provider "${provider.name}" is not usable`, hint: checked.hint, name: provider.name };
+  }
+  providers.set(project, result);
+  return result;
+}
+
+/**
+ * `H bind-secrets`: writes the project's binding into secrets.json (atomically, keeping every other
+ * entry), then runs the provider's check(). Returns { key, config, binding, provider: { name, ok, hint? } }
+ * or { error } when nothing was written. Only non-secret binding fields are ever written or returned.
+ */
+export function bindSecrets(project, fields) {
+  const configPath = secretsConfigPath();
+  const projectPath = realpathSync(project);
+  const r = withBinding({
+    configText: existsSync(configPath) ? readFileSync(configPath, 'utf8') : null,
+    projectPath, originSlug: originSlug(projectPath), fields, configPath,
+  });
+  if (r.error) return { error: r.error, config: configPath };
+  mkdirSync(dirname(configPath), { recursive: true });
+  const tmp = `${configPath}.${process.pid}.tmp`;
+  writeFileSync(tmp, r.text);
+  renameSync(tmp, configPath);
+  providers.delete(project);
+  const resolved = providerFor(project);
+  const provider = resolved.error
+    ? { name: resolved.name ?? r.binding.provider, ok: false, hint: resolved.hint }
+    : { name: resolved.provider.name, ok: true };
+  return { key: r.key, config: configPath, binding: r.binding, provider };
+}
+
+const HELPER = join(dirname(fileURLToPath(import.meta.url)), 'dev-container.mjs');
+
+/** Names are variable names only; the same rule guards `env-presence --names`. */
+export const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * Which of `names` are set, as { provider: { name, ok, hint? }, set: { NAME: true|false|null }, shadowed: [NAME] }.
+ * Under `env` this reads the helper's own environment. Under another provider the helper re-runs itself
+ * as `env-presence` wrapped by the provider, with the host's own values of these names removed from its
+ * environment, so a `true` there means the provider supplies it. A name is set when the host or the
+ * provider has it, and shadowed when both do. When the provider is unusable every name is null (unknown).
+ * Only booleans cross the process boundary: no value is read here.
+ */
+export function envPresence(project, names) {
+  const resolved = providerFor(project);
+  if (resolved.error) {
+    return { provider: { name: resolved.name ?? null, ok: false, hint: resolved.hint, error: resolved.error }, set: Object.fromEntries(names.map((n) => [n, null])), shadowed: [] };
+  }
+  const host = Object.fromEntries(names.map((n) => [n, isSet(n)]));
+  const info = { name: resolved.provider.name, ok: true };
+  if (resolved.provider.name === 'env' || !names.length) return { provider: info, set: host, shadowed: [] };
+  const env = { ...process.env };
+  for (const n of names) delete env[n];
+  const argv = resolved.provider.wrap(resolved.binding, [process.execPath, HELPER, 'env-presence', '--names', names.join(',')]);
+  const r = spawnArgv(argv, { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'ignore'] });
+  let held = null;
+  try {
+    held = JSON.parse(r.stdout);
+  } catch { /* unknown below */ }
+  if (r.status !== 0 || !held) {
+    return { provider: { ...info, ok: false, hint: 'the provider could not report which names it sets' }, set: Object.fromEntries(names.map((n) => [n, null])), shadowed: [] };
+  }
+  return {
+    provider: info,
+    set: Object.fromEntries(names.map((n) => [n, host[n] || held[n] === true])),
+    shadowed: names.filter((n) => host[n] && held[n] === true),
+  };
+}
+
+/** `H status` and `H up` warning text for names set on the host and overridden by the provider. */
+export const shadowWarnings = (providerName, shadowed) => shadowed.map((n) => `${n} is set on the host and overridden by ${providerName}`);
+

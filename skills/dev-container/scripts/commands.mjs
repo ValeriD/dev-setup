@@ -6,7 +6,8 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { ManifestError } from './addons/index.mjs';
 import { assembleProject } from './assembler.mjs';
-import { bindSecrets, COSIGN_IMAGE, DEVCONTAINER_CLI, ENV_NAME } from './docker.mjs';
+import { COSIGN_IMAGE, DEVCONTAINER_CLI } from './docker.mjs';
+import { bindSecrets, ENV_NAME, isSet } from './secret-provider.mjs';
 import { UsageError } from './errors.mjs';
 import { inspect } from './inspect.mjs';
 import { planDisallow, planRemove, planRemovePreset, planRemoveSecret, presets } from './plans.mjs';
@@ -118,7 +119,7 @@ const COMMANDS = {
     options: { provider: { type: 'string' }, 'project-id': { type: 'string' }, env: { type: 'string' }, path: { type: 'string' }, domain: { type: 'string' } },
     fn: bindSecretsCommand,
   },
-  'env-presence': { positionals: 0, options: { names: { type: 'string' } }, fn: envPresence },
+  'env-presence': { positionals: 0, options: { names: { type: 'string' } }, fn: envPresenceCommand },
   up: { positionals: 1, options: { recreate: { type: 'boolean' } }, fn: (a, o, ctx) => withWarnings(up(a, o, ctx), a[0]) },
   'first-lockfile': { positionals: 1, options: {}, fn: firstLockfile },
   'import-lockfile': { positionals: 1, options: {}, fn: importLockfile },
@@ -140,10 +141,10 @@ function bindSecretsCommand([dir], opts) {
 }
 
 /** Internal: prints `{ NAME: true|false }` from this process's own environment, never a value. `H status` and `H up` re-run it under the Secret Provider. */
-function envPresence(_, { names }) {
+function envPresenceCommand(_, { names }) {
   const list = (names ?? '').split(',').filter(Boolean);
   if (!list.length || !list.every((n) => ENV_NAME.test(n))) throw new UsageError('env-presence: --names takes a comma-separated list of variable names');
-  return { doc: Object.fromEntries(list.map((n) => [n, typeof process.env[n] === 'string' && process.env[n] !== ''])), code: 0 };
+  return { doc: Object.fromEntries(list.map((n) => [n, isSet(n)])), code: 0 };
 }
 
 /** Adds the shadow warnings to a successful `up`. */

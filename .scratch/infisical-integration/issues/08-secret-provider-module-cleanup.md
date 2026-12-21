@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved
 Type: task
 Model: Sonnet
 Blocked by: 06
@@ -24,11 +24,15 @@ Follow-up from the branch code review (Standards: Divergent Change, Duplicated C
 
 ## Acceptance Criteria
 
-- [ ] `docker.mjs` holds no provider config, git slug or presence code.
-- [ ] Each duplicate above exists once.
-- [ ] The handler is renamed.
-- [ ] `node --test skills/dev-container/scripts/test/helper.test.mjs skills/dev-container/scripts/test/status.test.mjs skills/dev-container/scripts/test/assembler.test.mjs` passes.
+- [x] `docker.mjs` holds no provider config, git slug or presence code.
+- [x] Each duplicate above exists once.
+- [x] The handler is renamed.
+- [x] `node --test skills/dev-container/scripts/test/helper.test.mjs skills/dev-container/scripts/test/status.test.mjs skills/dev-container/scripts/test/assembler.test.mjs` passes.
 
 ## Testing
 
 No new tests. Run the three files above only.
+
+## Comments
+
+Resolved. Provider config I/O (`secretsConfigPath`, `providerFor`, `bindSecrets`, `originSlug`, `envPresence`, `shadowWarnings`) moved from `docker.mjs` into `secret-provider.mjs`, which stays one module (pure functions and host I/O in separate sections; it already spawned `infisical`). `parseConfig` and `slugKeyOf` now back both `resolveBinding` and `withBinding`; `blockedResult` in `project.mjs` serves all four call sites; `isSet` is defined once and exported; the `env-presence` handler is `envPresenceCommand`. Three test files pass (63 tests), no test edits. Code review skipped by request.
