@@ -698,7 +698,7 @@ test('assembleProject omits mcp-gateway when zero stdio MCPs exist, adds Kits cl
     /mcp-gateway-image.*digest-pinned/i,
   );
   assert.throws(
-    () => assembleProject({ ...common, addonBuilderImage: undefined, kits: [] }),
+    () => assembleProject({ ...common, addonBuilderImage: 'ghcr.io/valerid/dev-setup/addon-builder:latest', kits: [] }),
     /addon-builder-image.*digest-pinned/i,
   );
   assert.throws(
@@ -828,10 +828,18 @@ test('renderDevDockerfile and compose-render emit conditional git_pat secrets an
   );
 
   // Zero-digest Kit overlay always fails closed
+  const zeroKits = mkdtempSync(join(root, 'zero-kits-'));
+  mkdirSync(join(zeroKits, 'claude'), { recursive: true });
+  const claudeKitRaw = readFileSync(join(REPO, 'catalog/kits/claude/kit.json'), 'utf8');
+  writeFileSync(
+    join(zeroKits, 'claude/kit.json'),
+    claudeKitRaw.replace(/@sha256:[0-9a-f]{64}/, `@sha256:${'0'.repeat(64)}`),
+  );
   assert.throws(
     () =>
       assembleProject({
         repo: REPO,
+        kitsDir: zeroKits,
         toolchain: 'node',
         projectDir: proj,
         image: DEV_IMAGE,
