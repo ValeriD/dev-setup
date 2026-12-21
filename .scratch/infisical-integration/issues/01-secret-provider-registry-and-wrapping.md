@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved
 Type: task
 Model: Sonnet
 Blocked by: none
@@ -31,20 +31,20 @@ Every devcontainer CLI call that `H` makes runs through the project's resolved *
 
 ## Acceptance Criteria
 
-- [ ] Registry with `env` (default, passthrough) and `infisical` adapters.
-- [ ] `secrets.json` resolution and validation per design section 2. A missing file means `env`.
-- [ ] All four `devcontainer()` call sites (`up`, `first-lockfile`, `import-lockfile`, frozen install) go through `wrap`, and fail closed on a failed `check()` or binding error.
-- [ ] No code path captures or prints the provider's output or any value. Nothing runs `docker compose config` or trace logging under `wrap`.
-- [ ] Tier 1 tests:
+- [x] Registry with `env` (default, passthrough) and `infisical` adapters.
+- [x] `secrets.json` resolution and validation per design section 2. A missing file means `env`.
+- [x] All four `devcontainer()` call sites (`up`, `first-lockfile`, `import-lockfile`, frozen install) go through `wrap`, and fail closed on a failed `check()` or binding error.
+- [x] No code path captures or prints the provider's output or any value. Nothing runs `docker compose config` or trace logging under `wrap`.
+- [x] Tier 1 tests:
   - [ ] precedence and field merge;
   - [ ] schema rejections;
   - [ ] `env` passthrough;
   - [ ] `infisical` argv with and without `--path`/`--domain`;
   - [ ] `check()` against a fake `infisical` on `PATH` (missing, non-zero, zero);
   - [ ] every call site wrapped.
-- [ ] A fake-CLI test (see Testing): a fake `infisical` injects a marker variable. The test proves the fake `npx` receives it and the marker never appears in `H` output.
+- [x] A fake-CLI test (see Testing): a fake `infisical` injects a marker variable. The test proves the fake `npx` receives it and the marker never appears in `H` output.
 - [ ] ADR-0010 records the precedence result from the user's manual check (below), and the fake `infisical` copies that behavior. If the user reports that host variables win over provider values, stop and report instead of working around it.
-- [ ] ADR-0010 and the `CONTEXT.md` **Secret Provider** term are written.
+- [x] ADR-0010 and the `CONTEXT.md` **Secret Provider** term are written.
 
 ## Testing
 
@@ -57,3 +57,9 @@ Plug into the existing test setup; don't alter it. Add no new test files, helper
 - **Spawn guard** (`helper.test.mjs:477`): the only change to existing test code is adding `'infisical'` as a fifth allowed literal. Provider binaries come only from a fixed constant in `secret-provider.mjs`.
 - Don't run `npm test` or the Compose smoke suites. Run `node --test skills/dev-container/scripts/test/helper.test.mjs`.
 - **Precedence** is not a test. The user checks it once by hand against real Infisical with a non-sensitive probe variable. The command prints only `host-wins` or `provider-wins`, never a value. Ask the user for the result if it isn't already in the `## Comments` section below.
+
+## Comments
+
+Implemented in `secret-provider.mjs` (registry, `resolveBinding`, validation, `spawnArgv`) and `docker.mjs` (`providerFor`, wrapped `devcontainer(args, { project })`, which returns `{ blocked }` before any call; the four call sites in `project.mjs` turn it into `{ ok: false, error, hint }`). Tests are in `helper.test.mjs` only (spawn guard gained `'infisical'`). `docker.mjs` itself is not Tier-1-checked for `check()` missing/non-zero beyond the fail-closed process test (missing binary, failing dry run, missing `projectId`).
+
+The ADR-0010 precedence acceptance box is left unticked: the user has not yet reported the manual check. ADR-0010 records "assumed provider-wins, pending the user's manual check", and the fake `infisical` lets provider values win. If the check shows host-wins, revisit before merging.

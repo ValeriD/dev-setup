@@ -203,7 +203,8 @@ export function up([dir], { recreate }) {
   const project = resolve(dir);
   const args = ['up', '--workspace-folder', project];
   if (recreate) args.push('--remove-existing-container');
-  const r = devcontainer(args);
+  const r = devcontainer(args, { project });
+  if (r.blocked) return { doc: { ok: false, dir: project, ...r.blocked } };
   let result = {};
   try {
     result = JSON.parse(r.out.trim().split('\n').pop());
@@ -222,7 +223,8 @@ export function firstLockfile([dir]) {
   }
   // The image sets pnpm_config_frozen_lockfile=true, so the first install must opt out explicitly.
   const script = `${before.hasPackageJson ? '' : 'pnpm init >/dev/null && '}pnpm install --no-frozen-lockfile`;
-  const r = devcontainer(['exec', '--workspace-folder', project, 'sh', '-c', script]);
+  const r = devcontainer(['exec', '--workspace-folder', project, 'sh', '-c', script], { project });
+  if (r.blocked) return { doc: { ok: false, dir: project, ...r.blocked } };
   const created = existsSync(join(project, 'pnpm-lock.yaml'));
   if (r.code !== 0 || !created) return { doc: { ok: false, dir: project, error: 'pnpm install inside the container failed', log: tail(r.err + '\n' + r.out) } };
   return { doc: { ok: true, dir: project, lockfile: 'pnpm-lock.yaml', createdPackageJson: !before.hasPackageJson } };
@@ -240,7 +242,8 @@ export function importLockfile([dir]) {
   // `pnpm import` honours the image's frozen-lockfile policy, so it opts out for this one run.
   const script = 'npm pkg set "packageManager=pnpm@$(pnpm --version)" && pnpm_config_frozen_lockfile=false pnpm import' +
     ` && rm -f ${from.join(' ')} && npm pkg get packageManager`;
-  const r = devcontainer(['exec', '--workspace-folder', project, 'sh', '-c', script]);
+  const r = devcontainer(['exec', '--workspace-folder', project, 'sh', '-c', script], { project });
+  if (r.blocked) return { doc: { ok: false, dir: project, ...r.blocked } };
   if (r.code !== 0 || !existsSync(join(project, 'pnpm-lock.yaml'))) {
     if (original !== null) writeFileSync(packageJson, original); // leave no half-converted project behind
     rmSync(join(project, 'pnpm-lock.yaml'), { force: true });
@@ -261,7 +264,8 @@ export function frozenInstall([dir]) {
   if (!existsSync(join(project, 'pnpm-lock.yaml'))) {
     return { doc: { ok: false, dir: project, error: 'no pnpm-lock.yaml: convert the project (import-lockfile) or create a first lockfile before a frozen install' } };
   }
-  const r = devcontainer(['exec', '--workspace-folder', project, 'pnpm', 'install', '--frozen-lockfile']);
+  const r = devcontainer(['exec', '--workspace-folder', project, 'pnpm', 'install', '--frozen-lockfile'], { project });
+  if (r.blocked) return { doc: { ok: false, dir: project, ...r.blocked } };
   const output = r.out + '\n' + r.err;
   // With the image's strictDepBuilds the dependencies are installed but pnpm exits non-zero
   // (ERR_PNPM_IGNORED_BUILDS) naming the build scripts it did not run; without it, it only warns.

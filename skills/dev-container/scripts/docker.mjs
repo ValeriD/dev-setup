@@ -1,8 +1,9 @@
 // Unified Docker, devcontainer CLI, and cosign subprocess adapter for the skill helper.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { PROVIDERS, resolveBinding, spawnArgv } from './secret-provider.mjs';
 
 /** Same pin as CI (CLI_VERSION) and README.md. */
 export const DEVCONTAINER_CLI = '@devcontainers/cli@0.89.0';
@@ -22,9 +23,46 @@ export function docker(args, opts = {}) {
   return { code: r.status, out: (r.stdout ?? '').trim(), err: spawnFailure(r) };
 }
 
-/** Run `npx -y @devcontainers/cli@... <args>` and return `{ code, out, err }`. */
-export function devcontainer(args, opts = {}) {
-  const r = spawnSync('npx', ['-y', DEVCONTAINER_CLI, ...args], { encoding: 'utf8', maxBuffer: 64 << 20, ...opts });
+/** `<owner>/<repo>` of the project's `origin` remote, or null. */
+function originSlug(project) {
+  const r = spawnSync('git', ['-C', project, 'remote', 'get-url', 'origin'], { encoding: 'utf8' });
+  return r.status === 0 ? (r.stdout.trim().match(/[:/]([^/:]+\/[^/]+?)(?:\.git)?\/?$/)?.[1] ?? null) : null;
+}
+
+const providers = new Map();
+
+/**
+ * The project's resolved Secret Provider (config read and check() run once per helper invocation).
+ * Returns { provider, binding } or { error, hint } (fail closed: never falls back to `env`).
+ */
+export function providerFor(project) {
+  if (providers.has(project)) return providers.get(project);
+  const configPath = join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'dev-setups', 'secrets.json');
+  const configText = existsSync(configPath) ? readFileSync(configPath, 'utf8') : null;
+  const resolved = resolveBinding({ configText, projectPath: existsSync(project) ? realpathSync(project) : project, originSlug: configText ? originSlug(project) : null, configPath });
+  let result;
+  if (resolved.error) {
+    result = { error: resolved.error, hint: `fix ${configPath}` };
+  } else {
+    const provider = PROVIDERS[resolved.binding.provider];
+    const checked = provider.check(resolved.binding);
+    result = checked.ok
+      ? { provider, binding: resolved.binding }
+      : { error: `secret provider "${provider.name}" is not usable`, hint: checked.hint };
+  }
+  providers.set(project, result);
+  return result;
+}
+
+/**
+ * Run `npx -y @devcontainers/cli@... <args>` through the project's Secret Provider and return
+ * `{ code, out, err }`, or `{ blocked: { error, hint } }` before any call when the provider is unusable.
+ */
+export function devcontainer(args, { project, ...opts } = {}) {
+  const resolved = providerFor(project);
+  if (resolved.error) return { blocked: { error: resolved.error, hint: resolved.hint } };
+  const argv = resolved.provider.wrap(resolved.binding, ['npx', '-y', DEVCONTAINER_CLI, ...args]);
+  const r = spawnArgv(argv, { encoding: 'utf8', maxBuffer: 64 << 20, ...opts });
   return { code: r.status, out: r.stdout ?? '', err: r.stderr ?? '' };
 }
 

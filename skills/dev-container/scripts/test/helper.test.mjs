@@ -478,7 +478,7 @@ test('the helper only spawns fixed programs, never commits, and inspect never ru
   for (const f of readdirSync(SCRIPTS).filter((x) => x.endsWith('.mjs'))) {
     const src = readFileSync(join(SCRIPTS, f), 'utf8');
     for (const m of src.matchAll(/\bspawn(?:Sync)?\(\s*([^,]+),/g)) {
-      assert.match(m[1], /^'(git|docker|npx|npm)'$/, `${f}: spawn of ${m[1]}`);
+      assert.match(m[1], /^'(git|docker|npx|npm|infisical)'$/, `${f}: spawn of ${m[1]}`);
     }
     assert.doesNotMatch(src, /\bexec(File)?(Sync)?\(|\bfork\(/, `${f} spawns only fixed programs through spawnSync`);
     assert.doesNotMatch(src, /\bcommit\b/, `${f} must not run git commit, directly or through sh -c`);
@@ -557,4 +557,130 @@ test('imageChanges lists Agent version changes and only the commits that touch t
   assert.equal(unknown.log, null);
   assert.match(unknown.logNote, /not in the dev-setups checkout.*fetch/);
   assert.equal(unknown.versions.length, 3, 'an unlabelled image shows every version as new');
+});
+
+// ---------- Secret Provider (ADR-0010) ----------
+
+test('resolveBinding: path beats origin slug beats default, merged field by field', async () => {
+  const { resolveBinding } = await import('../secret-provider.mjs');
+  const configText = JSON.stringify({
+    version: 1,
+    default: { provider: 'infisical', env: 'dev', domain: 'https://secrets.example.com' },
+    projects: {
+      'acme/app': { projectId: 'by-slug', env: 'staging' },
+      '/work/app': { projectId: 'by-path' },
+      '/work/plain': { provider: 'env' },
+    },
+  });
+  const r = (projectPath, originSlug) => resolveBinding({ configText, projectPath, originSlug });
+  assert.deepEqual(r('/work/app', 'acme/app').binding, { provider: 'infisical', projectId: 'by-path', env: 'dev', path: '/', domain: 'https://secrets.example.com' });
+  assert.deepEqual(r('/elsewhere', 'Acme/App').binding, { provider: 'infisical', projectId: 'by-slug', env: 'staging', path: '/', domain: 'https://secrets.example.com' });
+  assert.equal(r('/work/plain', null).binding.provider, 'env');
+  assert.match(r('/elsewhere', null).error, /needs "projectId" for \/elsewhere/, 'default alone lacks a required field');
+  assert.deepEqual(resolveBinding({ configText: undefined, projectPath: '/x' }).binding, { provider: 'env' }, 'a missing file means env');
+  assert.deepEqual(resolveBinding({ configText: '{"version":1}', projectPath: '/x' }).binding, { provider: 'env' });
+});
+
+test('resolveBinding rejects unknown keys, value-like fields, a wrong version and bad JSON', async () => {
+  const { resolveBinding } = await import('../secret-provider.mjs');
+  const err = (doc) => resolveBinding({ configText: typeof doc === 'string' ? doc : JSON.stringify(doc), projectPath: '/x' }).error;
+  const ok = { provider: 'infisical', projectId: 'p' };
+  assert.match(err('{nope'), /not valid JSON/);
+  assert.match(err({ version: 2 }), /version must be 1/);
+  assert.match(err({ version: 1, extra: 1 }), /unknown top-level key "extra"/);
+  assert.match(err({ version: 1, default: { ...ok, color: 'x' } }), /unknown field "color"/);
+  assert.match(err({ version: 1, default: { ...ok, token: 'x' } }), /looks like it holds a secret/);
+  assert.match(err({ version: 1, projects: { '/x': { ...ok, clientSecret: 'x' } } }), /looks like it holds a secret/);
+  assert.match(err({ version: 1, default: { ...ok, path: '/' + 'a'.repeat(128) } }), /longer than 128/);
+  assert.equal(err({ version: 1, default: { ...ok, domain: 'https://' + 'a'.repeat(200) + '.example.com' } }), undefined, 'domain is exempt from the length rule');
+  assert.match(err({ version: 1, default: { provider: 'vault' } }), /unknown provider "vault"/);
+  assert.match(err({ version: 1, default: { ...ok, domain: 'http://x' } }), /https:\/\/ URL/);
+});
+
+test('provider wrapping: env passes the command through, infisical builds its run command line', async () => {
+  const { PROVIDERS } = await import('../secret-provider.mjs');
+  const cmd = ['npx', '-y', 'cli', 'up'];
+  assert.deepEqual(PROVIDERS.env.wrap({ provider: 'env' }, cmd), cmd);
+  assert.deepEqual(PROVIDERS.infisical.wrap({ projectId: 'p', env: 'dev' }, cmd),
+    ['infisical', 'run', '--projectId', 'p', '--env', 'dev', '--', ...cmd]);
+  assert.deepEqual(PROVIDERS.infisical.wrap({ projectId: 'p', env: 'dev', path: '/a', domain: 'https://s.example.com' }, cmd),
+    ['infisical', 'run', '--projectId', 'p', '--env', 'dev', '--path', '/a', '--domain', 'https://s.example.com', '--', ...cmd]);
+});
+
+/** A project, a fake provider config home, and fake `infisical`/`npx` first on PATH. */
+function providerRig({ failDry = false, noInfisical = false, config } = {}) {
+  const rig = join(root, `rig${n++}`);
+  const bin = join(rig, 'bin');
+  const rec = join(rig, 'rec');
+  const xdg = join(rig, 'xdg');
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(rec);
+  mkdirSync(join(xdg, 'dev-setups'), { recursive: true });
+  if (config !== null) writeFileSync(join(xdg, 'dev-setups/secrets.json'), JSON.stringify(config ?? { version: 1, default: { provider: 'infisical', projectId: 'proj-1' } }));
+  if (!noInfisical) {
+    // On the dry run (`-- true`) it prints a marker to both streams, which must never reach H output.
+    // Provider values win over host variables, as `infisical run` does.
+    writeFileSync(join(bin, 'infisical'), `#!/bin/sh
+[ "$1" = "--version" ] && exit 0
+echo "$@" >> "${rec}/infisical.args"
+rest=""; while [ "$#" -gt 0 ]; do [ "$1" = "--" ] && { shift; break; }; shift; done
+if [ "$1" = "true" ]; then
+  echo "PROVIDER-OUTPUT-LEAK" ; echo "PROVIDER-OUTPUT-LEAK" >&2
+  ${failDry ? 'exit 1' : ''}
+fi
+FAKE_SECRET_MARKER=from-provider exec "$@"
+`, { mode: 0o755 });
+  }
+  writeFileSync(join(bin, 'npx'), `#!/bin/sh
+echo "$@" >> "${rec}/npx.args"
+env | cut -d= -f1 >> "${rec}/npx.names"
+echo "$FAKE_SECRET_MARKER" >> "${rec}/npx.marker"
+echo '{"outcome":"success","containerId":"x"}'
+`, { mode: 0o755 });
+  const run = (...args) => h(args, { env: { PATH: `${bin}:${process.env.PATH}`, XDG_CONFIG_HOME: xdg, FAKE_SECRET_MARKER: 'from-host' } });
+  const read = (f) => (existsSync(join(rec, f)) ? readFileSync(join(rec, f), 'utf8') : '');
+  return { run, read };
+}
+
+test('with a fake infisical, every devcontainer call site runs wrapped and no provider output reaches H', () => {
+  const { run, read } = providerRig();
+  const calls = [
+    ['up', dir()],
+    ['first-lockfile', dir()],
+    ['import-lockfile', dir({ 'package.json': '{}', 'yarn.lock': '' })],
+    ['frozen-install', dir({ 'package.json': '{}', 'pnpm-lock.yaml': '' })],
+  ];
+  for (const [cmd, p] of calls) {
+    const r = run(cmd, p);
+    assert.doesNotMatch(r.out + r.err, /PROVIDER-OUTPUT-LEAK|from-provider/, cmd);
+    assert.doesNotMatch(r.out + r.err, /not usable/, cmd);
+  }
+  const lines = read('infisical.args').trim().split('\n');
+  assert.equal(lines.filter((l) => l.endsWith('-- true')).length, 4, 'check() ran its dry run once per H process, not once per call');
+  const real = lines.filter((l) => !l.endsWith('-- true'));
+  assert.equal(real.length, 4, 'one wrapped devcontainer call per call site');
+  for (const l of real) assert.match(l, /^run --projectId proj-1 --env dev --path \/ -- npx -y @devcontainers\/cli@\S+ (up|exec)\b/);
+  const markers = read('npx.marker').trim().split('\n');
+  assert.deepEqual(markers, Array(4).fill('from-provider'), 'the fake npx received the provider variable, and it wins over the host value');
+  assert.ok(read('npx.names').split('\n').includes('FAKE_SECRET_MARKER'));
+});
+
+test('a failed check or a bad binding fails closed before any devcontainer call', () => {
+  for (const rig of [providerRig({ failDry: true }), providerRig({ noInfisical: true }), providerRig({ config: { version: 1, default: { provider: 'infisical' } } })]) {
+    const r = rig.run('up', dir());
+    assert.equal(r.doc.ok, false);
+    assert.ok(r.doc.error && r.doc.hint, r.out);
+    assert.doesNotMatch(r.out + r.err, /PROVIDER-OUTPUT-LEAK/);
+    assert.equal(rig.read('npx.args'), '', 'no devcontainer call was made');
+  }
+  const noCli = providerRig({ noInfisical: true }).run('up', dir());
+  assert.match(noCli.doc.hint, /install the Infisical CLI/);
+});
+
+test('without a secrets.json nothing changes: the devcontainer CLI runs unwrapped', () => {
+  const { run, read } = providerRig({ config: null });
+  const r = run('up', dir());
+  assert.equal(r.doc.ok, true, r.out);
+  assert.equal(read('infisical.args'), '', 'the provider was never run');
+  assert.equal(read('npx.marker').trim(), 'from-host');
 });
