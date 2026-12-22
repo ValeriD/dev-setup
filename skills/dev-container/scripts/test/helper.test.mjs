@@ -947,6 +947,16 @@ test('the documented flows: disallowing a domain reaches egress-proxy.json, remo
   assert.equal(h(['validate', p]).code, 0);
 });
 
+test('every reference that edits addons.json runs assemble after it, and none edits a generated file', () => {
+  // update.md and migrate.md are rewritten with the update and migration commands (one-command-setup 05).
+  const refs = ['addons', 'egress-and-secrets', 'presets', 'status', 'onboard'];
+  for (const name of refs) {
+    const text = readFileSync(join(SKILL, 'references', `${name}.md`), 'utf8');
+    assert.match(text, /`H assemble <(dir|path)>`/, name);
+    assert.doesNotMatch(text, /remoteEnv: delete|(add|delete|edit)[^.\n]*`(remoteEnv|\.devcontainer\/(devcontainer|egress-proxy|addons\.resolved|addons\.lock)\.json|Dockerfile|docker-compose\.yml)`/i, name);
+  }
+});
+
 // ---------- bind-secrets ----------
 
 const secretsFile = (xdg) => join(xdg, 'dev-setups/secrets.json');

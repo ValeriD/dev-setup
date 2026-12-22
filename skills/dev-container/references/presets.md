@@ -10,20 +10,22 @@ Branch on what the user asked for, then follow that section. Each ends on the co
 
 1. Run `H presets`. With no valid Presets, say so and skip the pick. Otherwise show each valid Preset's name and `description` and ask which to adopt (any number, or none).
 2. For each picked Preset, append every entry of its `addons` to the project's `addons` array, each with `"preset": "<name>"` added and nothing else changed. Their domains come with them; the project's top-level `egress` stays as it is.
+3. Run `H assemble <dir>` and show the diff ([Apply](../SKILL.md#apply)).
 
-**Done when `H validate <dir>` returns `ok: true` and its `presets` counts equal the picked Presets' entry counts.** If `validate` reports a skill name declared twice (two Presets ship the same skill), show it and ask which Preset to leave out.
+**Done when `H validate <dir>` returns `ok: true` and its `presets` counts equal the picked Presets' entry counts.** If `assemble` reports a skill name declared twice (two Presets ship the same skill), show it and ask which Preset to leave out. Outside onboarding, go on with **Finish** of [addons.md](addons.md).
 
 ## Remove a Preset from a project
 
 1. Run `H plan-remove-preset <dir> <name>`. It is read-only and says:
    - `remove`: every entry tagged with the Preset (by index in `addons`);
    - `dropsWithEntries`: the domains on those entries, which go with them, each with `stillAllowedBy` (a staying entry's egress, the top-level `egress`, or `Base: …` / `Toolchain: …`); empty means the domain stops being reachable;
-   - `secretsWithEntries`: the Secrets those entries declare, each with `stillDeclaredBy` and `remoteEnv` (`delete`, `keep` or `none`), as in **Remove** of [addons.md](addons.md);
+   - `secretsWithEntries`: the Secrets those entries declare, each with `stillDeclaredBy`, `removeHostEnv` and `unsetOnHost`, as in **Remove** of [addons.md](addons.md);
    - `note`, when `layers.known` is false: the Base and Toolchain layers couldn't be checked; say so, as in **Remove** of [addons.md](addons.md).
-2. Show that plan in words, naming the domains that stop being allowed and the `remoteEnv` lines that go, and ask once to apply it.
-3. On yes, delete the `remove` entries from `.devcontainer/addons.json`, and the `remoteEnv` line of each secret with `remoteEnv: delete` (as in **Remove** of [addons.md](addons.md), never showing a value; say the user can unset `unsetOnHost` on the host). Everything else stays untouched, the top-level `egress` and `secrets` included: they are what the project itself needs.
+2. Show that plan in words, naming the domains that stop being allowed and the Secrets the container stops receiving, and ask once to apply it.
+3. On yes, delete the `remove` entries from `.devcontainer/addons.json`, and the `hostEnv` name of each secret with `removeHostEnv: true`. Everything else stays untouched, the top-level `egress` and `secrets` included: they are what the project itself needs.
+4. Run `H assemble <dir>` and show the diff ([Apply](../SKILL.md#apply)). Then tell the user they can unset each `unsetOnHost` on the host if nothing else of theirs uses it.
 
-**Done when `H validate <dir>` returns `ok: true` and `presets` no longer lists `<name>`, or the user declined.**
+**Done when `H validate <dir>` returns `ok: true` and `presets` no longer lists `<name>`, or the user declined.** Then go on with **Finish** of [addons.md](addons.md).
 
 ## Save a project's add-ons as a Preset
 

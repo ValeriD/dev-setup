@@ -30,13 +30,13 @@ Run `H toolchains --dir <path>`.
 1. `H verify-image <toolchain>` resolves the Toolchain's published image to a digest and verifies its signature and provenance. On `ok: false`, report `failed`, `error` and `detail`, and stop: nothing is written without a verified image. On success, `image` is the reference to use.
 2. `H assemble <toolchain> <path> --image <image>`. Add `--pat-env-var <NAME>` only if the user names a different host variable for their repository PAT, and `--kits <list>` if they pick specific Kits.
 
-This writes `.devcontainer/{Dockerfile,docker-compose.yml,devcontainer.json,addons.json,addons.resolved.json,egress-proxy.json}`.
+This records the choices in `.devcontainer/addons.json`, pins what they resolve to in `addons.lock.json`, and generates the other files in `.devcontainer/` from the two.
 
 **Done when `H validate <path>` returns `ok: true`.** If it reports problems, show them and stop.
 
 ## 3a. Adopt Presets
 
-Read [presets.md](presets.md) and follow its **Adopt** section for this project.
+Read [presets.md](presets.md) and follow its **Adopt** section for this project. After adding entries, run `H assemble <path>`, which generates the files that carry them.
 
 **Done when the user picked Presets (or none) and `H validate <path>` returns `ok: true`.**
 

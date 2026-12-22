@@ -26,7 +26,8 @@ An Agent Add-on is added to a project only after the user has seen what it conta
 6. On yes, edit `.devcontainer/addons.json`:
    - append `entry` exactly as returned, untagged (no `preset` field);
    - add each agreed extra domain to that entry's own `egress` (create the array if needed). Never put an add-on's domain in the top-level `egress`: that list is what the project itself needs, and removing an add-on never touches it.
-7. If the entry names secrets (`env`, `bearerTokenEnv`), the entry already holds the manifest reference: for each name, do step 3 of **Add a secret** in [egress-and-secrets.md](egress-and-secrets.md) (the `remoteEnv` line), and tell the user what to export, as that section says. Never ask for a value.
+7. If the entry names secrets (`env`, `bearerTokenEnv`), the entry itself declares them. For each name, do step 3 of **Add a secret** in [egress-and-secrets.md](egress-and-secrets.md) (a differently named host variable), and tell the user what to export, as that section says. Never ask for a value.
+8. Run `H assemble <dir>` and show the diff ([Apply](../SKILL.md#apply)).
 
 **Done when `H validate <dir>` returns `ok: true`, or the user declined.**
 
@@ -36,13 +37,14 @@ An Agent Add-on is added to a project only after the user has seen what it conta
 2. Run `H plan-remove <dir> <index>`. It is read-only and says:
    - `remove`: the entry. With `presetNote`, the entry came from a Preset: say that the project will differ from that Preset, and offer removing the whole Preset instead ([presets.md](presets.md));
    - `dropsWithEntry`: the entry's own egress domains, which go with it. Each has `stillAllowedBy`: a staying entry's egress, the top-level `egress` (what the project itself needs), or `Base: …` / `Toolchain: …` (a Base or Toolchain layer that also allows it) that keeps it allowed; empty means the domain stops being reachable;
-   - `secretsWithEntry`: the Secrets the entry declares, which go with it. Each has `stillDeclaredBy` (a staying MCP entry, or `container-wide` for the top-level `secrets`) and `remoteEnv`: `delete` when nothing else declares it, `keep` when something does (`stillDeclaredBy` may name `Base: …` or `Toolchain: …`), `none` when there is no line.
-   - `note`, when `layers.known` is false (the pinned image is not local; nothing is pulled): say the Base and Toolchain layers couldn't be checked, so one of them may still allow a dropped domain or declare a dropped secret (keep that `remoteEnv` line if so). The plan is still valid.
+   - `secretsWithEntry`: the Secrets the entry declares, which go with it. Each has `stillDeclaredBy` (a staying MCP entry, `container-wide` for the top-level `secrets`, or `Base: …`, `Toolchain: …` or `Kit <name>: …`); empty means the container stops receiving it. `removeHostEnv: true`: its `hostEnv` mapping goes too. `unsetOnHost`: the host variable nothing in the project needs any more.
+   - `note`, when `layers.known` is false (the pinned image is not local; nothing is pulled): say the Base and Toolchain layers couldn't be checked, so one of them may still allow a dropped domain or declare a dropped secret, which the container then still receives. The plan is still valid.
 3. Show the plan and ask once to apply it.
-4. On yes, delete the entry. Its domains and secret names go with it; the top-level `egress` and `secrets` stay untouched. For each secret with `remoteEnv: delete`, delete its `"NAME": …` line from `remoteEnv` in `.devcontainer/devcontainer.json`, editing the text so every other line and comment stays; never show the value. Then tell the user they can unset `unsetOnHost` on the host if nothing else of theirs uses it.
+4. On yes, delete the entry. Its domains and secret names go with it; the top-level `egress` and `secrets` stay untouched. For each secret with `removeHostEnv: true`, delete its name from `hostEnv` (drop the object if it is now empty).
+5. Run `H assemble <dir>` and show the diff ([Apply](../SKILL.md#apply)). Then tell the user they can unset each `unsetOnHost` on the host if nothing else of theirs uses it.
 
 **Done when `H validate <dir>` returns `ok: true`, or the user declined.**
 
 ## Finish
 
-The project layer is installed when the container is created. After all the user's changes, ask once: "Recreate the dev container now to apply them? Recreating ends any agent sessions running inside." On yes, run `H up <dir> --recreate`. On no, say the changes apply at the next recreate. Print the changed files (uncommitted, for the user to review and commit), the entries added or removed with their Pinned Refs, the domains allowed or dropped, the host variables to export, and those now free to unset.
+The project layer is installed when the container is created. After all the user's changes, ask once: "Recreate the dev container now to apply them? Recreating ends any agent sessions running inside." On yes, run `H up <dir> --recreate`. On no, say the changes apply at the next `H up <dir> --recreate`. Print the changed files (uncommitted, for the user to review and commit), the entries added or removed with their Pinned Refs, the domains allowed or dropped, the host variables to export, and those now free to unset.

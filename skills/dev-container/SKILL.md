@@ -26,7 +26,22 @@ These hold in every operation:
 - **The project's `docs/agents/` and `.scratch/` belong to `/setup-matt-pocock-skills`.** Leave them as they are. That skill is user-invoked; remind the user to run it, never run it yourself.
 - **Secret values stay with the user.** Only names of host environment variables pass through you: never ask for, read or write a value.
 - **Image digests come from `H verify-image`.** Write a digest to a project only when `verify-image` returned `verified: true` for it. A failed verification is reported and ends the operation with nothing written.
-- **Edits are followed by `H validate <dir>`.** When you edit `devcontainer.json` or `addons.json` by hand, validate before saying it is done.
+- **You edit `.devcontainer/addons.json`; `H` generates every other file in `.devcontainer/` from it.** Follow each edit with [Apply](#apply).
+
+## Apply
+
+An edit to `addons.json` reaches the container only through the files generated from it. An operation that edits it first checks that `.devcontainer/addons.lock.json` exists: a project without one was set up before lockfiles and cannot be regenerated, so say that it has to be migrated to a lockfile first, and stop with nothing edited.
+
+1. Run `H assemble <dir>`. On `ok: false` no file was regenerated: show `problems`, then correct the edit or undo it, and run it again.
+2. Show the user the resulting diff in plain words: what `git -C <dir> diff -- .devcontainer` shows for the files in `changed` (read the files themselves when they are untracked). Name the domains, Secrets, sidecars, images and Agent Add-ons that come or go, and every `warnings` line.
+3. After all the user's changes, offer to start the container with them. The question and the command are in the operation's **Finish**.
+
+`H up` regenerates by itself when the inputs changed since the last assemble, for example when the user edited `addons.json`. Read its result and pass on:
+
+- `changed`: the files it regenerated before starting.
+- `drifted`: generated files that are not what `addons.json` produces, usually edited by hand. The container started with them as they are, so its restrictions may be weaker than declared. Name each file and offer `H assemble <dir>`, which overwrites the edits, then a recreate.
+- `needsRecreate: true`: an existing container still runs its old configuration. Offer `H up <dir> --recreate`.
+- `problems`: regeneration failed and no container was started.
 
 ## Operations
 
