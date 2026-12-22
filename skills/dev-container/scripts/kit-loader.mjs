@@ -389,6 +389,33 @@ function pnpmWorkspacePatterns(projectDir) {
   return patterns;
 }
 
+/** The version pnpm-workspace.yaml gives `pkg` in its `catalog:` or a named one of `catalogs:`, or null. */
+function pnpmCatalogVersion(projectDir, catalog, pkg) {
+  const file = join(projectDir, 'pnpm-workspace.yaml');
+  if (!existsSync(file)) return null;
+  const keys = [];
+  for (const raw of readFileSync(file, 'utf8').split(/\r?\n/)) {
+    const m = raw.replace(/(^|\s)#.*$/, '').match(/^( *)(?:"([^"]+)"|'([^']+)'|([^\s:'"-][^:\s]*))\s*:\s*(.*)$/);
+    if (!m) continue;
+    while (keys.length && keys.at(-1).indent >= m[1].length) keys.pop();
+    keys.push({ indent: m[1].length, key: m[2] ?? m[3] ?? m[4] });
+    const path = keys.map((k) => k.key);
+    const inCatalog = path.length === 2 ? path[0] === 'catalog' && catalog === 'default' : path.length === 3 && path[0] === 'catalogs' && path[1] === catalog;
+    if (inCatalog && path.at(-1) === pkg) return m[5].trim().replace(/^(['"])(.*)\1$/, '$2') || null;
+  }
+  return null;
+}
+
+/** Whether a directory matching `glob` can lie below `dir`, so that only those are walked. */
+function mayHold(glob, dir) {
+  const [want, have] = [glob.split('/'), dir.split('/')];
+  for (const [i, part] of have.entries()) {
+    if (want[i]?.includes('**')) return true;
+    if (want[i] === undefined || !globToRegex(want[i]).test(part)) return false;
+  }
+  return want.length > have.length;
+}
+
 function globToRegex(glob) {
   const source = glob
     .split(/(\*\*\/|\/\*\*|\*\*|\*)/)
@@ -406,7 +433,8 @@ function globToRegex(glob) {
 /** Relative paths of the root and pnpm workspace package.json files. Symlinked and dot directories are skipped. */
 function packageJsonFiles(projectDir) {
   const patterns = pnpmWorkspacePatterns(projectDir);
-  const include = patterns.filter((p) => !p.startsWith('!')).map(globToRegex);
+  const wanted = patterns.filter((p) => !p.startsWith('!'));
+  const include = wanted.map(globToRegex);
   const exclude = patterns.filter((p) => p.startsWith('!')).map((p) => globToRegex(p.slice(1).replace(/^\.\//, '')));
   const files = existsSync(join(projectDir, 'package.json')) ? ['package.json'] : [];
   if (include.length === 0) return files;
@@ -417,7 +445,7 @@ function packageJsonFiles(projectDir) {
       if (include.some((re) => re.test(dir)) && !exclude.some((re) => re.test(dir)) && existsSync(join(projectDir, dir, 'package.json'))) {
         files.push(`${dir}/package.json`);
       }
-      walk(dir);
+      if (wanted.some((p) => mayHold(p, dir))) walk(dir);
     }
   };
   walk('');
@@ -446,8 +474,10 @@ export function detectParamFromProject(detectFrom, projectDir) {
     } catch {
       continue;
     }
-    const raw = sections.map((sec) => pkg?.[sec]?.[targetKey]).find((v) => typeof v === 'string');
-    if (raw === undefined) continue;
+    const spec = sections.map((sec) => pkg?.[sec]?.[targetKey]).find((v) => typeof v === 'string');
+    if (spec === undefined) continue;
+    const catalog = spec.match(/^catalog:(.*)$/)?.[1].trim();
+    const raw = catalog === undefined ? spec : pnpmCatalogVersion(projectDir, catalog || 'default', targetKey) ?? spec;
     const version = raw.trim().replace(/^[~^=v]+/, '');
     if (!EXACT_VERSION_RE.test(version)) {
       throw new ManifestError([

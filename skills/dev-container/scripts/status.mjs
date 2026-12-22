@@ -19,7 +19,7 @@ import { lastObject, npmView } from './inspect.mjs';
 import { PROJECT, projectLayers } from './image-layers.mjs';
 import { LOCK_FILE } from './lockfile.mjs';
 import {
-  allowing, canon, composeBuildPatEnv, composeEnvExpressionsHash, composeEnvPassed, countTags, CREATED_FROM_LABEL, createdFromHash, ENV_EXPRESSIONS_LABEL, egressCoverage, egressDeclarations, extensionIdentity, localEnvName, PAT_ENV, readProjectManifest, readRemoteEnv, secretDeclarations, secretSource,
+  allowing, canon, composeBuildPatEnv, composeEnvExpressionsHash, composeEnvName, composeEnvPassed, countTags, CREATED_FROM_LABEL, createdFromHash, ENV_EXPRESSIONS_LABEL, egressCoverage, egressDeclarations, extensionIdentity, localEnvName, PAT_ENV, readProjectManifest, readRemoteEnv, secretDeclarations, secretSource,
 } from './manifests.mjs';
 import { kitsWithout, listPresets, tagKit } from './presets.mjs';
 import { kitEgressLayers } from './plans.mjs';
@@ -321,7 +321,7 @@ function buildPat(project, { repo, kitsDir }) {
     return hostEnv ? { hostEnv } : null;
   }
   const hostEnv = composeBuildPatEnv(project);
-  return hostEnv ? { hostEnv, shared: hostEnv === PAT_ENV, hint: lockfileHint(project) } : null;
+  return hostEnv ? { hostEnv, shared: hostEnv === (composeEnvName(project, 'egress-proxy', PAT_ENV) ?? PAT_ENV), hint: lockfileHint(project) } : null;
 }
 
 /** The add-ons PAT host variable, by name only. */

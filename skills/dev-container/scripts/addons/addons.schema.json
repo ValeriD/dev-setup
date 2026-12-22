@@ -22,7 +22,7 @@
   },
   "definitions": {
     "kitName": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
-    "requiresKit": { "$ref": "#/definitions/kitName", "description": "The Kit whose executable this extension runs. Assembling fails while the project does not have that Kit. Only in a Preset or project manifest: a Kit's own Add-ons cannot declare it. Not passed to addon-builder." },
+    "requiresKit": { "$ref": "#/definitions/kitName", "description": "The Kit whose executable this Add-on runs. Assembling fails while the project does not have that Kit. Only in a Preset or project manifest: a Kit's own Add-ons cannot declare it. Not passed to addon-builder." },
     "hostVarName": {
       "type": "string",
       "maxLength": 64,

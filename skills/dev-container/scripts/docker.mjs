@@ -43,9 +43,8 @@ export function providerBlock(project) {
  * `{ code, out, err }`, or `{ blocked: { error, hint } }` before any call when the provider is unusable.
  */
 export function devcontainer(args, { project, ...opts } = {}) {
-  const blocked = providerBlock(project);
-  if (blocked) return { blocked };
   const resolved = providerFor(project);
+  if (resolved.error) return { blocked: { error: resolved.error, hint: resolved.hint } };
   const argv = resolved.provider.wrap(resolved.binding, ['npx', '-y', DEVCONTAINER_CLI, ...args]);
   const r = spawnArgv(argv, { encoding: 'utf8', maxBuffer: 64 << 20, cwd: HOST_TOOL_CWD, ...opts });
   return { code: r.status, out: r.stdout ?? '', err: r.stderr ?? '' };

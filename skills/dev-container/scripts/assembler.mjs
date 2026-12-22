@@ -89,6 +89,7 @@ function checkManifest(manifest, file) {
 
 /** The Toolchain definition copied into the lockfile, and the image ref it names. */
 function toolchainDefinition(repo, name) {
+  if (!name) throw new ManifestError([`${MANIFEST_FILE}: "toolchain" is missing`]);
   const dir = join(repo, 'catalog/toolchains', name);
   if (!existsSync(join(dir, 'toolchain.json'))) throw new ManifestError([`unknown Toolchain "${name}"`]);
   const dcFile = join(dir, 'devcontainer.json');

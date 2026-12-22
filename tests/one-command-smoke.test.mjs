@@ -447,3 +447,21 @@ test('a Kit added to addons.json alone is in the running stack after `H up --rec
 test('the added Kit\'s MCP server is served by the MCP Gateway', { todo: 'cloudflare Kit: @cloudflare/mcp-server-cloudflare@0.2.0 does not install' }, async () => {
   await waitHealthy('mcp-gateway');
 });
+
+test('a removed Kit leaves the stack: `H up` after an assemble asks for a recreate, which removes its services', async () => {
+  const manifestFile = join(projectDir, '.devcontainer/addons.json');
+  const manifest = readJson(manifestFile);
+  assert.equal(containerIds('mcp-gateway').length, 1);
+  writeJson(manifestFile, { ...manifest, kits: manifest.kits.filter((k) => k.name !== 'cloudflare') });
+  H('assemble', projectDir);
+  const plain = H('up', projectDir);
+  assert.deepEqual([plain.containerId, plain.regenerated, plain.needsRecreate], [devId, false, true]);
+
+  assert.deepEqual(H('up', projectDir, '--recreate').removedServices, ['mcp-gateway']);
+  devId = containerId('dev');
+  assert.deepEqual(containerIds('mcp-gateway'), []);
+  await assertSidecarWithDev();
+  assert.notEqual(devExec('command -v wrangler').code, 0);
+  assertPageOpens();
+  assert.equal(H('up', projectDir).needsRecreate, undefined);
+});

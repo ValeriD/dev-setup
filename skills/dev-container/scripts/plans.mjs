@@ -3,10 +3,10 @@
 // Removal plans describe changes to the project manifest; `assemble` then regenerates every
 // other file. They read the manifest, the Kit definitions in the lockfile and the names in
 // the generated `remoteEnv` and compose files, never fetched content: an entry's egress is its own, and the top-level egress
-// is what the project itself needs, which removal keeps. The Base and Variant layers come
+// is what the project itself needs, which removal keeps. The Base and Toolchain layers come
 // from the pinned image when it is local (otherwise the plan says they are unknown). The
-// container stops receiving a Named Secret with its last declaration (an MCP entry, the
-// top-level `secrets`, a Kit, or a Base or Variant layer). The agent makes the edits;
+// container stops receiving a Secret with its last declaration (an MCP entry, the
+// top-level `secrets`, a Kit, or a Base or Toolchain layer). The agent makes the edits;
 // nothing here writes.
 import { join, resolve } from 'node:path';
 import { CONTAINER_WIDE, describeEntry, ManifestError } from './addons/index.mjs';
@@ -124,7 +124,7 @@ function kitSecretDeclarers(kitList) {
 const layersDoc = (image) => (image.known ? { known: true, image: image.image } : { known: false, image: image.image, reason: image.reason });
 
 const unknownLayersNote = (image) =>
-  `the Base and Variant layers could not be checked (${image.reason}); one of them may still allow a dropped domain or declare a dropped secret, which the container then still receives`;
+  `the Base and Toolchain layers could not be checked (${image.reason}); one of them may still allow a dropped domain or declare a dropped secret, which the container then still receives`;
 
 /**
  * The egress and Secrets that go with the `addons` at `indexes` and the Kits in `going`, each
@@ -274,7 +274,7 @@ export function planRemove([dir, index]) {
 /**
  * Disallowing a domain removes it from the project's top-level `egress`, the only place the
  * user's own domains live. Refused, naming the needer, when anything else would keep it
- * allowed: the Base or Variant layer (read from the pinned image), a Kit, or an entry's own `egress`
+ * allowed: the Base or Toolchain layer (read from the pinned image), a Kit, or an entry's own `egress`
  * (own or a parent domain). A parent domain in the project's own top-level `egress` does not
  * refuse: the line is redundant, removed, and the plan names the covering domain. Removing a
  * domain an entry needs is removing that entry.
@@ -320,14 +320,14 @@ export function planDisallow([dir, domain]) {
       ...(coveredBy.length ? { coveredBy, coveredNote: `${host} stays reachable through ${coveredBy.map((d) => d.domain).join(', ')}` } : {}),
       // A subdomain declared elsewhere stays allowed on its own.
       subdomainsStayAllowed: declarations.filter((d) => d.domain !== host && covers(host, d.domain)),
-      ...(image.known ? {} : { note: `the Base and Variant layers could not be checked (${image.reason}); one of them may still allow ${host}` }),
+      ...(image.known ? {} : { note: `the Base and Toolchain layers could not be checked (${image.reason}); one of them may still allow ${host}` }),
     },
   };
 }
 
 /**
- * Removing a container-wide Named Secret: its name leaves the top-level `secrets` and, unless
- * a Kit or the Base or Variant layer (read from the pinned image) declares it too
+ * Removing a Secret of the whole container: its name leaves the top-level `secrets` and, unless
+ * a Kit or the Base or Toolchain layer (read from the pinned image) declares it too
  * (`stillDeclaredBy`), the container stops receiving it. Refused, naming the entries, while an MCP entry still declares it: that is removing the
  * entry. Names only: the `remoteEnv` value is never read beyond its host variable name.
  */
@@ -354,7 +354,7 @@ export function planRemoveSecret([dir, name]) {
       remove: { from: 'top-level secrets', name },
       stillDeclaredBy,
       ...afterLastDeclaration(project, manifest, name, stillDeclaredBy),
-      ...(image.known ? {} : { note: `the Base and Variant layers could not be checked (${image.reason}); if one of them declares ${name}, the container still receives it` }),
+      ...(image.known ? {} : { note: `the Base and Toolchain layers could not be checked (${image.reason}); if one of them declares ${name}, the container still receives it` }),
     },
   };
 }

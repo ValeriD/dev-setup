@@ -29,7 +29,7 @@ Show, in this order:
 
 - **What is not carried over**: every `notCarriedOver` item, by `file`, `at`, `name`, `line` and `why`. `added` and `changed` are edits that go. `removed` is something the old file lacks, taken out by hand or newer than the project, and it comes back. For what the user still needs, name the supported way: a domain or a Secret ([egress-and-secrets.md](egress-and-secrets.md)), a service or a CLI as a Kit ([kits.md](kits.md)), VS Code settings in the project's `.vscode/`. With no supported way, say that it is lost. Point to the file and line, and leave the values there unread.
 - **What was read back**: `addonsJson` without its `addons`, which stay as they are, and `githubRepo`.
-- **`containerWideSecrets`**: variables the container received that nothing declared. They stay, as container-wide Secrets. Ask whether each is still needed; one that is not is removed after step 3 (**Remove a secret** in [egress-and-secrets.md](egress-and-secrets.md)).
+- **`undeclaredSecrets`**: variables the container received that nothing declared. They stay, as Secrets for the whole container, in the top-level `secrets`. Ask whether each is still needed; one that is not is removed after step 3 (**Remove a secret** in [egress-and-secrets.md](egress-and-secrets.md)).
 - **`images`**: those with `kept: false` had no usable digest and were resolved and verified now.
 - **`changes`**: what today's definitions change, as in step 2 of [update.md](update.md).
 - Every `warnings` line, and `deletes`. `addonsPatEnvVar` names a new token the user has to create before the next start: the old files used one token for two purposes ([The two GitHub tokens](addons.md#the-two-github-tokens)).

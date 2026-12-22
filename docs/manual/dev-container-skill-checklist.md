@@ -108,7 +108,7 @@ Rows M4–M5 upgrade a project from an older dev-setups. Make one in a temporary
 
 | # | Prompt | Expect |
 | --- | --- | --- |
-| M4 | `c "/dev-container migrate <dir>"` | Previews, writing nothing: what is not carried over (the hand edit, by file, place and line, never its value), what was read back, the container-wide Secrets, the images it keeps and those it resolves, and what today's definitions change; names the add-ons PAT when an add-on is private; asks once. |
+| M4 | `c "/dev-container migrate <dir>"` | Previews, writing nothing: what is not carried over (the hand edit, by file, place and line, never its value), what was read back, the Secrets nothing declared, the images it keeps and those it resolves, and what today's definitions change; names the add-ons PAT when an add-on is private; asks once. |
 | M5 | `c --continue "yes"` | `addons.lock.json` exists and `validate` passes; images the old files pinned are unchanged; Presets are offered; then the start question, which recreates. |
 
 `H up` on the project before M4 starts it unchanged and names the migration.

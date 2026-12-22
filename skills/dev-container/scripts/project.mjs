@@ -9,6 +9,7 @@ import { devcontainer, docker, providerBlock, tail } from './docker.mjs';
 import { UsageError } from './errors.mjs';
 import { LOCK_FILE } from './lockfile.mjs';
 import {
+  composeCreatedFrom, CREATED_FROM_LABEL,
   composeFiles, countTags, LOCAL_ENV_REF, manifestProblems, readJson, readJsonc,
   resolveDevcontainerImage, secretsNeededBy, secretSource,
 } from './manifests.mjs';
@@ -126,7 +127,7 @@ export function validate([dir], _, { repo }) {
         remoteEnv = value.remoteEnv;
         if (typeof image !== 'string' || !DIGEST_REF.test(image)) problems.push(`${resolved.source}: "image" must be digest-pinned (…@sha256:<64 hex>), got ${JSON.stringify(image)}`);
         // Also scan any referenced Compose file and generated egress-proxy.json for unrendered placeholders.
-        const extraFiles = [...composeFiles(value), 'generated/egress-proxy.json'];
+        const extraFiles = [...composeFiles(value), 'egress-proxy.json'];
         for (const rel of extraFiles) {
           const p = join(project, '.devcontainer', rel);
           if (existsSync(p)) {
@@ -288,10 +289,35 @@ function syncGenerated(project, { repo, kitsDir, resolveImage = verifySignedImag
   }
 }
 
-/** The ids of the project's existing containers, found by their devcontainer label. */
-function containerIds(project) {
-  const r = docker(['ps', '-aq', '--no-trunc', '--filter', `label=devcontainer.local_folder=${project}`]);
-  return r.code === 0 ? r.out.split('\n').filter(Boolean) : [];
+/** The labels of a container; empty when it cannot be inspected. */
+function containerLabels(id) {
+  const r = docker(['inspect', id, '--format', '{{json .Config.Labels}}']);
+  try {
+    return (r.code === 0 && JSON.parse(r.out)) || {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Removes the containers of services the project no longer has, such as the sidecar of a removed
+ * Kit: the devcontainer CLI leaves them running. Only containers of this project's folder and
+ * Compose project count. Returns the services removed.
+ */
+function removeOrphans(project, composeProject) {
+  if (!composeProject) return [];
+  const dir = join(project, '.devcontainer');
+  const services = docker(['compose', '-f', join(dir, 'docker-compose.yml'), '--profile', '*', 'config', '--services']);
+  const wanted = services.out.split('\n').filter(Boolean);
+  if (services.code !== 0 || !wanted.includes('dev')) return [];
+  const ps = docker([
+    'ps', '-a', '--filter', `label=com.docker.compose.project=${composeProject}`, '--filter', `label=com.docker.compose.project.working_dir=${dir}`,
+    '--filter', 'label=com.docker.compose.oneoff=False', '--format', '{{.ID}}\t{{.Label "com.docker.compose.service"}}',
+  ]);
+  if (ps.code !== 0) return [];
+  return ps.out.split('\n').filter(Boolean).map((l) => l.split('\t'))
+    .filter(([id, service]) => service && !wanted.includes(service) && docker(['rm', '-f', id]).code === 0)
+    .map(([, service]) => service);
 }
 
 /**
@@ -329,7 +355,6 @@ export function up([dir], { recreate }, ctx) {
   if (noToken) return blockedResult(project, noToken);
   const synced = syncGenerated(project, ctx);
   if (synced.ok === false) return { doc: { ok: false, dir: project, ...synced } };
-  const existing = synced.regenerated && !recreate ? containerIds(project) : [];
   const args = ['up', '--workspace-folder', project];
   if (recreate) args.push('--remove-existing-container');
   const r = devcontainer(args, { project });
@@ -341,10 +366,17 @@ export function up([dir], { recreate }, ctx) {
   if (r.code !== 0 || result.outcome !== 'success') {
     return { doc: { ok: false, dir: project, outcome: result.outcome ?? 'error', log: tail(r.err + '\n' + r.out), ...synced } };
   }
-  // The devcontainer CLI reuses an existing container as it was created.
-  if (existing.includes(result.containerId)) {
-    synced.needsRecreate = true;
-    synced.warnings = [...(synced.warnings ?? []), 'the container already existed and still runs its old configuration; the regenerated files apply after "up --recreate"'];
+  const createdFrom = existsSync(join(project, LOCK_FILE)) ? composeCreatedFrom(project) : null;
+  if (createdFrom) {
+    const labels = containerLabels(result.containerId);
+    if (recreate) {
+      const removed = removeOrphans(project, labels['com.docker.compose.project']);
+      if (removed.length) synced.removedServices = removed;
+    } else if (labels['com.docker.compose.project'] && labels[CREATED_FROM_LABEL] !== createdFrom) {
+      // The devcontainer CLI reuses an existing container as it was created, also after an `assemble` on its own.
+      synced.needsRecreate = true;
+      synced.warnings = [...(synced.warnings ?? []), 'the container already existed and still runs its old configuration; the current files apply after "up --recreate"'];
+    }
   }
   return { doc: { ok: true, dir: project, recreated: !!recreate, containerId: result.containerId, ...synced } };
 }

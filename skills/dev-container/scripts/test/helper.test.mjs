@@ -944,6 +944,9 @@ ${npx}
   writeFileSync(join(bin, 'docker'), `#!/bin/sh
 echo "$@" >> "${rec}/docker.args"
 [ "$1" = ps ] && [ -n "$FAKE_CONTAINER" ] && echo "$FAKE_CONTAINER" && exit 0
+[ "$1" = inspect ] && [ -n "$FAKE_LABELS" ] && echo "$FAKE_LABELS" && exit 0
+[ "$1" = compose ] && [ -n "$FAKE_SERVICES" ] && echo "$FAKE_SERVICES" && exit 0
+[ "$1" = rm ] && exit 0
 exit 1
 `, { mode: 0o755 });
   const runWith = (extra, ...args) => h(args, { env: { ...env, FAKE_SECRET_MARKER: 'from-host', FAKE_CONTAINER: container ?? '', ...extra } });
@@ -1027,11 +1030,11 @@ test('up after an addons.json edit regenerates first, starts from the new files 
   assert.match(readDc(p, 'egress-proxy.json'), /new\.example\.com/);
   assert.doesNotMatch(readDc(p, 'egress-proxy.json'), /old\.example\.com/);
   assert.match(read('../bin/npx.seen'), /new\.example\.com/, 'regenerated before the devcontainer call');
-  assert.ok(read('docker.args').trim().split('\n').every((l) => l.startsWith('ps ')), 'only the container list: every pin was in the lockfile');
+  assert.ok(read('docker.args').trim().split('\n').every((l) => l.startsWith('inspect x ')), 'only the started container is read: every pin was in the lockfile');
   assert.equal(h(['validate', p]).code, 0);
 });
 
-test('up with unchanged inputs writes nothing and makes no docker, registry or cosign call', () => {
+test('up with unchanged inputs writes nothing and makes no registry or cosign call', () => {
   const p = project([stdioMcp('search', ['FOO'])], ['api.example.com']);
   const before = tree(p);
   const { run, read } = noProvider();
@@ -1039,7 +1042,7 @@ test('up with unchanged inputs writes nothing and makes no docker, registry or c
   assert.equal(r.code, 0, r.out + r.err);
   assert.deepEqual(r.doc, { ok: true, dir: p, recreated: false, containerId: 'x', regenerated: false });
   assert.deepEqual(tree(p), before);
-  assert.equal(read('docker.args'), '');
+  assert.match(read('docker.args'), /^inspect x .*\n$/, 'only the started container is read');
 });
 
 test('up starts hand-edited files as they are and names them; assemble restores them', () => {
@@ -1123,17 +1126,53 @@ test('up checks the Secret Provider before it regenerates: a blocked provider le
   assert.equal(read('npx.args'), '');
 });
 
-test('up says when an existing container still runs the configuration from before the regeneration', () => {
+test('up says when the container it reused was created from other files, also after an assemble on its own', () => {
   const p = project([], ['old.example.com']);
+  const label = () => readDc(p, 'docker-compose.yml').match(/dev-setups\.created-from: "?(sha256:[0-9a-f]+)/)[1];
+  const created = label();
+  const { runWith } = noProvider();
+  const upFrom = (hash, ...args) => runWith({ FAKE_LABELS: JSON.stringify({ 'com.docker.compose.project': 'x', ...(hash ? { 'dev-setups.created-from': hash } : {}) }) }, 'up', p, ...args).doc;
+  assert.equal(upFrom(created).needsRecreate, undefined, 'the container is current');
+
   editManifest(p, { egress: ['new.example.com'] });
-  const { run } = noProvider({ container: 'x' });
-  const r = run('up', p);
-  assert.equal(r.doc.needsRecreate, true, r.out);
-  assert.match(r.doc.warnings.join(), /still runs its old configuration.*up --recreate/);
+  const regenerated = upFrom(created);
+  assert.deepEqual([regenerated.regenerated, regenerated.needsRecreate], [true, true]);
+  assert.match(regenerated.warnings.join(), /still runs its old configuration.*up --recreate/);
+
   editManifest(p, { egress: ['newer.example.com'] });
-  const recreated = run('up', p, '--recreate');
-  assert.equal(recreated.doc.regenerated, true);
-  assert.equal(recreated.doc.needsRecreate, undefined);
+  assert.equal(h(['assemble', p]).code, 0);
+  const assembled = upFrom(created);
+  assert.deepEqual([assembled.regenerated, assembled.needsRecreate], [false, true]);
+  assert.equal(upFrom(null).needsRecreate, true, 'a container from before the label');
+  assert.equal(upFrom(label()).needsRecreate, undefined);
+  assert.equal(upFrom(created, '--recreate').needsRecreate, undefined);
+});
+
+test('up --recreate removes only the containers of services the project no longer has', () => {
+  const p = project([]);
+  const rows = 'id-dev\tdev\nid-proxy\tegress-proxy\nid-old\tplaywright';
+  const env = { FAKE_LABELS: JSON.stringify({ 'com.docker.compose.project': 'proj' }), FAKE_CONTAINER: rows, FAKE_SERVICES: 'egress-proxy\ndev' };
+  const rig = noProvider();
+  const removals = () => rig.read('docker.args').split('\n').filter((l) => l.startsWith('rm '));
+  assert.equal(rig.runWith(env, 'up', p).doc.removedServices, undefined);
+  assert.deepEqual(removals(), [], 'a plain up removes nothing');
+  assert.equal(rig.runWith({ ...env, FAKE_SERVICES: '' }, 'up', p, '--recreate').doc.removedServices, undefined);
+  assert.deepEqual(removals(), [], 'nothing when the services cannot be read');
+  assert.deepEqual(rig.runWith(env, 'up', p, '--recreate').doc.removedServices, ['playwright']);
+  assert.deepEqual(removals(), ['rm -f id-old']);
+  const list = rig.read('docker.args').split('\n').filter((l) => l.startsWith('ps ')).at(-1);
+  assert.ok(list.includes('label=com.docker.compose.project=proj ') && list.includes(`working_dir=${p}/.devcontainer `), list);
+});
+
+test('a locked project whose addons.json lost its toolchain is reported, not crashed on', () => {
+  const p = project([]);
+  const file = join(p, '.devcontainer/addons.json');
+  const { toolchain: _toolchain, ...rest } = JSON.parse(readFileSync(file, 'utf8'));
+  writeFileSync(file, JSON.stringify(rest));
+  const r = noProvider().run('up', p);
+  assert.equal(r.doc.ok, false);
+  assert.match(r.doc.problems.join(), /"toolchain" is missing/);
+  assert.equal(h(['status', p, '--skip-image-check']).doc.ok, true);
 });
 
 test('up starts a project without a lockfile exactly as it is, and suggests the migration', () => {

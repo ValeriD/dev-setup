@@ -786,6 +786,11 @@ test('status reports the add-ons token by name only when private add-ons exist, 
   const old = status().addonsPat;
   assert.equal(old.hostEnv, 'DEV_SETUP_GITHUB_PAT');
   assert.match(old.note, /repository PAT/);
+  // The same with a renamed variable: what the Egress Proxy gets says which one is the repository PAT.
+  writeFileSync(compose, readFileSync(compose, 'utf8').replace('    environment: DEV_SETUP_GITHUB_PAT\n', '    environment: ACME_PAT\n'));
+  assert.equal(status().addonsPat.note?.includes('repository PAT') ?? false, false, 'a separate token');
+  writeFileSync(compose, readFileSync(compose, 'utf8').replace(/^  egress-proxy:\n/m, '  egress-proxy:\n    environment:\n      DEV_SETUP_GITHUB_PAT: ${ACME_PAT:-}\n'));
+  assert.match(status().addonsPat.note, /repository PAT/);
 });
 
 test('a Preset entry that became private drifts a project that adopted it earlier, and resync carries the flag', () => {

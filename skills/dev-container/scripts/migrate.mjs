@@ -236,7 +236,7 @@ const ownImage = (ref, catalogRef) => (isPinned(ref) && catalogRef && repository
 
 /** The Kits the old files were assembled from, with the image digest of each and the params that show in its sidecar. */
 function recoverKits(old, { repo, kitsDir }) {
-  const finalStage = old.dockerfile.slice(old.dockerfile.lastIndexOf('\nFROM '));
+  const finalStage = old.dockerfile.split(/^(?=FROM )/m).at(-1);
   const images = new Map([...finalStage.matchAll(/^COPY --from=(\S+\/kits\/([a-z0-9-]+)[:@]\S+) \/ \/\s*$/gm)].map(([, ref, name]) => [name, ref]));
   const known = listKits(repo, { kitsDir });
   const kits = [];
@@ -299,7 +299,7 @@ function routedRepo({ injectRoutes }) {
 
 /**
  * Sorts the old `remoteEnv` lines and the Egress Proxy's variables into `hostEnv` and `secrets`.
- * A line for a name nothing declares is kept as a container-wide secret, so that the container
+ * A line for a name nothing declares is kept as a Secret of the whole container, so that the container
  * goes on receiving it; the ones that cannot be kept are returned in `lost`.
  */
 function recoverSecrets(old, manifest, plan) {
@@ -323,7 +323,7 @@ function recoverSecrets(old, manifest, plan) {
     else if (name in plan.devEnv) lose(name, 'dev-setups sets this variable itself');
     else if (!host) lose(name, declared ? `a value in the file; the Secret is now read from the host variable ${name}` : 'a value in the file, not a reference to a host variable');
     else if (!HOST_VAR.test(name) || !HOST_VAR.test(host)) lose(name, 'only upper-case variable names can be declared');
-    else if (!declared && (proxyVars.has(host) || host === (manifest.addonsPatEnvVar ?? ADDONS_PAT_ENV))) lose(name, `the host variable ${host} holds a token the container must not receive`);
+    else if (proxyVars.has(host) || host === (manifest.addonsPatEnvVar ?? ADDONS_PAT_ENV)) lose(name, `the host variable ${host} holds a token the container must not receive`);
     else {
       if (host !== name) hostEnv[name] = host;
       if (!declared) offered.push({ name, hostEnv: host });
@@ -501,7 +501,7 @@ export function migrate([dir], { apply }, ctx) {
       images: Object.entries(images).map(([name, ref]) => ({ name, image: ref, kept: kept.includes(ref) })),
       githubRepo: rendered.githubRepo,
       addonsPatEnvVar: tokenVar,
-      containerWideSecrets: choices.offered,
+      undeclaredSecrets: choices.offered,
       changes: assemblyChanges(from, { lock, ...rendered }),
       notCarriedOver: [...choices.lost, ...handEdits(project, old, rebuilt, prepared)],
       presets: presetsUsed(ctx, manifest),

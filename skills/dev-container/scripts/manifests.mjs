@@ -1,11 +1,11 @@
-// Reading and checking Extension Manifests, shared by the helper's subcommands. Read-only: nothing here writes a file.
+// Reading and checking Add-on Manifests, shared by the helper's subcommands. Read-only: nothing here writes a file.
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse as parseJsonc, printParseErrorCode } from 'jsonc-parser';
 import { describeEntry, ManifestError, mergeLayers, secretDeclarers, validateManifest } from './addons/index.mjs';
 
-/** Strict JSON (Extension Manifests and Presets are plain JSON): { value } or { error }. */
+/** Strict JSON (Add-on Manifests and Presets are plain JSON): { value } or { error }. */
 export function readJson(file) {
   try {
     return { value: JSON.parse(readFileSync(file, 'utf8')) };
@@ -221,6 +221,13 @@ export const CONFIG_HASH_LABEL = 'dev-setups.config';
 export const CREATED_FROM_LABEL = 'dev-setups.created-from';
 
 export const sha256 = (text) => `sha256:${createHash('sha256').update(text).digest('hex')}`;
+
+/** The hash the project's compose file gives a new `dev` container as that label, or null. */
+export function composeCreatedFrom(project) {
+  const file = join(project, '.devcontainer/docker-compose.yml');
+  if (!existsSync(file)) return null;
+  return readFileSync(file, 'utf8').match(/^ *dev-setups\.created-from: ["']?(sha256:[0-9a-f]{64})/m)?.[1] ?? null;
+}
 
 /** The generated files a `dev` container is created from; `devcontainer.json` `remoteEnv` is compared on its own. */
 const CREATED_FROM_FILE = /^\.devcontainer\/(docker-compose\.yml|Dockerfile|addons\.resolved\.json|sidecar-[a-z0-9_-]+\.Dockerfile)$/;

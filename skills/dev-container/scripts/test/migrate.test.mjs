@@ -204,10 +204,10 @@ test('a compose line in a style the reader does not know is listed, not dropped'
   assert.doesNotMatch(JSON.stringify(doc), /s3cret/);
 });
 
-test('a remoteEnv host reference for a name nothing declares stays, as a container-wide secret', async () => {
+test('a remoteEnv host reference for a name nothing declares stays, as a Secret of the whole container', async () => {
   const p = older('shop', { edits: { 'devcontainer.json': (t) => t.replace('"remoteEnv": {', '"remoteEnv": {\n    "NPM_TOKEN": "${localEnv:ACME_NPM_TOKEN}",\n    "GIT_AUTHOR_NAME": "${localEnv:GIT_AUTHOR_NAME}",') } });
   const doc = await migrated(p);
-  assert.deepEqual(doc.containerWideSecrets, [{ name: 'NPM_TOKEN', hostEnv: 'ACME_NPM_TOKEN' }]);
+  assert.deepEqual(doc.undeclaredSecrets, [{ name: 'NPM_TOKEN', hostEnv: 'ACME_NPM_TOKEN' }]);
   assert.deepEqual(doc.addonsJson.secrets, ['DEPLOY_KEY', 'NPM_TOKEN']);
   assert.deepEqual(doc.notCarriedOver, []);
   assert.equal(json(p, 'devcontainer.json').remoteEnv.NPM_TOKEN, '${localEnv:ACME_NPM_TOKEN}');
@@ -278,4 +278,12 @@ test('a project whose lockfile was lost is migrated from its current files, with
   assert.deepEqual(again.notCarriedOver, []);
   assert.deepEqual(again.addonsJson, doc.addonsJson);
   assert.deepEqual(tree(p), before);
+});
+
+test('a declared Secret read from the repository token\'s variable is listed, and does not stop the migration', async () => {
+  const p = older('shop', { edits: { 'devcontainer.json': (t) => t.replace('${localEnv:ACME_DEPLOY_KEY}', '${localEnv:ACME_GITHUB_PAT}').replace('${localEnv:DEPLOY_KEY}', '${localEnv:ACME_GITHUB_PAT}') } });
+  const { doc } = await migrate(p);
+  assert.equal(doc.ok, true, JSON.stringify(doc));
+  assert.match(doc.notCarriedOver.find((d) => d.at === 'remoteEnv.DEPLOY_KEY')?.why, /must not receive/);
+  assert.notEqual(doc.addonsJson.hostEnv?.DEPLOY_KEY, 'ACME_GITHUB_PAT');
 });

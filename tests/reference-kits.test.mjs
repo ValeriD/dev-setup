@@ -211,6 +211,23 @@ test('playwright: the version comes from the root and pnpm workspace package.jso
   });
 });
 
+test('playwright: a pnpm catalog version is followed, and only folders the workspace can name are walked', () => {
+  const workspace = 'packages: ["apps/*"]\ncatalog:\n  "@playwright/test": ^1.62.1 # shared\ncatalogs:\n  next:\n    \'@playwright/test\': 1.63.0\n';
+  withProject({
+    'pnpm-workspace.yaml': workspace,
+    'package.json': {},
+    'apps/web/package.json': usesPlaywright('catalog:'),
+    'apps/web/deep/package.json': usesPlaywright('1.40.0'),
+    'dist/apps/web/package.json': usesPlaywright('1.41.0'),
+  }, ({ assemble, write }) => {
+    assert.deepEqual(assemble().params, { playwright: { version: '1.62.1' } });
+    write('apps/web/package.json', usesPlaywright('catalog:next'));
+    assert.deepEqual(assemble().params, { playwright: { version: '1.63.0' } });
+    write('apps/web/package.json', usesPlaywright('catalog:gone'));
+    assert.throws(() => assemble(), /"catalog:gone" is not a pinned semver/);
+  });
+});
+
 test('playwright: with no @playwright/test the Kit\'s pinned version is used', () => {
   const server = loadKit(REPO, 'playwright').sidecar.build.npm.playwright;
   for (const files of [{}, { 'package.json': { name: 'no-tests' } }]) {
