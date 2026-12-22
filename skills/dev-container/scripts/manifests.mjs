@@ -114,6 +114,8 @@ export function readComposeServiceEnv(file, service) {
   let serviceIndent = -1;
   let inEnv = false;
   let envIndent = -1;
+  // Services are the keys at this depth: a deeper "dev:" is a `depends_on` of another service.
+  let childIndent = null;
   const env = {};
   for (const raw of lines) {
     const line = raw.replace(/\s+#.*$/, '');
@@ -123,12 +125,14 @@ export function readComposeServiceEnv(file, service) {
       inServices = /^services:\s*$/.test(line);
       inTarget = false;
       inEnv = false;
+      childIndent = null;
       continue;
     }
     if (!inServices) continue;
+    childIndent ??= indent;
     if (!inTarget) {
       const m = line.match(/^(\s+)([A-Za-z0-9_.-]+):\s*$/);
-      if (m && m[2] === service) {
+      if (m && m[2] === service && indent === childIndent) {
         inTarget = true;
         serviceIndent = m[1].length;
       }
@@ -205,6 +209,34 @@ export function composeBuildPatEnv(project) {
   return composeFiles(value).map((rel) => join(project, '.devcontainer', rel)).filter((f) => existsSync(f))
     .map((f) => readFileSync(f, 'utf8').match(/^secrets:\n(?: {2,}.*\n)*? {2}git_pat:\n {4}environment: ([A-Za-z0-9_]+)$/m)?.[1])
     .reduce((found, name) => name ?? found, null);
+}
+
+/**
+ * The compose label of a sidecar with a hash of the config file it mounts. Compose recreates a
+ * service only when its definition changes, and a running container keeps the file it started with.
+ */
+export const CONFIG_HASH_LABEL = 'dev-setups.config';
+
+/** The compose label of the `dev` service with a hash of what its container was created from. */
+export const CREATED_FROM_LABEL = 'dev-setups.created-from';
+
+export const sha256 = (text) => `sha256:${createHash('sha256').update(text).digest('hex')}`;
+
+/** The generated files a `dev` container is created from; `devcontainer.json` `remoteEnv` is compared on its own. */
+const CREATED_FROM_FILE = /^\.devcontainer\/(docker-compose\.yml|Dockerfile|addons\.resolved\.json|sidecar-[a-z0-9_-]+\.Dockerfile)$/;
+
+/**
+ * Hash of the manifest and of the generated files a `dev` container is created from. The compose
+ * file counts without the label that carries this hash.
+ * @param {object} manifest parsed `addons.json`; its formatting does not count
+ * @param {Record<string, string|null>} files project-relative path -> text
+ */
+export function createdFromHash(manifest, files) {
+  const label = new RegExp(`^ *${CREATED_FROM_LABEL.replace('.', '\\.')}: .*\n`, 'm');
+  const from = Object.fromEntries(Object.entries(files)
+    .filter(([file, text]) => text !== null && CREATED_FROM_FILE.test(file))
+    .map(([file, text]) => [file, text.replace(label, '')]));
+  return sha256(canon({ manifest, files: from }));
 }
 
 /** The compose label the `dev` service carries: a hash of the env expressions it and `egress-proxy` were created from. */

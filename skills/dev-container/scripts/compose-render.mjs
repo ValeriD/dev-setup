@@ -1,7 +1,7 @@
 // Deterministic docker-compose.yml and devcontainer.json rendering for assembled
 // Dev Containers (ADR-0006, ADR-0007, ADR-0008, ADR-0009).
 import { sidecarDockerfileName } from './dockerfile-render.mjs';
-import { ADDONS_PAT_ENV, ENV_EXPRESSIONS_LABEL, envExpressionsHash } from './manifests.mjs';
+import { ADDONS_PAT_ENV, CONFIG_HASH_LABEL, CREATED_FROM_LABEL, ENV_EXPRESSIONS_LABEL, envExpressionsHash } from './manifests.mjs';
 
 function yamlScalar(value) {
   if (typeof value === 'boolean' || typeof value === 'number') return String(value);
@@ -53,6 +53,8 @@ function renderYamlBlock(obj, indent = 0) {
   return lines.join('\n');
 }
 
+const configLabel = (hash) => (hash ? { labels: { [CONFIG_HASH_LABEL]: hash } } : {});
+
 /** Render deterministic `.devcontainer/docker-compose.yml` from an assembly plan. */
 export function renderComposeYaml(plan) {
   const services = {};
@@ -65,6 +67,7 @@ export function renderComposeYaml(plan) {
     security_opt: ['no-new-privileges:true'],
     networks: ['internal-net', 'egress-net'],
     volumes: ['./egress-proxy.json:/etc/egress-proxy/config.json:ro'],
+    ...configLabel(plan.configHashes?.['egress-proxy']),
     ...(Object.keys(plan.egressProxyEnv).length > 0 ? { environment: plan.egressProxyEnv } : {}),
   };
 
@@ -78,6 +81,7 @@ export function renderComposeYaml(plan) {
         'egress-proxy': { condition: 'service_healthy' },
       },
       volumes: ['./mcp-gateway.json:/etc/mcp-gateway/config.json:ro'],
+      ...configLabel(plan.configHashes?.['mcp-gateway']),
       environment: {
         HTTPS_PROXY: 'http://egress-proxy:3128',
         HTTP_PROXY: 'http://egress-proxy:3128',
@@ -122,8 +126,12 @@ export function renderComposeYaml(plan) {
       'egress-proxy': { condition: 'service_healthy' },
     },
     environment: plan.devEnv,
-    // Expressions only, never values: `status` compares it to detect a changed environment (pending recreate).
-    labels: { [ENV_EXPRESSIONS_LABEL]: envExpressionsHash(plan.devEnv, plan.egressProxyEnv) },
+    // Hashes `status` compares to detect a pending recreate: of the compose env expressions (never
+    // values), and of the manifest and generated files.
+    labels: {
+      [ENV_EXPRESSIONS_LABEL]: envExpressionsHash(plan.devEnv, plan.egressProxyEnv),
+      ...(plan.createdFrom ? { [CREATED_FROM_LABEL]: plan.createdFrom } : {}),
+    },
     volumes: devVolumes,
   };
 

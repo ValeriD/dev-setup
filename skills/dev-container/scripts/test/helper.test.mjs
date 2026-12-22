@@ -1022,7 +1022,7 @@ test('up after an addons.json edit regenerates first, starts from the new files 
   const r = run('up', p);
   assert.equal(r.code, 0, r.out + r.err);
   assert.equal(r.doc.regenerated, true);
-  assert.deepEqual(r.doc.changed.sort(), dc('addons.lock.json', 'egress-proxy.json'));
+  assert.deepEqual(r.doc.changed.sort(), dc('addons.lock.json', 'docker-compose.yml', 'egress-proxy.json'));
   assert.equal(r.doc.needsRecreate, undefined);
   assert.match(readDc(p, 'egress-proxy.json'), /new\.example\.com/);
   assert.doesNotMatch(readDc(p, 'egress-proxy.json'), /old\.example\.com/);
@@ -1172,7 +1172,7 @@ test('validate names each stale or hand-edited generated file, writes nothing, a
   const before = tree(p);
   const stale = h(['validate', p]);
   assert.equal(stale.code, 1);
-  assert.deepEqual(stale.doc.drift, { inputsChanged: true, files: dc('egress-proxy.json', 'addons.lock.json') });
+  assert.deepEqual(stale.doc.drift, { inputsChanged: true, files: dc('egress-proxy.json', 'docker-compose.yml', 'addons.lock.json') });
   assert.match(stale.doc.problems.join('\n'), /egress-proxy\.json is not what .*inputs changed/);
 
   editManifest(p, { kits: [{ name: 'cloudflare' }] });
@@ -1401,4 +1401,38 @@ test('the engineering-workflow Preset marks all its ValeriD/skills entries priva
   const own = r.doc.preset.addons.filter((e) => e.source.github === 'ValeriD/skills');
   assert.equal(own.length, 14);
   assert.ok(own.every((e) => e.private === true));
+});
+
+test('the devcontainer CLI runs outside the project, whose package.json would make npx refuse', () => {
+  const p = dir({ 'package.json': JSON.stringify({ devEngines: { packageManager: { name: 'pnpm', version: '^11.0.0' } } }) });
+  const { run, read } = noProvider({ npx: `pwd > "$0.cwd"; echo '{"outcome":"success","containerId":"x"}'` });
+  const r = run('up', p);
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.equal(realpathSync(read('../bin/npx.cwd').trim()), realpathSync(SCRIPTS));
+});
+
+test('status: a recreate is pending when the container was created from other files, and not otherwise', () => {
+  const p = project([], ['api.example.com']);
+  const compose = readDc(p, 'docker-compose.yml');
+  const label = (name) => compose.match(new RegExp(`${name}: (\\S+)`))[1];
+  const labels = {
+    'dev-setups.created-from': label('dev-setups.created-from'),
+    'dev-setups.env-expressions': label('dev-setups.env-expressions'),
+    'devcontainer.metadata': JSON.stringify([{ remoteEnv: {} }]),
+  };
+  const { bin, xdg } = fakeInfisicalRig(join(root, `rig${n++}`), { config: null });
+  writeFileSync(join(bin, 'docker'), `#!/bin/sh
+[ "$1" = ps ] && printf 'abc\\trunning\\n' && exit 0
+[ "$1" = inspect ] && printf '%s\\tsha256:img\\n' '${JSON.stringify(labels)}' && exit 0
+[ "$1 $2" = "image inspect" ] && echo '["sha256:layer"]' && exit 0
+exit 1
+`, { mode: 0o755 });
+  const container = () => h(['status', p, '--skip-image-check'], { env: { PATH: `${bin}:${process.env.PATH}`, XDG_CONFIG_HOME: xdg } }).doc.container;
+
+  const current = container();
+  assert.deepEqual([current.pendingRecreate, current.reasons, current.unknown], [false, [], []]);
+  editManifest(p, { egress: ['new.example.com'] });
+  const edited = container();
+  assert.equal(edited.pendingRecreate, true);
+  assert.match(edited.reasons.join(), /changed since the container was created/);
 });

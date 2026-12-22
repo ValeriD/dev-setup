@@ -5,6 +5,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -23,6 +24,9 @@ import {
   validateKit,
 } from '../assembler.mjs';
 import { run } from '../commands.mjs';
+import {
+  composeEnvExpressionsHash, composeEnvPassed, CONFIG_HASH_LABEL, CREATED_FROM_LABEL, createdFromHash, ENV_EXPRESSIONS_LABEL,
+} from '../manifests.mjs';
 import { makePinnedKitsDir } from '../../../../tests/kit-fixtures.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '../../../..');
@@ -1331,4 +1335,34 @@ test('a manifest that would hand the add-ons token to dev or the Egress Proxy, o
     assert.throws(() => regenerate(proj), message, name);
     assert.deepEqual(snapshotTree(join(proj, '.devcontainer')), before, name);
   }
+});
+
+test('the compose file records what its containers are created from, and reads dev\'s environment past a sidecar that depends on dev', () => {
+  const proj = makeProject();
+  const kitsDir = makePinnedKitsDir(REPO);
+  try {
+    assembleProject({ repo: REPO, kitsDir, toolchain: 'node', projectDir: proj, image: DEV_IMAGE, egressProxyImage: PROXY_IMAGE, addonBuilderImage: DEV_IMAGE, kits: ['claude', 'playwright'] });
+  } finally {
+    rmSync(kitsDir, { recursive: true, force: true });
+  }
+  const compose = () => readDc(proj, 'docker-compose.yml');
+  const label = (name) => compose().match(new RegExp(`${name}: (\\S+)`))[1];
+  const sha = (text) => `sha256:${createHash('sha256').update(text).digest('hex')}`;
+
+  // The browser sidecar's `depends_on: dev` comes before the `dev` service.
+  assert.ok(composeEnvPassed(proj, 'dev').some((e) => e.name === 'GIT_AUTHOR_NAME' && e.hostEnv === 'GIT_AUTHOR_NAME'));
+  assert.equal(composeEnvExpressionsHash(proj), label(ENV_EXPRESSIONS_LABEL));
+
+  // Read back from disk, the files hash to the label `dev` carries.
+  const onDisk = () => Object.fromEntries(readdirSync(join(proj, '.devcontainer')).map((f) => [`.devcontainer/${f}`, readDc(proj, f)]));
+  assert.equal(createdFromHash(readJsonDc(proj, 'addons.json'), onDisk()), label(CREATED_FROM_LABEL));
+  assert.equal(label(CONFIG_HASH_LABEL), sha(readDc(proj, 'egress-proxy.json')));
+
+  // A new egress domain changes only a mounted file, so the label is what makes Compose recreate the proxy.
+  const before = { proxy: label(CONFIG_HASH_LABEL), dev: label(CREATED_FROM_LABEL) };
+  editManifest(proj, (m) => { m.egress = ['new.example.com']; });
+  assert.notEqual(createdFromHash(readJsonDc(proj, 'addons.json'), onDisk()), before.dev, 'an edit nothing was generated from yet counts');
+  assembleProject({ repo: REPO, projectDir: proj, resolveImage: noResolve });
+  assert.notEqual(label(CONFIG_HASH_LABEL), before.proxy);
+  assert.notEqual(label(CREATED_FROM_LABEL), before.dev);
 });

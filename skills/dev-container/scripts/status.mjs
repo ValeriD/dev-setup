@@ -9,18 +9,17 @@
 // copied out of a never-started container, never pulled), and the running container
 // (found by its devcontainer label).
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DEFAULT_GIT_BASE, describeEntry, fetchBySha, repoUrl } from './addons/index.mjs';
-import { copyFileFromContainer, docker } from './docker.mjs';
+import { docker } from './docker.mjs';
 import { addonsPatVarNeeded, lockfileHint } from './assembler.mjs';
 import { envPresence, shadowWarnings } from './secret-provider.mjs';
 import { lastObject, npmView } from './inspect.mjs';
 import { PROJECT, projectLayers } from './image-layers.mjs';
 import { LOCK_FILE } from './lockfile.mjs';
 import {
-  allowing, canon, composeBuildPatEnv, composeEnvExpressionsHash, composeEnvPassed, countTags, ENV_EXPRESSIONS_LABEL, egressCoverage, egressDeclarations, extensionIdentity, localEnvName, PAT_ENV, readProjectManifest, readRemoteEnv, secretDeclarations, secretSource,
+  allowing, canon, composeBuildPatEnv, composeEnvExpressionsHash, composeEnvPassed, countTags, CREATED_FROM_LABEL, createdFromHash, ENV_EXPRESSIONS_LABEL, egressCoverage, egressDeclarations, extensionIdentity, localEnvName, PAT_ENV, readProjectManifest, readRemoteEnv, secretDeclarations, secretSource,
 } from './manifests.mjs';
 import { kitsWithout, listPresets, tagKit } from './presets.mjs';
 import { kitEgressLayers } from './plans.mjs';
@@ -28,8 +27,6 @@ import { kitItem } from './project-render.mjs';
 import { validate } from './project.mjs';
 import { verifyImage } from './registry.mjs';
 
-/** Hash of the project manifest applied at container start, or "none" (used for pendingRecreate detection). */
-export const APPLIED_HASH_PATH = '/run/dev-setup/applied-manifest';
 /** Host variables commits inside the container need (design: "Host git identity"). */
 export const GIT_IDENTITY = ['GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL'];
 /** The container variable mapped to the host PAT variable (`--pat-env-var`). */
@@ -38,7 +35,6 @@ const DAY = 86400e3;
 
 const gitBase = () => process.env.DEV_SETUP_GIT_BASE || DEFAULT_GIT_BASE;
 const ageDays = (iso) => (iso ? Math.floor((Date.now() - Date.parse(iso)) / DAY) : null);
-const sha256 = (buf) => `sha256:${createHash('sha256').update(buf).digest('hex')}`;
 
 /**
  * `ctx` carries `repo` (and optional `validate` / `verifyImage` overrides for tests).
@@ -65,7 +61,7 @@ export function status([dir], { 'skip-image-check': skipImage, domain }, ctx) {
       layers: layersDoc(image),
       egress: egressStatus(image, [...layers, ...kitEgressLayers(project, manifest)], domain),
       env: hostEnv(project, validated.secrets ?? [], image, remoteEnv, buildPat(project, ctx)),
-      container: containerStatus(project, validated.image, remoteEnv),
+      container: containerStatus(project, manifest, validated.image, remoteEnv),
     },
   };
 }
@@ -348,24 +344,28 @@ export function shadowWarningsFor(project) {
 
 // ---------- Container ----------
 
-/** The applied hash of a running container, read as `node`, or null. */
-function execRead(id) {
-  const r = docker(['exec', '-u', 'node', id, 'cat', APPLIED_HASH_PATH]);
-  return r.code === 0 ? r.out : null;
-}
-
 const layers = (ref) => {
   const r = docker(['image', 'inspect', ref, '--format', '{{json .RootFS.Layers}}']);
   return r.code === 0 ? JSON.parse(r.out) : null;
 };
 
+/** The project's `.devcontainer/` files as `project-render.mjs` names them: { path: text }. */
+function devcontainerFiles(project) {
+  const dir = join(project, '.devcontainer');
+  if (!existsSync(dir)) return {};
+  return Object.fromEntries(readdirSync(dir, { withFileTypes: true })
+    .filter((d) => d.isFile())
+    .map((d) => [`.devcontainer/${d.name}`, readFileSync(join(dir, d.name), 'utf8')]));
+}
+
 /**
  * The project's container, found by its devcontainer.local_folder label, and whether
- * it runs the current config: the applied manifest hash written by the start-up step,
- * the image (the CLI may run a derived `vsc-…-uid` image, so its layers must start
- * with the configured image's), the remoteEnv it was created with (Secrets), and the compose environment expressions (git identity, the PAT) it was created from.
+ * it runs the current config: the hash of the manifest and generated files on its label, the image (the CLI may run
+ * a derived `vsc-…-uid` image, so its layers must start with the configured image's), the
+ * remoteEnv it was created with (Secrets), and the compose environment expressions (git
+ * identity, the PAT) it was created from.
  */
-function containerStatus(project, configured, remoteEnv) {
+function containerStatus(project, manifest, configured, remoteEnv) {
   const ps = docker(['ps', '-a', '--filter', `label=devcontainer.local_folder=${project}`, '--format', '{{.ID}}\t{{.State}}']);
   if (ps.code !== 0) return { found: null, pendingRecreate: null, reasons: [], error: `cannot list containers: ${ps.err}` };
   const rows = ps.out.split('\n').filter(Boolean).map((l) => l.split('\t'));
@@ -373,8 +373,6 @@ function containerStatus(project, configured, remoteEnv) {
   const [id, state] = rows[0];
   const doc = { found: true, id, state, ...(rows.length > 1 ? { note: `${rows.length} containers carry this folder's label; showing the first` } : {}) };
 
-  const manifestFile = join(project, '.devcontainer/addons.json');
-  const manifestHash = existsSync(manifestFile) ? sha256(readFileSync(manifestFile)) : 'none';
   const reasons = [];
   const unknown = [];
 
@@ -405,11 +403,12 @@ function containerStatus(project, configured, remoteEnv) {
   if (!exprWas || !exprNow) unknown.push('the container has no record of its compose environment expressions to compare (created before they were recorded); recreate to compare');
   else if (exprWas !== exprNow) reasons.push('the compose environment of dev or egress-proxy (git identity, the PAT) changed since the container was created');
 
-  // Running: read as node. Stopped: copy the file out (a start would re-apply the manifest).
-  const appliedHash = state === 'running' ? execRead(id) : copyFileFromContainer(id, APPLIED_HASH_PATH);
-  if (appliedHash === null) unknown.push(`${APPLIED_HASH_PATH} cannot be read from the ${state} container (an image from before the applied hash existed, or a container that never finished starting); recreate to compare`);
-  else if (appliedHash !== manifestHash) reasons.push('.devcontainer/addons.json changed after the container started');
+  // Manifest and generated files: also an edit of addons.json that nothing was generated from yet.
+  const current = createdFromHash(manifest, devcontainerFiles(project));
+  const applied = labels[CREATED_FROM_LABEL] ?? null;
+  if (applied === null) unknown.push('the container has no record of the files it was created from (created before it was recorded); recreate to compare');
+  else if (applied !== current) reasons.push('.devcontainer/addons.json or the files generated from it changed since the container was created');
   const pendingRecreate = reasons.length ? true : unknown.length ? null : false;
-  return { ...doc, manifestHash, appliedHash, pendingRecreate, reasons, unknown };
+  return { ...doc, pendingRecreate, reasons, unknown };
 }
 

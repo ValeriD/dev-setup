@@ -12,7 +12,7 @@ import { renderComposeYaml, renderDevcontainerJson } from './compose-render.mjs'
 import { renderDevDockerfile, renderSidecarDockerfiles } from './dockerfile-render.mjs';
 import { DEFAULT_AGENT_KITS, mergeAssembly, resolveKitParams } from './kit-loader.mjs';
 import { inputHash } from './lockfile.mjs';
-import { ADDONS_PAT_ENV, PAT_ENV } from './manifests.mjs';
+import { ADDONS_PAT_ENV, createdFromHash, PAT_ENV, sha256 } from './manifests.mjs';
 
 const json = (doc) => `${JSON.stringify(doc, null, 2)}\n`;
 
@@ -177,6 +177,9 @@ export function renderProject({ manifest, lock, detected }) {
     throw new ManifestError(['the lockfile has no MCP Gateway image, which the stdio MCP servers need']);
   }
   const gateway = plan.hasGateway ? renderMcpGatewayConfig(plan.mergedAddons.addons) : null;
+  const egressProxyText = json({ allowDomains: plan.allowDomains, injectRoutes: plan.injectRoutes });
+  const gatewayText = gateway && json(gateway);
+  plan.configHashes = { 'egress-proxy': sha256(egressProxyText), ...(gatewayText ? { 'mcp-gateway': sha256(gatewayText) } : {}) };
   const files = {
     '.devcontainer/addons.resolved.json': json({
       agents: plan.activeAgents,
@@ -184,13 +187,15 @@ export function renderProject({ manifest, lock, detected }) {
       // The pinned addon-builder may be older than `requiresKit`, and its schema refuses unknown fields.
       addons: plan.mergedAddons.addons.map(({ layer: _layer, requiresKit: _requiresKit, ...entry }) => entry),
     }),
-    '.devcontainer/egress-proxy.json': json({ allowDomains: plan.allowDomains, injectRoutes: plan.injectRoutes }),
-    '.devcontainer/mcp-gateway.json': gateway && json(gateway),
+    '.devcontainer/egress-proxy.json': egressProxyText,
+    '.devcontainer/mcp-gateway.json': gatewayText,
     '.devcontainer/Dockerfile': renderDevDockerfile(plan),
     '.devcontainer/docker-compose.yml': renderComposeYaml(plan),
     '.devcontainer/devcontainer.json': renderDevcontainerJson(plan),
     ...Object.fromEntries(Object.entries(renderSidecarDockerfiles(plan)).map(([name, text]) => [`.devcontainer/${name}`, text])),
   };
+  plan.createdFrom = createdFromHash(manifest, files);
+  files['.devcontainer/docker-compose.yml'] = renderComposeYaml(plan);
   return {
     ...planned,
     files,

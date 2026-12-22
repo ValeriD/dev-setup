@@ -13,7 +13,7 @@ import { detectGithubRepo } from './git-origin.mjs';
 import { DEFAULT_AGENT_KITS, detectParamFromProject, listKits, loadKit } from './kit-loader.mjs';
 import { isPinned, readLock } from './lockfile.mjs';
 import {
-  ADDONS_PAT_ENV, canon, COMPOSE_ENV_REF, composeBuildPatEnv, ENV_EXPRESSIONS_LABEL, extensionIdentity, LOCAL_ENV_REF, PAT_ENV,
+  ADDONS_PAT_ENV, canon, COMPOSE_ENV_REF, composeBuildPatEnv, CONFIG_HASH_LABEL, CREATED_FROM_LABEL, ENV_EXPRESSIONS_LABEL, extensionIdentity, LOCAL_ENV_REF, PAT_ENV,
   readDockerfileFinalFrom, readJson, readJsonc,
 } from './manifests.mjs';
 import { listPresets } from './presets.mjs';
@@ -114,6 +114,18 @@ function itemName(list, value) {
 
 /** A path as text. A key that cannot be a plain name (it holds spaces or `=`) may be a value, so it is not shown. */
 const label = (path) => path.map((key) => (/^[^\s=]{1,100}$/.test(key) ? key : '…')).join('.').replace(/\.\[/g, '[');
+
+/**
+ * Compose nodes without the labels that record file hashes, which the old assembler did not
+ * write, and without a `labels:` key that holds only such a label.
+ */
+function withoutHashLabels(nodes) {
+  const hash = ({ path }) => path.includes('labels') && [CONFIG_HASH_LABEL, CREATED_FROM_LABEL].includes(path.at(-1));
+  const kept = nodes.filter((n) => !hash(n));
+  return kept.filter(({ path }) => path.at(-1) !== 'labels'
+    || kept.some((n) => n.path.length > path.length && canon(n.path.slice(0, path.length)) === canon(path))
+    || !nodes.some((n) => hash(n) && canon(n.path.slice(0, path.length)) === canon(path)));
+}
 
 /**
  * Where `have` differs from `want`: `added` and `changed` nodes that a regeneration drops, and
@@ -419,7 +431,7 @@ function handEdits(project, old, rebuilt, { written }) {
   const { addons: _addons, ...resolvedThen } = JSON.parse(files[inFile('addons.resolved.json')]);
   const gatewayThen = renderMcpGatewayConfig(addons ?? []);
   return [
-    ...compareNodes(inFile('docker-compose.yml'), yamlNodes(rebuilt.compose), old.compose, { whole: true }),
+    ...compareNodes(inFile('docker-compose.yml'), withoutHashLabels(yamlNodes(rebuilt.compose)), withoutHashLabels(old.compose), { whole: true }),
     ...compareDockerfile(inFile('Dockerfile'), rebuilt.dockerfile, old.dockerfile),
     ...compareNodes(inFile('devcontainer.json'), jsonNodes(without(JSON.parse(files[inFile('devcontainer.json')]))), jsonNodes(without(old.devcontainer))),
     ...comments,

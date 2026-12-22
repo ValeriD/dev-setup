@@ -11,6 +11,7 @@ import { dirname, join, posix, resolve } from 'node:path';
 import {
   CAPABILITIES, DEFAULT_GIT_BASE, describeEntry, externalSource, fetchBySha, pathInCheckout, repoUrl, schema, validateManifest,
 } from './addons/index.mjs';
+import { hostNpm } from './docker.mjs';
 import { UsageError } from './errors.mjs';
 import { projectLayers } from './image-layers.mjs';
 import { ADDONS_PAT_ENV, covers, egressDeclarations, extensionIdentity, manifestProblems, readJson, readProjectManifest } from './manifests.mjs';
@@ -498,7 +499,7 @@ function compareVersions(a, b) {
 
 /** `npm view ... --json`: package metadata from the registry. Nothing is downloaded or run. */
 export function npmView(args) {
-  const r = spawnSync('npm', ['view', ...args, '--json'], { encoding: 'utf8', maxBuffer: 64 << 20 });
+  const r = hostNpm(['view', ...args, '--json']);
   if (r.status !== 0) {
     let msg = lastLine(r.stderr || r.error?.message);
     try {
