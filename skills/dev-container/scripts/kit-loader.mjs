@@ -303,6 +303,10 @@ export function validateKit(kit, label = '', { allowLocalImage = false } = {}) {
     }
   }
 
+  (Array.isArray(kit.addons) ? kit.addons : []).forEach((entry, i) => {
+    if (entry?.requiresKit !== undefined) problems.push(`addons[${i}]: "requiresKit" is not allowed in a Kit: Kits do not depend on other Kits`);
+  });
+
   // Validate addons immediately when they contain no param placeholders
   if (Array.isArray(kit.addons) && kit.addons.length > 0 && !hasParamPlaceholder(kit.addons)) {
     for (const p of validateManifest({ addons: kit.addons })) {

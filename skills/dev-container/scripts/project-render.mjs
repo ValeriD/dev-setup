@@ -3,6 +3,7 @@
 // catalogue and writes nothing, so the same arguments always give the same text.
 import {
   DEFAULT_MCP_GATEWAY_URL,
+  describeEntry,
   ManifestError,
   renderMcpGatewayConfig,
   secretDeclarers,
@@ -45,6 +46,19 @@ export function selectKits(manifest) {
   }
   if (problems.length) throw new ManifestError(problems);
   return selected;
+}
+
+/** The params in `chosen` that the Kit does not declare, one problem each. */
+export const unknownParams = (name, chosen, definition) => Object.keys(chosen)
+  .filter((key) => !Object.hasOwn(definition.params ?? {}, key))
+  .map((key) => `kit "${name}" has no parameter "${key}"`);
+
+/** One problem per add-on of the project whose `requiresKit` names a Kit it does not have. */
+export function requiredKitProblems(manifest) {
+  const names = kitNames(manifest);
+  return manifest.addons.flatMap((e, i) => (e.requiresKit && !names.includes(e.requiresKit)
+    ? [`${describeEntry(e, i)} needs Kit "${e.requiresKit}", which is not selected: add it to "kits", or remove the entry`]
+    : []));
 }
 
 /**
@@ -99,6 +113,8 @@ export function planProject({ manifest, lock, detected }) {
   if (manifest.toolchain !== lock.toolchain.name) {
     throw new ManifestError([`the lockfile is for Toolchain "${lock.toolchain.name}", not "${manifest.toolchain}"`]);
   }
+  const missingKits = requiredKitProblems(manifest);
+  if (missingKits.length) throw new ManifestError(missingKits);
   const hostEnv = manifest.hostEnv ?? {};
   if (PAT_ENV in hostEnv) throw new ManifestError([`hostEnv: set "patEnvVar" to rename the host variable of ${PAT_ENV}`]);
 
@@ -106,8 +122,8 @@ export function planProject({ manifest, lock, detected }) {
   const kits = [...selectKits(manifest)].map(([name, chosen]) => {
     const definition = lock.kits[name];
     if (!definition) throw new ManifestError([`the lockfile has no definition of kit "${name}"`]);
-    const unknown = Object.keys(chosen).filter((key) => !Object.hasOwn(definition.params ?? {}, key));
-    if (unknown.length) throw new ManifestError(unknown.map((key) => `kit "${name}" has no parameter "${key}"`));
+    const unknown = unknownParams(name, chosen, definition);
+    if (unknown.length) throw new ManifestError(unknown);
     const { kit, resolvedParams } = resolveKitParams(definition, {
       explicitParams: { ...detected.params?.[name], ...chosen },
     });
@@ -165,7 +181,8 @@ export function renderProject({ manifest, lock, detected }) {
     '.devcontainer/addons.resolved.json': json({
       agents: plan.activeAgents,
       gatewayUrl: lock.gatewayUrl ?? DEFAULT_MCP_GATEWAY_URL,
-      addons: plan.mergedAddons.addons.map(({ layer: _layer, ...entry }) => entry),
+      // The pinned addon-builder may be older than `requiresKit`, and its schema refuses unknown fields.
+      addons: plan.mergedAddons.addons.map(({ layer: _layer, requiresKit: _requiresKit, ...entry }) => entry),
     }),
     '.devcontainer/egress-proxy.json': json({ allowDomains: plan.allowDomains, injectRoutes: plan.injectRoutes }),
     '.devcontainer/mcp-gateway.json': gateway && json(gateway),

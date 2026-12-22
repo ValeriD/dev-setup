@@ -973,6 +973,14 @@ test('validateKit keeps INV-1: no other network_mode, no unpinned or arbitrary b
   }
 });
 
+test('validateKit refuses requiresKit on a Kit\'s own Add-ons: Kits do not depend on each other', () => {
+  const kit = {
+    ...loadKit(REPO, 'cloudflare', { kitsDir: customKitsDir }),
+    addons: [{ kind: 'skill', agents: ['claude'], source: { github: 'acme/skills', path: 's', sha: 'a'.repeat(40) }, requiresKit: 'playwright' }],
+  };
+  assert.match(validateKit(kit).join(), /"requiresKit" is not allowed in a Kit/);
+});
+
 // ---------- 7. Manifest + lockfile: regeneration without flags ----------
 
 const GITHUB_ORIGIN = 'https://github.com/acme/web-app.git';
