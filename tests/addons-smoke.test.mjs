@@ -177,7 +177,8 @@ before(async () => {
 });
 
 after(() => {
-  if (composeFile) compose(['down', '-v', '--remove-orphans']);
+  // --rmi local: the dev image this project's compose built.
+  if (composeFile) compose(['down', '-v', '--remove-orphans', '--rmi', 'local']);
   if (rootDir) rmSync(rootDir, { recursive: true, force: true });
 });
 
