@@ -178,6 +178,26 @@ test('assemble --replace swaps an existing .devcontainer/ and lists what it remo
   assert.equal(h(['validate', p]).code, 0);
 });
 
+test('a foreign dev container: Presets are chosen first, and assemble --replace keeps them', () => {
+  const p = dir({ 'package.json': '{}', '.devcontainer/devcontainer.json': '{ "image": "x" }', '.devcontainer/features/own/install.sh': 'echo hi\n' });
+  const a = h(['adopt-presets', p, 'frontend-development']);
+  assert.equal(a.code, 0, a.out);
+  assert.equal(readFileSync(join(p, '.devcontainer/devcontainer.json'), 'utf8'), '{ "image": "x" }');
+  const chosen = readFileSync(join(p, '.devcontainer/addons.json'), 'utf8');
+
+  const refused = h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS]);
+  assert.equal(refused.code, 1);
+  assert.match(refused.doc.problems.join(), /--replace/);
+  assert.ok(existsSync(join(p, '.devcontainer/features/own/install.sh')));
+
+  const r = h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS, '--replace']);
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(r.doc.replaced.sort(), ['.devcontainer/devcontainer.json', '.devcontainer/features/own/install.sh']);
+  assert.ok(r.doc.kits.includes('playwright'));
+  assert.equal(readFileSync(join(p, '.devcontainer/addons.json'), 'utf8'), chosen);
+  assert.equal(h(['validate', p]).code, 0);
+});
+
 test('import-lockfile and frozen-install refuse projects they cannot act on, writing nothing', () => {
   const none = dir({ 'package.json': '{}' });
   assert.match(h(['import-lockfile', none]).doc.error, /no package-lock.json/);
@@ -550,7 +570,7 @@ test('adopt-presets writes nothing when Toolchains disagree or the result could 
   const before = readDc(node, 'addons.json');
   assert.match(c.h(['adopt-presets', node, 'py']).doc.problems.join(), /the project uses "node", Preset "py" needs "python"/);
   assert.equal(readDc(node, 'addons.json'), before);
-  assert.match(c.h(['adopt-presets', unlockedProject([]), 'js']).doc.problems.join(), /migrate it first/);
+  assert.match(c.h(['adopt-presets', unlockedProject([]), 'js']).doc.problems.join(), /run "migrate \/.*writes nothing/);
 });
 
 test('a Preset that names one Agent Kit says which default Agent goes', () => {
@@ -1116,13 +1136,18 @@ test('up says when an existing container still runs the configuration from befor
   assert.equal(recreated.doc.needsRecreate, undefined);
 });
 
-test('up starts a project without a lockfile exactly as it is', () => {
+test('up starts a project without a lockfile exactly as it is, and suggests the migration', () => {
   const p = unlockedProject([], ['api.example.com']);
   const before = tree(p);
   const { run, read } = noProvider();
-  assert.deepEqual(run('up', p).doc, { ok: true, dir: p, recreated: false, containerId: 'x' });
-  assert.deepEqual(tree(p), before);
+  const { warnings, ...doc } = run('up', p).doc;
   assert.equal(read('docker.args'), '');
+  assert.deepEqual(doc, { ok: true, dir: p, recreated: false, containerId: 'x' });
+  assert.equal(warnings.length, 1);
+  assert.ok(warnings[0].includes(`run "migrate ${p}"`), warnings[0]);
+  assert.ok(run('status', p, '--skip-image-check').doc.noLockfile.includes(`run "migrate ${p}"`));
+  assert.equal(run('status', project([]), '--skip-image-check').doc.noLockfile, undefined);
+  assert.deepEqual(tree(p), before);
 });
 
 test('validate names each stale or hand-edited generated file, writes nothing, and passes right after assemble', () => {
@@ -1217,11 +1242,10 @@ test('the documented flows: disallowing a domain reaches egress-proxy.json, remo
 });
 
 test('every reference that edits addons.json runs assemble after it, and none edits a generated file', () => {
-  // update.md and migrate.md are rewritten with the update and migration commands (one-command-setup 05).
   const refs = ['addons', 'egress-and-secrets', 'kits', 'presets', 'status', 'onboard'];
-  for (const name of refs) {
+  for (const name of [...refs, 'update', 'migrate']) {
     const text = readFileSync(join(SKILL, 'references', `${name}.md`), 'utf8');
-    assert.match(text, name === 'onboard' ? /`H assemble <toolchain> <path> --image <image>`/ : /`H assemble <dir>`/, name);
+    if (refs.includes(name)) assert.match(text, name === 'onboard' ? /`H assemble <toolchain> <path> --image <image>`/ : /`H assemble <dir>`/, name);
     assert.doesNotMatch(text, /remoteEnv: delete|(add|delete|edit)[^.\n]*`(remoteEnv|\.devcontainer\/(devcontainer|egress-proxy|addons\.resolved|addons\.lock)\.json|Dockerfile|docker-compose\.yml)`/i, name);
   }
 });

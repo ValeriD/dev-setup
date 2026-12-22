@@ -4,7 +4,7 @@ import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync 
 import { homedir } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
 import { CONTAINER_WIDE, ManifestError } from './addons/index.mjs';
-import { addonsPatVarNeeded, assembleProject, renderFromDisk } from './assembler.mjs';
+import { addonsPatVarNeeded, assembleProject, lockfileHint, renderFromDisk } from './assembler.mjs';
 import { devcontainer, docker, providerBlock, tail } from './docker.mjs';
 import { UsageError } from './errors.mjs';
 import { LOCK_FILE } from './lockfile.mjs';
@@ -260,7 +260,9 @@ const blockedResult = (project, blocked) => ({ doc: { ok: false, dir: project, .
  * @returns {{doc: object}} the fields `up` reports; `ok: false` when the container must not start
  */
 function syncGenerated(project, { repo, kitsDir, resolveImage = verifySignedImage }) {
-  if (!existsSync(join(project, LOCK_FILE))) return {};
+  if (!existsSync(join(project, LOCK_FILE))) {
+    return { warnings: [`started as it is: the project has no ${LOCK_FILE}, so dev-setups cannot regenerate or update it. To change that, ${lockfileHint(project)}`] };
+  }
   try {
     let current = null;
     try {

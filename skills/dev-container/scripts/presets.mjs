@@ -4,7 +4,7 @@
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describeEntry, ManifestError, schema, writeAtomic } from './addons/index.mjs';
-import { draftLock, MANIFEST_FILE, newManifest, readManifest } from './assembler.mjs';
+import { draftLock, isOlderProject, lockfileHint, MANIFEST_FILE, newManifest, readManifest } from './assembler.mjs';
 import { listKits, mergeAssembly } from './kit-loader.mjs';
 import { LOCK_FILE, readLock } from './lockfile.mjs';
 import { ADDONS_PAT_ENV, countTags, manifestProblems, readJson } from './manifests.mjs';
@@ -109,13 +109,14 @@ function agreedToolchain(existing, option, presets) {
 /**
  * Copies Presets into the project's `addons.json`, tagged: all of them or, when anything about the
  * result cannot be assembled, none. Kit params are left to `assemble`, which can be given them.
- * Works before the first `assemble` (it creates the file) and in a project with a lockfile.
+ * Works before the first `assemble` (it creates the file, also next to a dev container that
+ * `assemble --replace` is about to replace) and in a project with a lockfile.
  */
 function adopt({ repo, kitsDir, project, names, toolchain }) {
   if (!existsSync(project) || !statSync(project).isDirectory()) throw new ManifestError([`${project} is not a directory`]);
   const previous = readLock(project);
-  if (!previous && existsSync(join(project, '.devcontainer/devcontainer.json'))) {
-    throw new ManifestError([`${project} has a .devcontainer/ without ${LOCK_FILE}, so it cannot be regenerated; migrate it first`]);
+  if (isOlderProject(project)) {
+    throw new ManifestError([`${project} has no ${LOCK_FILE}, so it cannot be regenerated; ${lockfileHint(project)}`]);
   }
   const existing = readManifest(project);
   const all = listPresets(repo, { kitsDir });

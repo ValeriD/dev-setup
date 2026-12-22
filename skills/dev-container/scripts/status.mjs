@@ -14,7 +14,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DEFAULT_GIT_BASE, describeEntry, fetchBySha, repoUrl } from './addons/index.mjs';
 import { copyFileFromContainer, docker } from './docker.mjs';
-import { addonsPatVarNeeded } from './assembler.mjs';
+import { addonsPatVarNeeded, lockfileHint } from './assembler.mjs';
 import { envPresence, shadowWarnings } from './secret-provider.mjs';
 import { lastObject, npmView } from './inspect.mjs';
 import { PROJECT, projectLayers } from './image-layers.mjs';
@@ -58,6 +58,7 @@ export function status([dir], { 'skip-image-check': skipImage, domain }, ctx) {
       ok: true,
       dir: project,
       problems: validated.problems,
+      ...(existsSync(join(project, LOCK_FILE)) ? {} : { noLockfile: `the project has no ${LOCK_FILE}, so it cannot be regenerated or updated; ${lockfileHint(project)}` }),
       image: imageStatus(validated, skipImage, ctx),
       presets: presetStatus(ctx, manifest),
       addons: addonAges(manifest.addons),
@@ -324,7 +325,7 @@ function buildPat(project, { repo, kitsDir }) {
     return hostEnv ? { hostEnv } : null;
   }
   const hostEnv = composeBuildPatEnv(project);
-  return hostEnv ? { hostEnv, shared: hostEnv === PAT_ENV } : null;
+  return hostEnv ? { hostEnv, shared: hostEnv === PAT_ENV, hint: lockfileHint(project) } : null;
 }
 
 /** The add-ons PAT host variable, by name only. */
@@ -332,7 +333,7 @@ function addonsPatStatus(pat, isSet) {
   if (!pat) return null;
   const set = isSet(pat.hostEnv);
   const note = pat.shared
-    ? 'these files still use the repository PAT for private add-ons; only a project with a lockfile has a separate one'
+    ? `these files still use the repository PAT for private add-ons; to give them a separate one, ${pat.hint}`
     : set === false ? `${pat.hostEnv} unset: \`up\` stops, because private add-ons cannot be fetched` : null;
   return { hostEnv: pat.hostEnv, set, ...(note ? { note } : {}) };
 }

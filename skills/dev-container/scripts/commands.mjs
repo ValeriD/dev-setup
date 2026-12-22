@@ -1,6 +1,6 @@
 // Thin CLI router for the dev-container helper. Each subcommand returns { doc, code }
 // for the entry point to print; domain logic lives in registry.mjs, project.mjs,
-// plans.mjs, presets.mjs, assembler.mjs, update.mjs, inspect.mjs, and status.mjs.
+// plans.mjs, presets.mjs, assembler.mjs, update.mjs, migrate.mjs, inspect.mjs, and status.mjs.
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -10,6 +10,7 @@ import { COSIGN_IMAGE, DEVCONTAINER_CLI } from './docker.mjs';
 import { bindSecrets, ENV_NAME, isSet } from './secret-provider.mjs';
 import { UsageError } from './errors.mjs';
 import { inspect } from './inspect.mjs';
+import { migrate } from './migrate.mjs';
 import { kits, planDisallow, planRemove, planRemoveKit, planRemovePreset, planRemoveSecret, presets } from './plans.mjs';
 import { adoptPresets } from './presets.mjs';
 import {
@@ -55,6 +56,9 @@ const USAGE = `usage: dev-container.mjs <command> [args]
   update DIR [--apply ID]                       resolve and verify the newest images, read the current definitions and
                                                 show what would change (read-only); --apply writes the preview with
                                                 that ID, and refuses when it would now be different
+  migrate DIR [--apply ID]                      for a project generated before addons.lock.json existed: show the choices
+                                                read back from its files, what changes and what is not carried over
+                                                (read-only, names only); --apply as for update
   validate DIR                                  check .devcontainer/devcontainer.json and addons.json, and name each
                                                 generated file that is stale or edited by hand (read-only)
   kits                                          list Kits (catalog/kits/) with description, type, required params and Secrets
@@ -117,6 +121,7 @@ const COMMANDS = {
     fn: assemble,
   },
   update: { positionals: 1, options: { apply: { type: 'string' } }, fn: update },
+  migrate: { positionals: 1, options: { apply: { type: 'string' } }, fn: migrate },
   validate: { positionals: 1, options: {}, fn: validate },
   presets: { positionals: 0, options: { name: { type: 'string' } }, fn: presets },
   kits: { positionals: 0, options: {}, fn: kits },
