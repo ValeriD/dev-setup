@@ -59,6 +59,12 @@ function lockProblems(lock) {
   return problems;
 }
 
+/** Throws a ManifestError when `lock` breaks a rule, each problem named after `file`. */
+export function checkLock(lock, file) {
+  const problems = lockProblems(lock);
+  if (problems.length) throw new ManifestError(problems.map((p) => `${file}: ${p}`));
+}
+
 /** The project's checked lockfile, or null when it has none. Throws a ManifestError on a bad one. */
 export function readLock(project) {
   const file = join(project, LOCK_FILE);
@@ -69,8 +75,7 @@ export function readLock(project) {
   } catch (err) {
     throw new ManifestError([`${file}: not valid JSON: ${err.message}`]);
   }
-  const problems = lockProblems(lock);
-  if (problems.length) throw new ManifestError(problems.map((p) => `${file}: ${p}`));
+  checkLock(lock, file);
   return lock;
 }
 

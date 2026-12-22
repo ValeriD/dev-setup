@@ -1,6 +1,6 @@
 // Thin CLI router for the dev-container helper. Each subcommand returns { doc, code }
 // for the entry point to print; domain logic lives in registry.mjs, project.mjs,
-// plans.mjs, presets.mjs, assembler.mjs, inspect.mjs, and status.mjs.
+// plans.mjs, presets.mjs, assembler.mjs, update.mjs, inspect.mjs, and status.mjs.
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -19,6 +19,7 @@ import {
 } from './project.mjs';
 import { IMAGE_LABELS, imageChanges, imageDigest, imageLabels, SIGNER, verifyImage, verifySignedImage } from './registry.mjs';
 import { shadowWarningsFor, status } from './status.mjs';
+import { update } from './update.mjs';
 
 export {
   COSIGN_IMAGE,
@@ -48,9 +49,12 @@ const USAGE = `usage: dev-container.mjs <command> [args]
            [--gateway-url URL] [--replace]
                                                 compose Toolchain + Kits + project addons.json into .devcontainer/
                                                 and record the choices in addons.json and addons.lock.json
-                                                (--replace deletes an existing .devcontainer/ first for migrate)
+                                                (--replace first deletes an existing .devcontainer/ except addons.json)
   assemble DIR                                  regenerate from addons.json and addons.lock.json; no options;
                                                 "changed" lists the files whose content changed
+  update DIR [--apply ID]                       resolve and verify the newest images, read the current definitions and
+                                                show what would change (read-only); --apply writes the preview with
+                                                that ID, and refuses when it would now be different
   validate DIR                                  check .devcontainer/devcontainer.json and addons.json, and name each
                                                 generated file that is stale or edited by hand (read-only)
   kits                                          list Kits (catalog/kits/) with description, type, required params and Secrets
@@ -112,6 +116,7 @@ const COMMANDS = {
     },
     fn: assemble,
   },
+  update: { positionals: 1, options: { apply: { type: 'string' } }, fn: update },
   validate: { positionals: 1, options: {}, fn: validate },
   presets: { positionals: 0, options: { name: { type: 'string' } }, fn: presets },
   kits: { positionals: 0, options: {}, fn: kits },

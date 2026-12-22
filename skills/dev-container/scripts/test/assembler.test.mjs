@@ -1260,7 +1260,11 @@ test('without a lockfile `assemble DIR` fails clearly; it takes no options; a ba
   assert.throws(() => firstRun(proj, { kits: ['bogus'], replace: true }), /unknown kit "bogus"/);
   assert.deepEqual(snapshotTree(proj), before);
 
-  firstRun(proj, { kits: ['playwright'], params: { version: '1.52.0' } });
+  // Without --replace, the dev container that is there would be lost silently.
+  assert.throws(() => firstRun(proj), /has a dev container without .*assemble <toolchain>.*--image <ref> --replace"/);
+  assert.deepEqual(snapshotTree(proj), before);
+
+  firstRun(proj, { kits: ['playwright'], params: { version: '1.52.0' }, replace: true });
   const lock = readJsonDc(proj, 'addons.lock.json');
   lock.kits.playwright.sidecar.volumes = ['/var/run/docker.sock:/var/run/docker.sock'];
   writeFileSync(join(proj, '.devcontainer/addons.lock.json'), JSON.stringify(lock));
