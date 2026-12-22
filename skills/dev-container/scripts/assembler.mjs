@@ -120,11 +120,22 @@ export function detectInputs({ projectDir, manifest, lock }) {
   return { githubRepo, params, ...(problem ? { problem } : {}) };
 }
 
+/** The rendered `files` whose text on disk is not what was rendered. `unexpected`: it must not exist. */
+function differingFiles(project, files) {
+  return Object.entries(files).flatMap(([file, text]) => {
+    const path = join(project, file);
+    const have = existsSync(path) ? readFileSync(path, 'utf8') : null;
+    if (have === text) return [];
+    return [{ file, state: have === null ? 'missing' : text === null ? 'unexpected' : 'different' }];
+  });
+}
+
 /**
  * What the project's files on disk would be regenerated to, without writing anything or
  * resolving any image. Throws a ManifestError when the project has no lockfile or manifest,
- * or when the lockfile lacks something the manifest now needs.
- * @returns {ReturnType<typeof renderProject> & {lockedHash: string}}
+ * or when the lockfile lacks something the manifest now needs. `differing` lists the files
+ * on disk that are not what was rendered.
+ * @returns {ReturnType<typeof renderProject> & {lockedHash: string, differing: {file: string, state: 'missing'|'unexpected'|'different'}[]}}
  */
 export function renderFromDisk(projectDir) {
   const project = resolve(projectDir);
@@ -133,7 +144,8 @@ export function renderFromDisk(projectDir) {
   const manifest = readManifest(project);
   if (!manifest) throw new ManifestError([`${join(project, MANIFEST_FILE)} is missing`]);
   const detected = detectInputs({ projectDir: project, manifest, lock });
-  return { ...renderProject({ manifest, lock, detected }), lockedHash: lock.inputHash };
+  const rendered = renderProject({ manifest, lock, detected });
+  return { ...rendered, lockedHash: lock.inputHash, differing: differingFiles(project, rendered.files) };
 }
 
 /** `--kits`: exactly these Kits, keeping the existing entries (tags, params) of those that stay. */
@@ -297,17 +309,21 @@ export function assembleProject({
   const { plan } = rendered;
   lock.inputHash = inputHash(manifest, detected);
 
+  const manifestText = existing && JSON.stringify(existing) === JSON.stringify(manifest)
+    ? readFileSync(manifestPath, 'utf8')
+    : `${JSON.stringify(manifest, null, 2)}\n`;
+  // The lockfile last: an interrupted run leaves the old input hash, so the next `up` regenerates.
+  const written = { [MANIFEST_FILE]: manifestText, ...rendered.files, [LOCK_FILE]: serializeLock(lock) };
+  const changed = differingFiles(project, written).map((d) => d.file);
+
   let replaced = [];
   if (replace && existsSync(dcDir)) {
     replaced = filesUnder(dcDir).map((rel) => join('.devcontainer', rel));
     rmSync(dcDir, { recursive: true });
   }
   mkdirSync(dcDir, { recursive: true });
-  if (!existing || JSON.stringify(existing) !== JSON.stringify(manifest)) {
-    writeAtomic(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-  }
-  writeAtomic(join(project, LOCK_FILE), serializeLock(lock));
-  for (const [file, text] of Object.entries(rendered.files)) {
+  for (const [file, text] of Object.entries(written)) {
+    if (file === MANIFEST_FILE && !replace && !changed.includes(file)) continue;
     if (text === null) rmSync(join(project, file), { force: true });
     else writeAtomic(join(project, file), text);
   }
@@ -341,11 +357,8 @@ export function assembleProject({
     skills: entries.filter((e) => e.kind === 'skill').map((e) => skillName(e)),
     egress: plan.allowDomains,
     secrets: rendered.secrets,
-    files: [
-      MANIFEST_FILE,
-      LOCK_FILE,
-      ...Object.entries(rendered.files).filter(([, text]) => text !== null).map(([file]) => file),
-    ],
+    files: Object.entries(written).filter(([, text]) => text !== null).map(([file]) => file),
+    changed,
     ...(replace ? { replaced } : {}),
     ...(warnings.length ? { warnings } : {}),
   };

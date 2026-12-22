@@ -23,13 +23,20 @@ export function docker(args, opts = {}) {
   return { code: r.status, out: (r.stdout ?? '').trim(), err: spawnFailure(r) };
 }
 
+/** `{ error, hint }` when the project's Secret Provider is unusable, so no devcontainer call may run; else null. */
+export function providerBlock(project) {
+  const { error, hint } = providerFor(project);
+  return error ? { error, hint } : null;
+}
+
 /**
  * Run `npx -y @devcontainers/cli@... <args>` through the project's Secret Provider and return
  * `{ code, out, err }`, or `{ blocked: { error, hint } }` before any call when the provider is unusable.
  */
 export function devcontainer(args, { project, ...opts } = {}) {
+  const blocked = providerBlock(project);
+  if (blocked) return { blocked };
   const resolved = providerFor(project);
-  if (resolved.error) return { blocked: { error: resolved.error, hint: resolved.hint } };
   const argv = resolved.provider.wrap(resolved.binding, ['npx', '-y', DEVCONTAINER_CLI, ...args]);
   const r = spawnArgv(argv, { encoding: 'utf8', maxBuffer: 64 << 20, ...opts });
   return { code: r.status, out: r.stdout ?? '', err: r.stderr ?? '' };

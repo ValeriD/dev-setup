@@ -47,8 +47,10 @@ const USAGE = `usage: dev-container.mjs <command> [args]
                                                 compose Toolchain + Kits + project addons.json into .devcontainer/
                                                 and record the choices in addons.json and addons.lock.json
                                                 (--replace deletes an existing .devcontainer/ first for migrate)
-  assemble DIR                                  regenerate from addons.json and addons.lock.json; no options
-  validate DIR                                  check .devcontainer/devcontainer.json and addons.json
+  assemble DIR                                  regenerate from addons.json and addons.lock.json; no options;
+                                                "changed" lists the files whose content changed
+  validate DIR                                  check .devcontainer/devcontainer.json and addons.json, and name each
+                                                generated file that is stale or edited by hand (read-only)
   presets [--name NAME]                         list Presets (catalog/presets/*.json) with descriptions and problems
   plan-remove-preset DIR NAME                   which entries removing a Preset drops, and their egress (read-only)
   inspect SOURCE [--ref REF] [--path PATH] [--plugin NAME] [--kind KIND] [--agents claude,codex]
@@ -57,7 +59,7 @@ const USAGE = `usage: dev-container.mjs <command> [args]
                                                 contains and propose its entry; SOURCE is owner/repo,
                                                 https://github.com/owner/repo, npm:PACKAGE[@RANGE] or an https MCP URL
   plan-remove DIR INDEX                         what removing addons[INDEX] drops: the entry, its own egress, its
-                                                secrets and whether each remoteEnv line goes (read-only)
+                                                secrets and what still declares each (read-only)
   plan-disallow DIR DOMAIN                      remove DOMAIN from the top-level egress, or refuse naming what needs it
                                                 (Base and Toolchain read from the pinned image) (read-only)
   plan-remove-secret DIR NAME                   remove a declared Secret, or refuse
@@ -72,7 +74,8 @@ const USAGE = `usage: dev-container.mjs <command> [args]
                                                 ~/.config/dev-setups/secrets.json (non-secret fields only),
                                                 then check the provider can be used (names only, no values)
   env-presence --names A,B                      internal: booleans for which of these variables are set in this process
-  up DIR [--recreate]                           start (or recreate) the project's container
+  up DIR [--recreate]                           regenerate first if the project's inputs changed, then start (or
+                                                recreate) its container
   first-lockfile DIR                            create the first pnpm lockfile inside the container
   import-lockfile DIR                           convert an npm/yarn lockfile with pnpm import inside the container
   frozen-install DIR                            pnpm install --frozen-lockfile inside the container; lists blocked builds`;
@@ -149,10 +152,10 @@ function envPresenceCommand(_, { names }) {
   return { doc: Object.fromEntries(list.map((n) => [n, isSet(n)])), code: 0 };
 }
 
-/** Adds the shadow warnings to a successful `up`. */
+/** Adds the shadow warnings to a successful `up`, after its own. */
 function withWarnings(r, dir) {
   if (r.doc.ok === false) return r;
-  const warnings = shadowWarningsFor(resolve(dir));
+  const warnings = [...(r.doc.warnings ?? []), ...shadowWarningsFor(resolve(dir))];
   return warnings.length ? { ...r, doc: { ...r.doc, warnings } } : r;
 }
 
@@ -177,7 +180,7 @@ export async function run(argv, ctx) {
 
 const parseCsvList = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
 
-function assemble(positionals, opts, { repo, kitsDir }) {
+function assemble(positionals, opts, { repo, kitsDir, resolveImage = verifySignedImage }) {
   const [toolchain, dir] = positionals.length === 2 ? positionals : [undefined, positionals[0]];
   const params = {};
   if (toolchain === undefined) {
@@ -208,7 +211,7 @@ function assemble(positionals, opts, { repo, kitsDir }) {
       patEnvVar: opts['pat-env-var'],
       gatewayUrl: opts['gateway-url'],
       replace: opts.replace,
-      resolveImage: verifySignedImage,
+      resolveImage,
     });
     return { doc };
   } catch (err) {

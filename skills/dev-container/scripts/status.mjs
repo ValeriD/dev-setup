@@ -18,7 +18,7 @@ import { envPresence, shadowWarnings } from './secret-provider.mjs';
 import { lastObject, npmView } from './inspect.mjs';
 import { PROJECT, projectLayers } from './image-layers.mjs';
 import {
-  allowing, canon, composeEnvExpressionsHash, composeEnvPassed, ENV_EXPRESSIONS_LABEL, egressCoverage, egressDeclarations, extensionIdentity, listPresets, localEnvName, PAT_ENV, readProjectManifest, readRemoteEnv, secretDeclarations,
+  allowing, canon, composeEnvExpressionsHash, composeEnvPassed, ENV_EXPRESSIONS_LABEL, egressCoverage, egressDeclarations, extensionIdentity, listPresets, localEnvName, PAT_ENV, readProjectManifest, readRemoteEnv, secretDeclarations, secretSource,
 } from './manifests.mjs';
 import { validate } from './project.mjs';
 import { verifyImage } from './registry.mjs';
@@ -224,18 +224,19 @@ function addonAges(addons) {
  */
 function hostEnv(project, projectSecrets, image, remoteEnv) {
   const vars = projectHostVars(project, remoteEnv);
-  const layerSecrets = image.known ? secretDeclarations(image.layers) : [];
+  const layerSecrets = (image.known ? secretDeclarations(image.layers) : []).map((s) => ({ ...s, source: secretSource(project, remoteEnv, s.name) }));
   // Every host variable this status looks at, asked of the Secret Provider once.
-  const presence = envPresence(project, hostNames(remoteEnv, layerSecrets.map((s) => s.name), projectSecrets, vars));
+  const presence = envPresence(project, hostNames(remoteEnv, [], [...layerSecrets.map((s) => s.source), ...projectSecrets], vars));
   const isSet = (name) => presence.set[name];
-  /** A variable passed by a remoteEnv `${localEnv:…}` line: its host variable, whether that is set, or why it is not passed. */
-  const passed = (name, why = '') => {
-    const hostVar = localEnvName(remoteEnv, name);
-    return { hostEnv: hostVar, set: hostVar ? isSet(hostVar) : false, ...(hostVar ? {} : { note: `devcontainer.json has no remoteEnv "${name}": "\${localEnv:${name}}"${why}` }) };
-  };
+  /** A source from `secretSource` with whether its host variable is set. A fixed compose value needs none. */
+  const withSet = (source) => ({ ...source, set: source.hostEnv ? isSet(source.hostEnv) : Boolean(source.via) });
+  const passed = (source, name) => ({
+    ...withSet(source),
+    ...(source.hostEnv || source.via ? {} : { note: `devcontainer.json has no remoteEnv "${name}" host reference and no compose service provides it, so the container does not receive it` }),
+  });
   const secretDocs = [
-    ...layerSecrets.map(({ name, layer, neededBy }) => ({ name, layer, neededBy, ...passed(name, ', so the container does not receive it') })),
-    ...projectSecrets.map((s) => ({ name: s.name, layer: PROJECT, neededBy: s.neededBy, hostEnv: s.hostEnv, set: s.hostEnv ? isSet(s.hostEnv) : false })),
+    ...layerSecrets.map(({ name, layer, neededBy, source }) => ({ name, layer, neededBy, ...passed(source, name) })),
+    ...projectSecrets.map((s) => ({ name: s.name, layer: PROJECT, neededBy: s.neededBy, ...withSet({ hostEnv: s.hostEnv, ...(s.via ? { via: s.via } : {}) }) })),
     ...vars.kitSecrets.map((s) => ({ ...s, layer: KIT_LAYER, neededBy: 'egress-proxy', set: isSet(s.hostEnv) })),
   ];
   const gitDocs = GIT_IDENTITY.map((name) => {
@@ -267,12 +268,12 @@ function projectHostVars(project, remoteEnv) {
 
 /**
  * The one collector of host variable names a status looks at: git identity, the remoteEnv lines named in
- * `remoteNames`, project secrets, Kit Secrets and the PAT. Deduplicated, falsy entries dropped.
+ * `remoteNames`, the sources of declared Secrets, Kit Secrets and the PAT. Deduplicated, falsy entries dropped.
  */
-const hostNames = (remoteEnv, remoteNames, projectSecrets, vars) => [...new Set([
+const hostNames = (remoteEnv, remoteNames, sources, vars) => [...new Set([
   ...GIT_IDENTITY.map((n) => vars.gitVars[n] ?? null),
   ...remoteNames.map((n) => localEnvName(remoteEnv, n)),
-  ...projectSecrets.map((s) => s.hostEnv),
+  ...sources.map((s) => s.hostEnv),
   ...vars.kitSecrets.map((s) => s.hostEnv),
   vars.patVar,
 ].filter(Boolean))];

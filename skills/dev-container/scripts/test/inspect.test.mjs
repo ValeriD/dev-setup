@@ -318,6 +318,8 @@ test('decline writes nothing; approve writes the pinned entry and its egress, an
   const mf = manifestOf(p);
   mf.addons.push({ ...r.doc.entry, egress: [...r.doc.entry.egress, 'docs.example.org'] });
   writeFileSync(join(p, '.devcontainer/addons.json'), JSON.stringify(mf, null, 2));
+  const made = h('assemble', p);
+  assert.equal(made.code, 0, made.log);
   const v = h('validate', p);
   assert.equal(v.code, 0, v.log);
   assert.equal(v.doc.entries, 1);
@@ -369,6 +371,8 @@ test('plan-remove drops the entry with its own egress, says which domains stay a
   const mf = manifestOf(p);
   mf.addons.splice(0, 1);
   writeFileSync(join(p, '.devcontainer/addons.json'), JSON.stringify(mf));
+  const made = h('assemble', p);
+  assert.equal(made.code, 0, made.log);
   const v = h('validate', p);
   assert.equal(v.code, 0, v.log);
   assert.deepEqual(v.doc.egress, ['tools.example.com', 'mine.example.com']);

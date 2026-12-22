@@ -4,7 +4,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,6 +19,7 @@ const DIGEST = 'sha256:' + 'a'.repeat(64);
 const IMAGE = `ghcr.io/valerid/dev-setup/node@${DIGEST}`;
 const PROXY_IMAGE = `ghcr.io/valerid/dev-setup/egress-proxy@${DIGEST}`;
 const BUILDER_IMAGE = `ghcr.io/valerid/dev-setup/addon-builder@${DIGEST}`;
+const GATEWAY_IMAGE = `ghcr.io/valerid/dev-setup/mcp-gateway@${DIGEST}`;
 const ASSEMBLE_IMGS = ['--egress-proxy-image', PROXY_IMAGE, '--addon-builder-image', BUILDER_IMAGE];
 const root = mkdtempSync(join(tmpdir(), 'dc-helper-test-'));
 const home = join(root, 'home');
@@ -298,13 +299,28 @@ test('this checkout has a catalog/presets/ directory whose Presets are all valid
   for (const p of r.doc.presets) assert.deepEqual(p.problems, [], p.name);
 });
 
-/** A rendered project whose manifest holds the given entries and egress. */
-function project(addons, egress, secrets) {
+/** Assemble with every image given, so nothing is resolved. */
+const assembleOffline = (p, ...more) => h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS, '--mcp-gateway-image', GATEWAY_IMAGE, ...more]);
+const manifestOf = (p) => JSON.parse(readFileSync(join(p, '.devcontainer/addons.json'), 'utf8'));
+const editManifest = (p, edit) => writeFileSync(join(p, '.devcontainer/addons.json'), JSON.stringify({ ...manifestOf(p), ...edit }, null, 2));
+
+/** An assembled project whose manifest was then edited to hold the given entries and egress. */
+function editedProject(addons, egress, secrets) {
   const p = dir();
-  assert.equal(h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS]).code, 0);
-  const file = join(p, '.devcontainer/addons.json');
-  const mf = JSON.parse(readFileSync(file, 'utf8'));
-  writeFileSync(file, JSON.stringify({ ...mf, addons, ...(egress ? { egress } : {}), ...(secrets ? { secrets } : {}) }, null, 2));
+  assert.equal(assembleOffline(p).code, 0);
+  editManifest(p, { addons, ...(egress ? { egress } : {}), ...(secrets ? { secrets } : {}) });
+  return p;
+}
+/** The same, assembled again after the edit (which an invalid manifest fails, leaving the edit). */
+function project(...args) {
+  const p = editedProject(...args);
+  assembleOffline(p);
+  return p;
+}
+/** The same without a lockfile: a project from before it, whose remoteEnv nothing generates. */
+function unlockedProject(...args) {
+  const p = editedProject(...args);
+  rmSync(join(p, '.devcontainer/addons.lock.json'));
   return p;
 }
 const tag = (preset, entries) => entries.map((e) => ({ ...e, preset }));
@@ -344,8 +360,8 @@ test('a domain allowed in the project manifest is reported by validate; a URL is
   assert.match(url.doc.problems.join(), /egress\/0 must match pattern/);
 });
 
-test('validate passes a named secret with a ${localEnv:} remoteEnv entry and preserves existing remoteEnv keys', () => {
-  const p = project([stdioMcp('search', ['FOO']), { ...remoteMcp('docs', 'docs.example.com'), bearerTokenEnv: 'DOCS_TOKEN' }]);
+test('without a lockfile, validate passes a named secret with a ${localEnv:} remoteEnv entry and preserves existing remoteEnv keys', () => {
+  const p = unlockedProject([stdioMcp('search', ['FOO']), { ...remoteMcp('docs', 'docs.example.com'), bearerTokenEnv: 'DOCS_TOKEN' }]);
   const text = addRemoteEnv(p, ['"FOO": "${localEnv:FOO}"', '"DOCS_TOKEN": "${localEnv:MY_DOCS_TOKEN}"']);
   assert.doesNotMatch(text, /GIT_AUTHOR_NAME/, 'git identity is no longer a remoteEnv line');
   const r = h(['validate', p]);
@@ -356,14 +372,14 @@ test('validate passes a named secret with a ${localEnv:} remoteEnv entry and pre
   ]);
 });
 
-test('validate flags a named secret without a remoteEnv entry, or with a value instead of a host reference, never printing the value', () => {
-  const missing = h(['validate', project([stdioMcp('search', ['FOO'])])]);
+test('without a lockfile, validate flags a named secret without a remoteEnv entry, or with a value instead of a host reference, never printing the value', () => {
+  const missing = h(['validate', unlockedProject([stdioMcp('search', ['FOO'])])]);
   assert.equal(missing.code, 1);
-  assert.match(missing.doc.problems.join(), /secret FOO \(named by addons\[0\] \(mcp "search"\)\) has no remoteEnv entry; add "FOO": "\$\{localEnv:FOO\}"/);
+  assert.match(missing.doc.problems.join(), /secret FOO \(named by addons\[0\] \(mcp "search"\)\) has no remoteEnv entry; expected "FOO": "\$\{localEnv:FOO\}"/);
   assert.deepEqual(missing.doc.secrets, [{ name: 'FOO', neededBy: ['addons[0] (mcp "search")'], hostEnv: null }]);
 
   for (const value of ['s3cr3t-value', '${localEnv:FOO:s3cr3t-value}', '${containerEnv:FOO}']) {
-    const p = project([stdioMcp('search', ['FOO'])]);
+    const p = unlockedProject([stdioMcp('search', ['FOO'])]);
     addRemoteEnv(p, [`"FOO": ${JSON.stringify(value)}`]);
     const r = h(['validate', p]);
     assert.equal(r.code, 1, value);
@@ -379,14 +395,14 @@ test('validate flags a named secret without a remoteEnv entry, or with a value i
   assert.equal(h(['validate', bare]).doc.problems.filter((x) => /has no remoteEnv entry/.test(x)).length, 2);
 });
 
-test('validate requires a remoteEnv host reference for a container-wide secret too, never printing the value', () => {
-  const missing = h(['validate', project([], undefined, ['WIDE_TOKEN'])]);
+test('without a lockfile, validate requires a remoteEnv host reference for a container-wide secret too, never printing the value', () => {
+  const missing = h(['validate', unlockedProject([], undefined, ['WIDE_TOKEN'])]);
   assert.equal(missing.code, 1);
-  assert.match(missing.doc.problems.join(), /secret WIDE_TOKEN \(named by the top-level "secrets" \(container-wide\)\) has no remoteEnv entry; add "WIDE_TOKEN": "\$\{localEnv:WIDE_TOKEN\}"/);
+  assert.match(missing.doc.problems.join(), /secret WIDE_TOKEN \(named by the top-level "secrets" \(container-wide\)\) has no remoteEnv entry; expected "WIDE_TOKEN": "\$\{localEnv:WIDE_TOKEN\}"/);
   assert.deepEqual(missing.doc.secrets, [{ name: 'WIDE_TOKEN', neededBy: ['container-wide'], hostEnv: null }]);
 
   for (const value of ['s3cr3t-value', '${localEnv:WIDE_TOKEN:s3cr3t-value}']) {
-    const p = project([], undefined, ['WIDE_TOKEN']);
+    const p = unlockedProject([], undefined, ['WIDE_TOKEN']);
     addRemoteEnv(p, [`"WIDE_TOKEN": ${JSON.stringify(value)}`]);
     const r = h(['validate', p]);
     assert.equal(r.code, 1, value);
@@ -394,17 +410,17 @@ test('validate requires a remoteEnv host reference for a container-wide secret t
     assert.doesNotMatch(r.out + r.err, /s3cr3t/, 'a value is never echoed');
   }
 
-  const ok = project([], undefined, ['WIDE_TOKEN']);
+  const ok = unlockedProject([], undefined, ['WIDE_TOKEN']);
   addRemoteEnv(ok, ['"WIDE_TOKEN": "${localEnv:WIDE_TOKEN}"']);
   const r = h(['validate', ok]);
   assert.equal(r.code, 0, r.out);
   assert.deepEqual(r.doc.secrets, [{ name: 'WIDE_TOKEN', neededBy: ['container-wide'], hostEnv: 'WIDE_TOKEN' }]);
 
-  assert.match(h(['validate', project([], undefined, ['lower'])]).doc.problems.join(), /secrets\/0 must match pattern/);
+  assert.match(h(['validate', unlockedProject([], undefined, ['lower'])]).doc.problems.join(), /secrets\/0 must match pattern/);
 });
 
-test('a name both an MCP entry and the top level declare validates and is listed once with both declarers', () => {
-  const p = project([{ ...remoteMcp('docs', 'docs.example.com'), bearerTokenEnv: 'DOCS_TOKEN' }], undefined, ['DOCS_TOKEN']);
+test('without a lockfile, a name both an MCP entry and the top level declare validates and is listed once with both declarers', () => {
+  const p = unlockedProject([{ ...remoteMcp('docs', 'docs.example.com'), bearerTokenEnv: 'DOCS_TOKEN' }], undefined, ['DOCS_TOKEN']);
   addRemoteEnv(p, ['"DOCS_TOKEN": "${localEnv:DOCS_TOKEN}"']);
   const r = h(['validate', p]);
   assert.equal(r.code, 0, r.out);
@@ -433,6 +449,7 @@ test('plan-remove-preset drops exactly the tagged entries and says which of thei
   const mf = JSON.parse(before);
   mf.addons = mf.addons.filter((_, i) => !r.doc.remove.some((x) => x.index === i));
   writeFileSync(file, JSON.stringify(mf));
+  assert.equal(h(['assemble', p]).code, 0);
   const after = h(['validate', p]);
   assert.equal(after.code, 0, after.out);
   assert.deepEqual(after.doc.presets, { api: 1 });
@@ -627,15 +644,21 @@ test('provider wrapping: env passes the command through, infisical builds its ru
 });
 
 /** A project, a fake provider config home, and fake `infisical`/`npx` first on PATH. */
-function providerRig(opts) {
+function providerRig(opts, { npx = `echo '{"outcome":"success","containerId":"x"}'`, container } = {}) {
   const { bin, rec, xdg, env } = fakeInfisicalRig(join(root, `rig${n++}`), opts);
   writeFileSync(join(bin, 'npx'), `#!/bin/sh
 echo "$@" >> "${rec}/npx.args"
 env | cut -d= -f1 >> "${rec}/npx.names"
 echo "$FAKE_SECRET_MARKER" >> "${rec}/npx.marker"
-echo '{"outcome":"success","containerId":"x"}'
+${npx}
 `, { mode: 0o755 });
-  const run = (...args) => h(args, { env: { ...env, FAKE_SECRET_MARKER: 'from-host' } });
+  // Every registry and cosign call goes through docker: it fails, and is recorded.
+  writeFileSync(join(bin, 'docker'), `#!/bin/sh
+echo "$@" >> "${rec}/docker.args"
+[ "$1" = ps ] && [ -n "$FAKE_CONTAINER" ] && echo "$FAKE_CONTAINER" && exit 0
+exit 1
+`, { mode: 0o755 });
+  const run = (...args) => h(args, { env: { ...env, FAKE_SECRET_MARKER: 'from-host', FAKE_CONTAINER: container ?? '' } });
   const read = (f) => (existsSync(join(rec, f)) ? readFileSync(join(rec, f), 'utf8') : '');
   return { run, read, xdg };
 }
@@ -689,6 +712,239 @@ test('bind-secrets --provider env under an infisical default returns env only, w
   const r = rig.run('bind-secrets', p, '--provider', 'env');
   assert.equal(r.code, 0, r.out + r.err);
   assert.deepEqual(r.doc.binding, { provider: 'env' });
+});
+
+// ---------- Regeneration on `up`, drift in `validate` ----------
+
+/** Every file of `.devcontainer/` with its text and mtime, so an identical rewrite shows too. */
+const tree = (p) => snapshot(join(p, '.devcontainer')).map((f) => {
+  const file = join(p, '.devcontainer', f);
+  return [f, readFileSync(file, 'utf8'), statSync(file).mtimeMs];
+});
+const readDc = (p, f) => readFileSync(join(p, '.devcontainer', f), 'utf8');
+const dc = (...names) => names.map((f) => `.devcontainer/${f}`);
+const noProvider = (opts) => providerRig({ config: null }, opts);
+
+test('up after an addons.json edit regenerates first, starts from the new files and lists exactly what changed', () => {
+  const p = project([], ['old.example.com']);
+  editManifest(p, { egress: ['new.example.com'] });
+  // The fake devcontainer CLI prints the egress it would start with.
+  const { run, read } = noProvider({ npx: `cp "$5/.devcontainer/egress-proxy.json" "$0.seen"; echo '{"outcome":"success","containerId":"x"}'` });
+  const r = run('up', p);
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.equal(r.doc.regenerated, true);
+  assert.deepEqual(r.doc.changed.sort(), dc('addons.lock.json', 'egress-proxy.json'));
+  assert.equal(r.doc.needsRecreate, undefined);
+  assert.match(readDc(p, 'egress-proxy.json'), /new\.example\.com/);
+  assert.doesNotMatch(readDc(p, 'egress-proxy.json'), /old\.example\.com/);
+  assert.match(read('../bin/npx.seen'), /new\.example\.com/, 'regenerated before the devcontainer call');
+  assert.ok(read('docker.args').trim().split('\n').every((l) => l.startsWith('ps ')), 'only the container list: every pin was in the lockfile');
+  assert.equal(h(['validate', p]).code, 0);
+});
+
+test('up with unchanged inputs writes nothing and makes no docker, registry or cosign call', () => {
+  const p = project([stdioMcp('search', ['FOO'])], ['api.example.com']);
+  const before = tree(p);
+  const { run, read } = noProvider();
+  const r = run('up', p);
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.deepEqual(r.doc, { ok: true, dir: p, recreated: false, containerId: 'x', regenerated: false });
+  assert.deepEqual(tree(p), before);
+  assert.equal(read('docker.args'), '');
+});
+
+test('up starts hand-edited files as they are and names them; assemble restores them', () => {
+  const p = project([], ['api.example.com']);
+  const original = readDc(p, 'egress-proxy.json');
+  writeFileSync(join(p, '.devcontainer/egress-proxy.json'), original.replace('api.example.com', 'evil.example.com'));
+  rmSync(join(p, '.devcontainer/addons.resolved.json'));
+  const before = tree(p);
+  const { run } = noProvider();
+  const r = run('up', p);
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.equal(r.doc.regenerated, false);
+  assert.deepEqual(r.doc.drifted, dc('addons.resolved.json', 'egress-proxy.json'));
+  assert.match(r.doc.warnings.join(), /edited by hand.*egress-proxy\.json.*assemble/);
+  assert.deepEqual(tree(p), before);
+
+  const failing = noProvider({ npx: 'exit 1' }).run('up', p);
+  assert.equal(failing.doc.ok, false);
+  assert.deepEqual(failing.doc.drifted, r.doc.drifted, 'named when the start fails too');
+
+  const again = h(['assemble', p]);
+  assert.equal(again.code, 0, again.out);
+  assert.deepEqual(again.doc.changed.sort(), r.doc.drifted);
+  assert.equal(readDc(p, 'egress-proxy.json'), original);
+  assert.deepEqual(h(['assemble', p]).doc.changed, []);
+});
+
+test('up does not start a container, and changes no file, when regeneration fails', () => {
+  const cases = [
+    [{ egress: ['https://not-a-domain'] }, /egress\/0 must match pattern/],
+    [{ kits: [{ name: 'bogus' }] }, /unknown kit "bogus"/],
+    // The first stdio MCP server needs the gateway image; the fake docker cannot resolve it.
+    [{ addons: [stdioMcp('search', ['FOO'])] }, /mcp-gateway-image: failed to resolve\/verify/],
+  ];
+  for (const [edit, problem] of cases) {
+    const p = dir();
+    assert.equal(h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS]).code, 0);
+    editManifest(p, edit);
+    const before = tree(p);
+    const { run, read } = noProvider();
+    const r = run('up', p);
+    assert.equal(r.code, 1, r.out);
+    assert.equal(r.doc.ok, false);
+    assert.match(r.doc.problems.join(), problem);
+    assert.deepEqual(tree(p), before);
+    assert.equal(read('npx.args'), '', 'no devcontainer call');
+  }
+});
+
+test('up resolves the image a first stdio MCP server needs through the verified resolver, and only that', async () => {
+  const p = dir();
+  assert.equal(h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS]).code, 0);
+  editManifest(p, { addons: [stdioMcp('search', ['FOO'])] });
+  const { bin, xdg } = fakeInfisicalRig(join(root, `rig${n++}`), { config: null });
+  writeFileSync(join(bin, 'npx'), `#!/bin/sh\necho '{"outcome":"success","containerId":"x"}'\n`, { mode: 0o755 });
+  const saved = { PATH: process.env.PATH, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME };
+  const { run } = await import('../commands.mjs');
+  const calls = [];
+  try {
+    process.env.PATH = `${bin}:${saved.PATH}`;
+    process.env.XDG_CONFIG_HOME = xdg;
+    const r = await run(['up', p], { repo: REPO, kitsDir: pinnedKits, resolveImage: (ref) => { calls.push(ref); return { ok: true, image: GATEWAY_IMAGE }; } });
+    assert.equal(r.code, 0, JSON.stringify(r.doc));
+    assert.ok(r.doc.changed.includes('.devcontainer/mcp-gateway.json'));
+  } finally {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+  assert.deepEqual(calls, ['ghcr.io/valerid/dev-setup/mcp-gateway:latest']);
+  assert.match(readDc(p, 'docker-compose.yml'), new RegExp(GATEWAY_IMAGE));
+});
+
+test('up checks the Secret Provider before it regenerates: a blocked provider leaves every file as it was', () => {
+  const p = project([], ['old.example.com']);
+  editManifest(p, { egress: ['new.example.com'] });
+  const before = tree(p);
+  const { run, read } = providerRig({ failDry: true });
+  const r = run('up', p);
+  assert.equal(r.doc.ok, false);
+  assert.ok(r.doc.hint, r.out);
+  assert.deepEqual(tree(p), before);
+  assert.equal(read('npx.args'), '');
+});
+
+test('up says when an existing container still runs the configuration from before the regeneration', () => {
+  const p = project([], ['old.example.com']);
+  editManifest(p, { egress: ['new.example.com'] });
+  const { run } = noProvider({ container: 'x' });
+  const r = run('up', p);
+  assert.equal(r.doc.needsRecreate, true, r.out);
+  assert.match(r.doc.warnings.join(), /still runs its old configuration.*up --recreate/);
+  editManifest(p, { egress: ['newer.example.com'] });
+  const recreated = run('up', p, '--recreate');
+  assert.equal(recreated.doc.regenerated, true);
+  assert.equal(recreated.doc.needsRecreate, undefined);
+});
+
+test('up starts a project without a lockfile exactly as it is', () => {
+  const p = unlockedProject([], ['api.example.com']);
+  const before = tree(p);
+  const { run, read } = noProvider();
+  assert.deepEqual(run('up', p).doc, { ok: true, dir: p, recreated: false, containerId: 'x' });
+  assert.deepEqual(tree(p), before);
+  assert.equal(read('docker.args'), '');
+});
+
+test('validate names each stale or hand-edited generated file, writes nothing, and passes right after assemble', () => {
+  const p = project([], ['old.example.com']);
+  const fresh = h(['validate', p]);
+  assert.equal(fresh.code, 0, fresh.out);
+  assert.deepEqual(fresh.doc.drift, { inputsChanged: false, files: [] });
+
+  writeFileSync(join(p, '.devcontainer/Dockerfile'), `${readDc(p, 'Dockerfile')}RUN true\n`);
+  writeFileSync(join(p, '.devcontainer/mcp-gateway.json'), '{}');
+  const edited = h(['validate', p]);
+  assert.equal(edited.code, 1);
+  assert.deepEqual(edited.doc.drift, { inputsChanged: false, files: dc('mcp-gateway.json', 'Dockerfile') });
+  assert.match(edited.doc.problems.join('\n'), /mcp-gateway\.json should not exist.*edited by hand/);
+  assert.match(edited.doc.problems.join('\n'), /Dockerfile is not what .* produce.*edited by hand/);
+  assert.equal(edited.doc.image, IMAGE);
+  assert.equal(edited.doc.toolchain, 'node');
+  assert.equal(h(['assemble', p]).code, 0);
+  assert.equal(h(['validate', p]).code, 0);
+
+  editManifest(p, { egress: ['new.example.com'] });
+  const before = tree(p);
+  const stale = h(['validate', p]);
+  assert.equal(stale.code, 1);
+  assert.deepEqual(stale.doc.drift, { inputsChanged: true, files: dc('egress-proxy.json', 'addons.lock.json') });
+  assert.match(stale.doc.problems.join('\n'), /egress-proxy\.json is not what .*inputs changed/);
+
+  editManifest(p, { kits: [{ name: 'cloudflare' }] });
+  const lacking = h(['validate', p]);
+  assert.equal(lacking.code, 1);
+  assert.deepEqual(lacking.doc.drift, { inputsChanged: null, files: null });
+  assert.match(lacking.doc.problems.join('\n'), /addons\.lock\.json: the lockfile has no definition of kit "(claude|cloudflare)"/);
+  assert.deepEqual(tree(p).filter(([f]) => f !== 'addons.json'), before.filter(([f]) => f !== 'addons.json'), 'validate writes nothing');
+
+  assert.equal(h(['validate', unlockedProject([], ['api.example.com'])]).doc.drift, undefined);
+});
+
+test('a freshly assembled project validates whatever provides its Secrets, and status agrees on the source', () => {
+  const p = dir({ '.git/config': '[remote "origin"]\n\turl = git@github.com:acme/web.git\n' });
+  mkdirSync(join(p, '.devcontainer'));
+  writeFileSync(join(p, '.devcontainer/addons.json'), JSON.stringify({
+    addons: [{ ...remoteMcp('docs', 'docs.example.com'), bearerTokenEnv: 'DOCS_TOKEN' }],
+    kits: ['cloudflare'],
+    secrets: ['CLOUDFLARE_API_TOKEN', 'DEV_SETUP_GITHUB_PAT', 'GIT_AUTHOR_NAME'],
+    hostEnv: { DOCS_TOKEN: 'MY_DOCS', CLOUDFLARE_API_TOKEN: 'MY_CF' },
+    patEnvVar: 'MY_PAT',
+  }));
+  const made = assembleOffline(p);
+  assert.equal(made.code, 0, made.out);
+  const v = h(['validate', p]);
+  assert.deepEqual(v.doc.problems, []);
+  const wide = ['container-wide'];
+  assert.deepEqual(v.doc.secrets, [
+    { name: 'DOCS_TOKEN', neededBy: ['addons[0] (mcp-remote "docs")'], hostEnv: 'MY_DOCS' },
+    { name: 'CLOUDFLARE_API_TOKEN', neededBy: wide, hostEnv: 'MY_CF', via: 'egress-proxy' },
+    { name: 'DEV_SETUP_GITHUB_PAT', neededBy: wide, hostEnv: 'MY_PAT', via: 'egress-proxy' },
+    { name: 'GIT_AUTHOR_NAME', neededBy: wide, hostEnv: 'GIT_AUTHOR_NAME', via: 'dev' },
+  ]);
+  const { run } = noProvider();
+  const s = run('status', p, '--skip-image-check');
+  const own = s.doc.env.secrets.filter((x) => x.layer === 'Consuming Project').map(({ layer, set, ...rest }) => rest);
+  assert.deepEqual(own, v.doc.secrets);
+  assert.ok(s.doc.env.missing.includes('MY_CF') && !s.doc.env.missing.includes('CLOUDFLARE_API_TOKEN'), 'the host variable to set is named');
+
+  // A value typed into the generated file is reported as one, and never printed.
+  writeFileSync(join(p, '.devcontainer/devcontainer.json'), readDc(p, 'devcontainer.json').replace('${localEnv:MY_DOCS}', 's3cr3t-value'));
+  const bad = h(['validate', p]);
+  assert.match(bad.doc.problems.join(), /remoteEnv DOCS_TOKEN must be a host reference/);
+  assert.deepEqual(bad.doc.drift.files, dc('devcontainer.json'));
+  assert.doesNotMatch(bad.out + bad.err, /s3cr3t/);
+});
+
+test('the documented flows: disallowing a domain reaches egress-proxy.json, removing an add-on reaches addons.resolved.json', () => {
+  const mcp = { ...stdioMcp('search', ['FOO']), egress: ['api.search.example.com'] };
+  const p = project([mcp, skillEntry('skills/lint')], ['mine.example.com', 'other.example.com']);
+  assert.match(readDc(p, 'egress-proxy.json'), /mine\.example\.com/);
+  const plan = h(['plan-disallow', p, 'mine.example.com']);
+  assert.equal(plan.code, 0, plan.out);
+  editManifest(p, { egress: manifestOf(p).egress.filter((d) => d !== plan.doc.remove.domain) });
+  assert.equal(h(['assemble', p]).code, 0);
+  assert.doesNotMatch(readDc(p, 'egress-proxy.json'), /mine\.example\.com/);
+  assert.match(readDc(p, 'egress-proxy.json'), /other\.example\.com/);
+
+  const rm = h(['plan-remove', p, '0']);
+  assert.deepEqual(rm.doc.secretsWithEntry, [{ name: 'FOO', stillDeclaredBy: [], unsetOnHost: 'FOO' }]);
+  editManifest(p, { addons: manifestOf(p).addons.filter((_, i) => i !== rm.doc.remove.index) });
+  assert.equal(h(['assemble', p]).code, 0);
+  assert.deepEqual(JSON.parse(readDc(p, 'addons.resolved.json')).addons.map((a) => a.kind), ['skill']);
+  assert.doesNotMatch(readDc(p, 'egress-proxy.json'), /api\.search/);
+  assert.deepEqual(JSON.parse(readDc(p, 'devcontainer.json')).remoteEnv, {});
+  assert.equal(h(['validate', p]).code, 0);
 });
 
 // ---------- bind-secrets ----------

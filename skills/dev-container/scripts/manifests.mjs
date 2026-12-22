@@ -228,6 +228,20 @@ export function localEnvName(remoteEnv, name) {
   return ref ? ref[1] : null;
 }
 
+/**
+ * Where a declared Secret comes from in the project's files: its `remoteEnv` line, else the
+ * compose service that already provides it. Names only, never a value.
+ * @returns {{hostEnv: string|null, via?: 'egress-proxy'|'dev'}} `via` is the compose service, absent for
+ *   `remoteEnv`; `hostEnv` null with a `via` is a fixed, non-secret value; null alone means nothing provides it
+ */
+export function secretSource(project, remoteEnv, name) {
+  if (remoteEnv && Object.hasOwn(remoteEnv, name)) return { hostEnv: localEnvName(remoteEnv, name) };
+  for (const via of ['egress-proxy', 'dev']) {
+    if (Object.hasOwn(composeServiceEnv(project, via), name)) return { hostEnv: composeEnvName(project, via, name), via };
+  }
+  return { hostEnv: null };
+}
+
 /** Schema, Pinned Ref and kind x Agent rules, plus the installer's per-layer rules (unique skill names). */
 export function manifestProblems(manifest) {
   const problems = validateManifest(manifest);

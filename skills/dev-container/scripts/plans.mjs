@@ -1,14 +1,18 @@
 // Read-only Preset listing and removal/disallow planning subcommands.
 //
-// Removal plans read only the project manifest (and the names in devcontainer.json's
-// `remoteEnv`), never fetched content: an entry's egress is its own, and the top-level egress
+// Removal plans describe changes to the project manifest; `assemble` then regenerates every
+// other file. They read the manifest, the Kit definitions in the lockfile and the names in
+// devcontainer.json's `remoteEnv`, never fetched content: an entry's egress is its own, and the top-level egress
 // is what the project itself needs, which removal keeps. The Base and Variant layers come
-// from the pinned image when it is local (otherwise the plan says they are unknown). A Named
-// Secret's `remoteEnv` line goes only with its last declaration (an MCP entry, the top-level
-// `secrets`, or a Base or Variant layer). The agent makes the edits; nothing here writes.
+// from the pinned image when it is local (otherwise the plan says they are unknown). The
+// container stops receiving a Named Secret with its last declaration (an MCP entry, the
+// top-level `secrets`, a Kit, or a Base or Variant layer). The agent makes the edits;
+// nothing here writes.
 import { join, resolve } from 'node:path';
 import { CONTAINER_WIDE, describeEntry } from './addons/index.mjs';
 import { UsageError } from './errors.mjs';
+import { readLock } from './lockfile.mjs';
+import { kitNames } from './project-render.mjs';
 import { PROJECT, projectLayers } from './image-layers.mjs';
 import {
   allowing, countTags, covers, egressDeclarations, egressGoing, listPresets, localEnvName,
@@ -24,26 +28,43 @@ export function presets(_, { name }, { repo }) {
 }
 
 /**
- * What happens to a secret's `remoteEnv` line once a declaration goes: "keep" while something
- * still declares it, "delete" when this was the last declaration, "none" when there is no
- * line. On "delete", `unsetOnHost` names the host variable the user no longer needs to export.
+ * What else goes in the manifest, and on the host, once a Secret is declared no more: its
+ * `hostEnv` mapping (`removeHostEnv`), and the host variable the user no longer needs to
+ * export (`unsetOnHost`). Nothing while something still declares it.
  */
-export function remoteEnvFate(remoteEnv, name, stillDeclared) {
-  if (!remoteEnv || !Object.hasOwn(remoteEnv, name)) return { remoteEnv: 'none' };
-  if (stillDeclared) return { remoteEnv: 'keep' };
-  const hostEnv = localEnvName(remoteEnv, name);
-  return { remoteEnv: 'delete', ...(hostEnv ? { unsetOnHost: hostEnv } : {}) };
+export function afterLastDeclaration(project, manifest, name, stillDeclaredBy) {
+  if (stillDeclaredBy.length) return {};
+  const hostVar = localEnvName(readRemoteEnv(project), name);
+  return {
+    ...(Object.hasOwn(manifest.hostEnv ?? {}, name) ? { removeHostEnv: true } : {}),
+    ...(hostVar ? { unsetOnHost: hostVar } : {}),
+  };
+}
+
+/** The Secrets the project's Kits declare, from the definitions in its lockfile: name -> declarers. */
+function kitSecretDeclarers(project, manifest) {
+  const lock = readLock(project);
+  const by = new Map();
+  for (const kitName of lock ? kitNames(manifest) : []) {
+    const { addons = [], secrets = [] } = lock.kits[kitName] ?? {};
+    const declared = [...secretDeclarations([{ manifest: { addons } }]), ...secrets.map(({ name }) => ({ name, neededBy: ['egress-proxy'] }))];
+    for (const { name, neededBy } of declared) by.set(name, [...(by.get(name) ?? []), ...neededBy.map((n) => `Kit ${kitName}: ${n}`)]);
+  }
+  return by;
 }
 
 /** The image layers' state for a plan's output: read, or unknown with the reason. */
 export const layersDoc = (image) => (image.known ? { known: true, image: image.image } : { known: false, image: image.image, reason: image.reason });
 
 export const unknownLayersNote = (image) =>
-  `the Base and Variant layers could not be checked (${image.reason}); one of them may still allow a dropped domain or declare a dropped secret, so its remoteEnv line may still be needed`;
+  `the Base and Variant layers could not be checked (${image.reason}); one of them may still allow a dropped domain or declare a dropped secret, which the container then still receives`;
 
 export const secretsPlan = (project, manifest, indexes, imageLayers) => {
-  const remoteEnv = readRemoteEnv(project);
-  return secretsGoing(manifest, indexes, imageLayers).map((s) => ({ ...s, ...remoteEnvFate(remoteEnv, s.name, s.stillDeclaredBy.length > 0) }));
+  const byKit = kitSecretDeclarers(project, manifest);
+  return secretsGoing(manifest, indexes, imageLayers).map(({ name, stillDeclaredBy }) => {
+    const still = [...stillDeclaredBy, ...(byKit.get(name) ?? [])];
+    return { name, stillDeclaredBy: still, ...afterLastDeclaration(project, manifest, name, still) };
+  });
 };
 
 export function planRemovePreset([dir, name]) {
@@ -155,8 +176,8 @@ export function planDisallow([dir, domain]) {
 
 /**
  * Removing a container-wide Named Secret: its name leaves the top-level `secrets` and, unless
- * the Base or Variant layer (read from the pinned image) declares it too, its `remoteEnv` line
- * goes. Refused, naming the entries, while an MCP entry still declares it: that is removing the
+ * a Kit or the Base or Variant layer (read from the pinned image) declares it too
+ * (`stillDeclaredBy`), the container stops receiving it. Refused, naming the entries, while an MCP entry still declares it: that is removing the
  * entry. Names only: the `remoteEnv` value is never read beyond its host variable name.
  */
 export function planRemoveSecret([dir, name]) {
@@ -172,14 +193,17 @@ export function planRemoveSecret([dir, name]) {
     return { doc: { ok: false, ...head, error: `${name} is still declared by ${mcp.join(', ')}; it goes when that entry is removed`, neededBy: mcp } };
   }
   const { image } = projectLayers(project, manifest);
-  const keptBy = image.known ? secretDeclarations(image.layers).filter((s) => s.name === name) : [];
+  const stillDeclaredBy = [
+    ...(image.known ? secretDeclarations(image.layers) : []).filter((s) => s.name === name).flatMap((s) => s.neededBy.map((by) => `${s.layer}: ${by}`)),
+    ...(kitSecretDeclarers(project, manifest).get(name) ?? []),
+  ];
   return {
     doc: {
       ok: true, ...head, layers: layersDoc(image),
       remove: { from: 'top-level secrets', name },
-      ...remoteEnvFate(readRemoteEnv(project), name, keptBy.length > 0),
-      ...(keptBy.length ? { remoteEnvKeptFor: keptBy } : {}),
-      ...(image.known ? {} : { note: `the Base and Variant layers could not be checked (${image.reason}); if one of them declares ${name}, its remoteEnv line is still needed` }),
+      stillDeclaredBy,
+      ...afterLastDeclaration(project, manifest, name, stillDeclaredBy),
+      ...(image.known ? {} : { note: `the Base and Variant layers could not be checked (${image.reason}); if one of them declares ${name}, the container still receives it` }),
     },
   };
 }
