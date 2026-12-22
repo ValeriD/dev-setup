@@ -36,7 +36,7 @@ Run `H toolchains --dir <path>`.
 ## 3. Assemble `.devcontainer/`
 
 1. `H verify-image <toolchain>` resolves the Toolchain's published image to a digest and verifies its signature and provenance. On `ok: false`, report `failed`, `error` and `detail`, and stop: nothing is assembled without a verified image. On success, `image` is the reference to use.
-2. `H assemble <toolchain> <path> --image <image>`. It keeps the Kits and Agent Add-ons already in `addons.json`. Add only what applies:
+2. `H assemble <toolchain> <path> --image <image>`, with a command timeout of 10 minutes: it verifies every other image, about 20 seconds each. It keeps the Kits and Agent Add-ons already in `addons.json`. Add only what applies:
    - `--kits <list>`: Kits chosen without any Preset. It names the project's whole set, so leave it out once a Preset was adopted.
    - `--param <kit>.<param>=<value>`: a param `assemble` reports as missing or conflicting; ask the user for the value.
    - `--pat-env-var <NAME>` / `--addons-pat-env-var <NAME>`: the user names a different host variable for that token.

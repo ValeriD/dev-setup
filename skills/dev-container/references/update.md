@@ -6,7 +6,7 @@ Move a Consuming Project to the newest verified images (Toolchain, Egress Proxy,
 
 Kit versions and definitions come from the checkout, so it has to be current: run `git -C <repo from H check> fetch` and compare it with its upstream. If it is behind, ask the user to pull it, or to go on with what it has.
 
-Run `H update <dir>` (a minute or more: it verifies the signature and provenance of every image). It writes nothing.
+Run `H update <dir>` with a command timeout of 10 minutes, here and in step 3: it verifies the signature and provenance of every image, about 20 seconds each. It writes nothing.
 
 - `ok: false`: show `problems`, or `error` with `failed` (`resolve`, `cosign`, `signature`, `provenance` or `labels`) and `detail`. Say that nothing was changed, and stop: a failed check is the result of the update. When a problem names a command to run first, such as `assemble` or `migrate`, offer that.
 - `upToDate: true`: say so, show any `warnings`, and stop.

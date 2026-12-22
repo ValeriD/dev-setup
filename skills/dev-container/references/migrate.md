@@ -23,7 +23,7 @@ The migration overwrites the generated files. Run `git -C <path> status --porcel
 
 ## 2. Preview
 
-Run `H migrate <path>`. It writes nothing. On `ok: false`, show `problems` and stop.
+Run `H migrate <path>`, with a command timeout of 10 minutes: images the old files did not pin are verified first. It writes nothing. On `ok: false`, show `problems` and stop.
 
 Show, in this order:
 
