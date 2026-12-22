@@ -95,6 +95,18 @@
       "$ref": "#/definitions/sidecar",
       "description": "Isolated Compose sidecar service running exclusively on internal-net."
     },
+    "versionSidecar": {
+      "type": "object",
+      "required": ["param", "unlessMinorOf", "sidecar"],
+      "additionalProperties": false,
+      "properties": {
+        "param": { "type": "string", "description": "Key in params holding an exact version." },
+        "unlessMinorOf": { "$ref": "#/definitions/exactVersion" },
+        "sidecar": { "$ref": "#/definitions/sidecar" },
+        "devEnv": { "$ref": "#/definitions/devEnv" }
+      },
+      "description": "A further sidecar, added only when the param's major.minor differs from unlessMinorOf. Its devEnv then overrides the Kit's."
+    },
     "devEnv": {
       "type": "object",
       "additionalProperties": false,
@@ -179,6 +191,7 @@
           "image": {},
           "requiresToolchain": {},
           "params": {},
+          "versionSidecar": {},
           "devEnv": {},
           "egress": {},
           "secrets": {},
@@ -200,9 +213,37 @@
       "type": "string",
       "pattern": "^[A-Z_][A-Z0-9_]*$"
     },
+    "devEnv": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[A-Z_][A-Z0-9_]*$": { "type": "string" }
+      }
+    },
+    "sidecarBuild": {
+      "type": "object",
+      "required": ["base", "npm", "user"],
+      "additionalProperties": false,
+      "properties": {
+        "base": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._:/-]*@sha256:[0-9a-f]{64}$", "description": "Digest-pinned base image." },
+        "npm": { "type": "object", "minProperties": 1, "additionalProperties": { "type": "string" }, "description": "Exact npm packages installed under /opt/sidecar with the ADR-0001 pnpm policy." },
+        "setup": {
+          "type": "array",
+          "items": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^[A-Za-z0-9._=:@/-]+$" } },
+          "description": "Commands run at build time, each naming a bin of an installed package followed by its arguments."
+        },
+        "user": { "type": "string", "pattern": "^[a-z_][a-z0-9_-]*$", "not": { "const": "root" }, "description": "Non-root user the sidecar runs as." }
+      },
+      "description": "A sidecar image built locally from a generated Dockerfile."
+    },
     "sidecar": {
       "type": "object",
-      "required": ["service", "image"],
+      "required": ["service"],
+      "oneOf": [
+        { "required": ["image"], "properties": { "image": {} } },
+        { "required": ["build"], "properties": { "build": {} } }
+      ],
+      "not": { "required": ["network_mode", "networks"], "properties": { "network_mode": {}, "networks": {} } },
       "additionalProperties": false,
       "properties": {
         "service": {
@@ -212,6 +253,11 @@
         "image": {
           "type": "string",
           "minLength": 1
+        },
+        "build": { "$ref": "#/definitions/sidecarBuild" },
+        "network_mode": {
+          "const": "service:dev",
+          "description": "INV-1: share dev's network namespace (so only internal-net). No other network_mode is allowed."
         },
         "command": {
           "oneOf": [

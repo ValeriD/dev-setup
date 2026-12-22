@@ -3,7 +3,7 @@
 // to compose-render.mjs, and Dockerfile rendering to dockerfile-render.mjs.
 // Performs zero host `git` execution: all git-backed Agent Add-ons are fetched and
 // rendered at `docker build` time by the `addon-builder` stage.
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
   DEFAULT_MCP_GATEWAY_URL,
@@ -19,7 +19,7 @@ import {
   renderComposeYaml,
   renderDevcontainerJson,
 } from './compose-render.mjs';
-import { renderDevDockerfile } from './dockerfile-render.mjs';
+import { renderDevDockerfile, renderSidecarDockerfiles } from './dockerfile-render.mjs';
 import {
   DEFAULT_AGENT_KITS,
   DEFAULT_MCP_GATEWAY_IMAGE,
@@ -45,6 +45,7 @@ export {
   renderComposeYaml,
   renderDevDockerfile,
   renderDevcontainerJson,
+  renderSidecarDockerfiles,
   resolveKitParams,
   validateKit,
 };
@@ -228,6 +229,13 @@ export function assembleProject({
   writeAtomic(join(dcDir, 'Dockerfile'), renderDevDockerfile(plan));
   writeAtomic(join(dcDir, 'docker-compose.yml'), renderComposeYaml(plan));
   writeAtomic(join(dcDir, 'devcontainer.json'), renderDevcontainerJson(plan));
+  const sidecarDockerfiles = renderSidecarDockerfiles(plan);
+  for (const [name, content] of Object.entries(sidecarDockerfiles)) {
+    writeAtomic(join(dcDir, name), content);
+  }
+  for (const name of readdirSync(dcDir)) {
+    if (/^sidecar-[a-z0-9_-]+\.Dockerfile$/.test(name) && !(name in sidecarDockerfiles)) rmSync(join(dcDir, name), { force: true });
+  }
 
   // Remove any legacy `.devcontainer/generated/` or `.devcontainer/features/` directories
   for (const legacy of ['generated', 'features']) {
@@ -245,6 +253,7 @@ export function assembleProject({
     '.devcontainer/addons.resolved.json',
     '.devcontainer/egress-proxy.json',
     ...(plan.hasGateway ? ['.devcontainer/mcp-gateway.json'] : []),
+    ...Object.keys(sidecarDockerfiles).map((name) => `.devcontainer/${name}`),
   ];
 
   const mcp = plan.mergedAddons.addons

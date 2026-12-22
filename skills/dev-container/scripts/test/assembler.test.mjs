@@ -918,3 +918,50 @@ test('renderDevDockerfile and compose-render emit conditional git_pat secrets an
     rmSync(pinnedKits, { recursive: true, force: true });
   }
 });
+
+const BUILD = { base: `example.com/browser:1.0.0@sha256:${'e'.repeat(64)}`, npm: { server: '1.0.0' }, user: 'app' };
+const serviceKit = (sidecar) => ({ name: 'svc', type: 'service', version: '1.0.0', description: 'd', sidecar: { service: 'svc', ...sidecar } });
+
+test('validateKit allows a sidecar in dev\'s network namespace, built from a digest-pinned base', () => {
+  assert.deepEqual(validateKit(serviceKit({ build: BUILD, network_mode: 'service:dev' })), []);
+});
+
+test('validateKit keeps INV-1: no other network_mode, no unpinned or arbitrary build', () => {
+  const shared = { build: BUILD, network_mode: 'service:dev' };
+  const rejected = {
+    'host network': { build: BUILD, network_mode: 'host' },
+    'proxy namespace': { build: BUILD, network_mode: 'service:egress-proxy' },
+    'container namespace': { build: BUILD, network_mode: 'container:other' },
+    'bridge': { build: BUILD, network_mode: 'bridge' },
+    'network_mode with networks': { ...shared, networks: ['internal-net'] },
+    'egress-net': { build: BUILD, networks: ['egress-net'] },
+    'ports': { ...shared, ports: ['3333:3333'] },
+    'privileged': { ...shared, privileged: true },
+    'cap_add': { ...shared, cap_add: ['NET_ADMIN'] },
+    'no cap_drop': { ...shared, cap_drop: [] },
+    'no no-new-privileges': { ...shared, security_opt: ['seccomp=unconfined'] },
+    'image and build': { ...shared, image: 'example.com/x:1.0.0' },
+    'neither image nor build': { network_mode: 'service:dev' },
+    'tag-only base': { build: { ...BUILD, base: 'example.com/browser:1.0.0' } },
+    'base with a second line': { build: { ...BUILD, base: `x\nRUN true\nFROM y@sha256:${'e'.repeat(64)}` } },
+    'build context': { build: { ...BUILD, context: '..' } },
+    'build dockerfile': { build: { ...BUILD, dockerfile: 'Dockerfile' } },
+    'floating package': { build: { ...BUILD, npm: { server: '^1.0.0' } } },
+    'package with shell syntax': { build: { ...BUILD, npm: { 'server;id': '1.0.0' } } },
+    'setup with shell syntax': { build: { ...BUILD, setup: [['server', '&&', 'id']] } },
+    'setup with a path': { build: { ...BUILD, setup: [['../../bin/sh']] } },
+    'root user': { build: { ...BUILD, user: 'root' } },
+    'numeric user': { build: { ...BUILD, user: '0' } },
+    'user override': { build: BUILD, user: 'root' },
+  };
+  for (const [name, sidecar] of Object.entries(rejected)) {
+    assert.notDeepEqual(validateKit(serviceKit(sidecar)), [], name);
+    // A further sidecar is held to the same rules.
+    const further = {
+      ...serviceKit({ build: BUILD }),
+      params: { v: { type: 'string', default: '2.0.0' } },
+      versionSidecar: { param: 'v', unlessMinorOf: '1.0.0', sidecar: { service: 'svc-2', ...sidecar } },
+    };
+    assert.notDeepEqual(validateKit(further), [], `versionSidecar: ${name}`);
+  }
+});

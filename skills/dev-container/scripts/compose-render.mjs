@@ -1,5 +1,6 @@
 // Deterministic docker-compose.yml and devcontainer.json rendering for assembled
 // Dev Containers (ADR-0006, ADR-0007, ADR-0008, ADR-0009).
+import { sidecarDockerfileName } from './dockerfile-render.mjs';
 import { ENV_EXPRESSIONS_LABEL, envExpressionsHash, PAT_ENV } from './manifests.mjs';
 
 function yamlScalar(value) {
@@ -87,8 +88,11 @@ export function renderComposeYaml(plan) {
   }
 
   for (const sc of plan.sidecars) {
-    const { service, ...rest } = sc;
-    services[service] = rest;
+    const { service, build, ...rest } = sc;
+    services[service] = build
+      // pull_policy build: `up` rebuilds (from cache) when the generated Dockerfile changes, and never pulls.
+      ? { build: { context: '.', dockerfile: sidecarDockerfileName(service) }, pull_policy: 'build', ...rest }
+      : rest;
   }
 
   const devVolumes = [
