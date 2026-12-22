@@ -10,7 +10,7 @@ Run `H resolve-target <what the user gave you>`. Add `--projects-root <dir>` onl
 - `local`: use `path` as it is. If `isGitRepo` is false, run `git init` there.
 - `new`: create `path`, run `git init` in it. Then ask once: "Create a private GitHub repository `<name>` for it?" Only on yes, run `gh repo create <name> --private --source <path> --remote origin`. On no, it stays local.
 
-If `hasDevcontainer` is true, switch to [migrate.md](migrate.md): replacing an existing dev container is the migrate operation.
+If `hasDevcontainer` is true, switch to [migrate.md](migrate.md): it handles a project's own dev container and one from an older dev-setups.
 
 After a clone or `git init`, run `H resolve-target <path>` again: the facts from the first run describe a folder that did not exist yet.
 
@@ -21,7 +21,7 @@ After a clone or `git init`, run `H resolve-target <path>` again: the facts from
 Run `H toolchains --dir <path>`.
 
 - `ambiguous` false: propose `proposal`, naming the files in `matches[].signals` that point to it. Continue unless the user picks another.
-- `ambiguous` true: no or several Toolchains match. When onboarding, leave it open: a Preset chosen in step 2a may name it. Otherwise, or when it is still open after that choice, show every Toolchain with its `description` and ask which one.
+- `ambiguous` true: no or several Toolchains match. When Presets are still to be chosen (onboarding, or replacing a foreign dev container), leave it open: a Preset chosen in step 2a may name it. Otherwise, or when it is still open after that choice, show every Toolchain with its `description` and ask which one.
 
 **Done when one Toolchain name is chosen, or left open for step 2a.**
 

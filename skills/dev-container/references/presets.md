@@ -12,7 +12,7 @@ Branch on what the user asked for, then follow that section. Each ends on the co
 2. Run `H adopt-presets <dir> <name>,<name>` with all of them in one call, so that they are checked together. Add `--toolchain <name>` when the project has no `addons.json` yet and its Toolchain is known. It copies the Presets into `addons.json`, all or none.
    - `ok: false`: nothing was written. Show `problems`: Presets that need different Toolchains or ship the same skill do not combine, so ask which to leave out. If it asks for a Toolchain, ask the user which one.
    - `ok: true`: show every `warnings` line. `addonsPatEnvVar` names the host variable for the add-ons PAT: say now that the user has to create that token before the first start ([The two GitHub tokens](addons.md#the-two-github-tokens)).
-3. During onboarding, go back to onboard step 2a: it assembles once, after all choices. In an existing project, run `H assemble <dir>` and show the diff ([Apply](../SKILL.md#apply)).
+3. During onboarding or while replacing a foreign dev container, go back to onboard step 2a: it assembles once, after all choices. In an existing project, run `H assemble <dir>` and show the diff ([Apply](../SKILL.md#apply)).
 
 **Done when `addons.json` holds the Presets and, in an existing project, `H validate <dir>` returns `ok: true` with each of them in `presets`.** Outside onboarding, go on with **Finish** of [addons.md](addons.md).
 

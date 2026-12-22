@@ -33,8 +33,8 @@ ln -s "$PWD/skills/dev-container" ~/.claude/skills/dev-container
 
 Then, in Claude Code on your host, run `/dev-container`. It can:
 - set up a local folder, a GitHub URL or a new repository;
-- migrate a project that has its own dev container or an npm or yarn lockfile;
-- update the image;
+- migrate a project that has its own dev container, one from an older dev-setups, or an npm or yarn lockfile;
+- update the images and Kit versions, after showing what changes;
 - add or remove Presets, Kits, Agent Add-ons, egress domains, and Secret names;
 - show the project's status.
 
