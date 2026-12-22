@@ -1,6 +1,6 @@
 // Test-only helper: a fake Secret Provider CLI (`infisical`) rig for the host-side helper and status tests.
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { delimiter, join } from 'node:path';
 
 /**
  * A fake `infisical` first on PATH plus a secrets.json binding to it, under `rigDir`.
@@ -8,7 +8,8 @@ import { join } from 'node:path';
  * dry run (`-- true`, which must never reach helper output; `failDry` makes that run fail),
  * exports each name in FAKE_PROVIDER_SET (comma-separated) as `secretValue`, and runs everything
  * after `--` with FAKE_SECRET_MARKER=from-provider (a provider value wins over the host's).
- * `config: null` writes no secrets.json; `noInfisical` leaves the binary out.
+ * `config: null` writes no secrets.json; `noInfisical` leaves the binary out and hides any real
+ * `infisical` on the host PATH (see `pathWithout`).
  */
 export function fakeInfisicalRig(rigDir, { set = [], failDry = false, noInfisical = false, config, secretValue = 'fake-secret-value' } = {}) {
   const bin = join(rigDir, 'bin');
@@ -31,5 +32,20 @@ for n in $(echo "$FAKE_PROVIDER_SET" | tr ',' ' '); do export "$n=${secretValue}
 FAKE_SECRET_MARKER=from-provider exec "$@"
 `, { mode: 0o755 });
   }
-  return { bin, rec, xdg, env: { PATH: `${bin}:${process.env.PATH}`, XDG_CONFIG_HOME: xdg, FAKE_PROVIDER_SET: set.join(',') } };
+  const hostPath = noInfisical ? pathWithout('infisical', join(rigDir, 'path')) : process.env.PATH;
+  return { bin, rec, xdg, env: { PATH: `${bin}${delimiter}${hostPath}`, XDG_CONFIG_HOME: xdg, FAKE_PROVIDER_SET: set.join(',') } };
+}
+
+/**
+ * The host PATH with `name` hidden: each directory that holds it is replaced by a mirror
+ * under `mirrorRoot` that links every other entry, so the rest of that directory stays reachable.
+ */
+function pathWithout(name, mirrorRoot) {
+  return (process.env.PATH ?? '').split(delimiter).map((d, i) => {
+    if (!d || !existsSync(join(d, name))) return d;
+    const mirror = join(mirrorRoot, String(i));
+    mkdirSync(mirror, { recursive: true });
+    for (const entry of readdirSync(d)) if (entry !== name) symlinkSync(join(d, entry), join(mirror, entry));
+    return mirror;
+  }).join(delimiter);
 }
