@@ -9,7 +9,7 @@ Branch on what the user asked for, then follow that section. Each ends on the co
 ## Adopt (during onboarding, or later in a project)
 
 1. Run `H presets`. With no valid Presets, say so and skip the pick. Otherwise show each valid Preset's name and `description` and ask which to adopt (any number, or none).
-2. For each picked Preset, append every entry of its `addons` to the project's `addons` array, each with `"preset": "<name>"` added and nothing else changed. Their domains come with them; the project's top-level `egress` stays as it is.
+2. For each picked Preset, append every entry of its `addons` to the project's `addons` array, each with `"preset": "<name>"` added and nothing else changed. Their domains come with them; the project's top-level `egress` stays as it is. If any entry has `"private": true`, tell the user it needs the add-ons PAT ([The two GitHub tokens](addons.md#the-two-github-tokens)).
 3. Run `H assemble <dir>` and show the diff ([Apply](../SKILL.md#apply)).
 
 **Done when `H validate <dir>` returns `ok: true` and its `presets` counts equal the picked Presets' entry counts.** If `assemble` reports a skill name declared twice (two Presets ship the same skill), show it and ask which Preset to leave out. Outside onboarding, go on with **Finish** of [addons.md](addons.md).

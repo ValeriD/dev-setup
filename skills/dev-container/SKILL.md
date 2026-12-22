@@ -42,6 +42,7 @@ An edit to `addons.json` reaches the container only through the files generated 
 - `drifted`: generated files that are not what `addons.json` produces, usually edited by hand. The container started with them as they are, so its restrictions may be weaker than declared. Name each file and offer `H assemble <dir>`, which overwrites the edits, then a recreate.
 - `needsRecreate: true`: an existing container still runs its old configuration. Offer `H up <dir> --recreate`.
 - `problems`: regeneration failed and no container was started.
+- `missingHostEnv`: private add-ons need the add-ons PAT, so nothing was written or started. Show `error` and `hint`; the user sets that variable ([The two GitHub tokens](references/addons.md#the-two-github-tokens)).
 
 ## Operations
 

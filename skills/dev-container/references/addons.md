@@ -2,6 +2,17 @@
 
 An Agent Add-on is added to a project only after the user has seen what it contains at the commit it will be pinned to. `H inspect` resolves that commit, fetches the content into a temp directory, reads it without running anything, and proposes the manifest entry. You write the entry; `H` never edits the manifest.
 
+## The two GitHub tokens
+
+A project can need two fine-grained GitHub tokens. Each reaches one place, and neither stands in for the other. The user creates them; only their host variable names pass through you.
+
+| Token | Host variable (default) | Rename with, in `addons.json` | Reaches | Minimum scope |
+|---|---|---|---|---|
+| Repository PAT | `DEV_SETUP_GITHUB_PAT` | `patEnvVar` | the Egress Proxy, at runtime | only this project's repository; Contents read and write (read-only if the container never pushes) |
+| Add-ons PAT | `DEV_SETUP_ADDONS_GITHUB_PAT` | `addonsPatEnvVar` | the image build | only the private add-on repositories; Contents read-only |
+
+The add-ons PAT is needed when an entry of any layer has `"private": true`, and one can serve every project on the host. Without it `H up` stops before building and names the variable in `missingHostEnv`: pass on its `hint`. VS Code "Reopen in Container" skips that check, and the build then fails at the private fetch with the variable's name in its log.
+
 ## Add
 
 1. Work out the source. If the user gave only a name ("the Playwright MCP"), find its repository, npm package or URL, say which one you found, and ask the user to confirm it before inspecting. Pass it to `H inspect <source> --project <dir>`:
@@ -20,6 +31,7 @@ An Agent Add-on is added to a project only after the user has seen what it conta
    - the source and the resolved commit (`resolved.sha`, and `resolved.ref` it came from), or the exact npm version and its age, or the remote URL;
    - `inventory`: hooks (event, matcher, command), MCP servers (command or URL, env names), scripts, `bin/` files, skills, `allowedTools`, and every `shellInjection` line (say that the container disables skill shell execution, so these do not run there);
    - egress: `egress.onEntry`, the domains already on the proposed entry (the content certainly reaches them, or the remote server's host), and `egress.detected` domains, labelled as a heuristic (hosts seen in the files). Mark those whose `allowedBy` is set as already allowed (by any layer: the Base and Toolchain layers are read from the project's pinned image); an add-on's domains still go on its entry, so they leave with it. When `project.layers.known` is `false`, say Base coverage couldn't be checked (`project.layers.reason`);
+   - `access.visibility` (git sources): `private` means only the host's credentials could read it, and `entry` carries `"private": true`, so say it needs the add-ons PAT ([The two GitHub tokens](#the-two-github-tokens)). `unknown` means `inspect` could not tell (offline, rate limited): show `access.reason`, ask the user whether the repository is private, and on yes add `"private": true` to the entry;
    - `warnings`, and `project.alreadyDeclared` if the project already has this extension.
 4. Ask once: add it, and which more domains it needs. The `onEntry` domains come with it; offer the `detected` ones without recommending them. For a stdio MCP server npm declares no domains, so ask which ones it reaches.
 5. If the user declines, stop. Nothing has been written.
@@ -47,4 +59,4 @@ An Agent Add-on is added to a project only after the user has seen what it conta
 
 ## Finish
 
-The project layer is installed when the container is created. After all the user's changes, ask once: "Recreate the dev container now to apply them? Recreating ends any agent sessions running inside." On yes, run `H up <dir> --recreate`. On no, say the changes apply at the next `H up <dir> --recreate`. Print the changed files (uncommitted, for the user to review and commit), the entries added or removed with their Pinned Refs, the domains allowed or dropped, the host variables to export, and those now free to unset.
+The project layer is installed when the container is created. After all the user's changes, ask once: "Recreate the dev container now to apply them? Recreating ends any agent sessions running inside." On yes, run `H up <dir> --recreate`. On no, say the changes apply at the next `H up <dir> --recreate`. Print the changed files (uncommitted, for the user to review and commit), the entries added or removed with their Pinned Refs, the domains allowed or dropped, the host variables to export (the add-ons PAT included when an entry is private), and those now free to unset.

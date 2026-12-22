@@ -48,7 +48,8 @@ npx -y @devcontainers/cli@0.89.0 up --workspace-folder .
 ```
 
 On your host, before you start the container:
-- `DEV_SETUP_GITHUB_PAT` (optional): a GitHub token scoped to this repository only.
+- `DEV_SETUP_GITHUB_PAT` (optional): a fine-grained GitHub token scoped to this repository only (Contents read and write, or read-only if the container never pushes). Only the Egress Proxy receives it.
+- `DEV_SETUP_ADDONS_GITHUB_PAT` (needed only with private Agent Add-ons): a second fine-grained token with Contents **read-only** on the private add-on repositories, and nothing else. Only the image build receives it; `H up` stops if it is missing. One can serve all your projects. Rename either variable with `patEnvVar` or `addonsPatEnvVar` in `.devcontainer/addons.json`.
 - `GIT_AUTHOR_NAME` and `GIT_AUTHOR_EMAIL`: your git identity, so commits made in the container carry your name. They are passed through the `dev` service's compose environment when the container is created, so changing them needs `H up --recreate`.
 
 VS Code's "Reopen in Container" works too, but VS Code passes more of the host into the container than the CLI does ([checklist](docs/manual/vscode-reopen-in-container.md)).

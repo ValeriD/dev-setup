@@ -28,7 +28,7 @@ Run `H toolchains --dir <path>`.
 ## 3. Assemble `.devcontainer/`
 
 1. `H verify-image <toolchain>` resolves the Toolchain's published image to a digest and verifies its signature and provenance. On `ok: false`, report `failed`, `error` and `detail`, and stop: nothing is written without a verified image. On success, `image` is the reference to use.
-2. `H assemble <toolchain> <path> --image <image>`. Add `--pat-env-var <NAME>` only if the user names a different host variable for their repository PAT, and `--kits <list>` if they pick specific Kits.
+2. `H assemble <toolchain> <path> --image <image>`. Add `--pat-env-var <NAME>` only if the user names a different host variable for their repository PAT, `--addons-pat-env-var <NAME>` likewise for the add-ons PAT, and `--kits <list>` if they pick specific Kits.
 
 This records the choices in `.devcontainer/addons.json`, pins what they resolve to in `addons.lock.json`, and generates the other files in `.devcontainer/` from the two.
 
@@ -37,6 +37,8 @@ This records the choices in `.devcontainer/addons.json`, pins what they resolve 
 ## 3a. Adopt Presets
 
 Read [presets.md](presets.md) and follow its **Adopt** section for this project. After adding entries, run `H assemble <path>`, which generates the files that carry them.
+
+A project with private add-ons needs a second token, the add-ons PAT: `DEV_SETUP_ADDONS_GITHUB_PAT`, read-only Contents on those add-on repositories only, apart from the repository PAT (Contents on this project's repository only). Tell the user both, as [The two GitHub tokens](addons.md#the-two-github-tokens) describes them, before step 5.
 
 **Done when the user picked Presets (or none) and `H validate <path>` returns `ok: true`.**
 
@@ -63,7 +65,7 @@ On yes, edit the file at `path` yourself: add or change only the keys in `missin
 
 Ask once: "Start the dev container now? Starting (or later recreating) it ends any agent sessions running inside." On no, skip to step 6 and say in the summary how to start it later (VS Code "Reopen in Container", or `H up <path>` with a Secret Provider bound in step 3b); the first lockfile then still needs creating, so mention that too.
 
-On yes, run `H up <path>`. With a Secret Provider, an `ok: false` with a `hint` is the provider failing closed: show the hint and stop this step ([secret-providers.md](secret-providers.md)). Then branch on the `lockfiles` from step 1:
+On yes, run `H up <path>`. With a Secret Provider, an `ok: false` with a `hint` is the provider failing closed: show the hint and stop this step ([secret-providers.md](secret-providers.md)). An `ok: false` with `missingHostEnv` is the add-ons PAT: show `error` and `hint`, and start again once the user has set it. Then branch on the `lockfiles` from step 1:
 
 - None: run `H first-lockfile <path>`. The image enforces frozen installs, so this one install runs with `--no-frozen-lockfile` inside the container; it also creates `package.json` when there was none. Tell the user it created `pnpm-lock.yaml` and why.
 - Only `pnpm-lock.yaml`: nothing to do.

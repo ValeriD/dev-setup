@@ -34,9 +34,13 @@ Once a project resolves to a provider other than `env`, every `H` command that r
 
 `H status` keeps working: `env.provider.ok` is `false`, every `set` is `null` (unknown), and the `hint` is what to show ([status.md](status.md)).
 
+## GitHub tokens
+
+A provider holds both under their host variable names, in the bound project and environment: the repository PAT (`DEV_SETUP_GITHUB_PAT`; only this repository) and, for private add-ons, the add-ons PAT (`DEV_SETUP_ADDONS_GITHUB_PAT`; read-only Contents on the add-on repositories only). `H up` asks the provider for the add-ons PAT and stops without it. Scopes and renaming: [The two GitHub tokens](addons.md#the-two-github-tokens).
+
 ## Missing names
 
-`H status <dir> --skip-image-check` lists `env.missing`: the Secrets and git identity names (`GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`) that neither the host nor the provider sets. With a provider, tell the user to add each **name** in the secret manager (the project and environment bound) and then run `H up <dir>`. A missing name is a warning: the container starts, and that variable is empty inside it. Each `env.warnings` line names a variable set on the host and overridden by the provider; pass it on as it is.
+`H status <dir> --skip-image-check` lists `env.missing`: the Secrets and git identity names (`GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`) that neither the host nor the provider sets. With a provider, tell the user to add each **name** in the secret manager (the project and environment bound) and then run `H up <dir>`. A missing name is a warning (the container starts, and that variable is empty inside it), except the add-ons PAT, which stops `H up`. Each `env.warnings` line names a variable set on the host and overridden by the provider; pass it on as it is.
 
 ## Recreate and VS Code
 
