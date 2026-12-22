@@ -42,9 +42,44 @@
       "depNameTemplate": "wrangler"
     },
     {
+      "description": "Playwright Kit: the playwright-cli version in its Dockerfile and kit.json (package.json and pnpm-lock.yaml are updated by the npm manager)",
+      "customType": "regex",
+      "managerFilePatterns": ["/^catalog/kits/playwright/Dockerfile$/", "/^catalog/kits/playwright/kit\\.json$/"],
+      "matchStrings": [
+        "ARG VERSION=(?<currentValue>\\S+)",
+        "\"type\"\\s*:\\s*\"service\",\\s*\\n\\s*\"version\"\\s*:\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\"",
+        "\"image\"\\s*:\\s*\"ghcr\\.io/valerid/dev-setup/kits/playwright:(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
+      "datasourceTemplate": "npm",
+      "depNameTemplate": "@playwright/cli"
+    },
+    {
+      "description": "Playwright Kit: the browser server version in kit.json",
+      "customType": "regex",
+      "managerFilePatterns": ["/^catalog/kits/playwright/kit\\.json$/"],
+      "matchStrings": ["\"(?:playwright|default|unlessMinorOf)\"\\s*:\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""],
+      "datasourceTemplate": "npm",
+      "depNameTemplate": "playwright"
+    },
+    {
+      "description": "Playwright Kit: the digest-pinned base image of its locally built sidecars",
+      "customType": "regex",
+      "managerFilePatterns": ["/^catalog/kits/playwright/kit\\.json$/"],
+      "matchStrings": ["\"base\"\\s*:\\s*\"(?<depName>mcr\\.microsoft\\.com/playwright):(?<currentValue>v\\d+\\.\\d+\\.\\d+-noble)@(?<currentDigest>sha256:[0-9a-f]{64})\""],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "description": "pnpm version the generated sidecar Dockerfiles install",
+      "customType": "regex",
+      "managerFilePatterns": ["/^skills/dev-container/scripts/dockerfile-render\\.mjs$/"],
+      "matchStrings": ["SIDECAR_PNPM_VERSION = '(?<currentValue>\\d+\\.\\d+\\.\\d+)'"],
+      "datasourceTemplate": "npm",
+      "depNameTemplate": "pnpm"
+    },
+    {
       "description": "pnpm version pinned as a Dockerfile ARG",
       "customType": "regex",
-      "managerFilePatterns": ["/^catalog/toolchains/[^/]+/Dockerfile$/", "/^core/mcp-gateway/Dockerfile$/", "/^catalog/kits/cloudflare/Dockerfile$/", "/^core/addon-builder/Dockerfile$/"],
+      "managerFilePatterns": ["/^catalog/toolchains/[^/]+/Dockerfile$/", "/^core/mcp-gateway/Dockerfile$/", "/^catalog/kits/cloudflare/Dockerfile$/", "/^catalog/kits/playwright/Dockerfile$/", "/^core/addon-builder/Dockerfile$/"],
       "matchStrings": ["ARG PNPM_VERSION=(?<currentValue>\\S+)"],
       "datasourceTemplate": "npm",
       "depNameTemplate": "pnpm"
@@ -100,6 +135,12 @@
       "matchManagers": ["custom.regex"],
       "automerge": false,
       "platformAutomerge": false
+    },
+    {
+      "description": "playwright-cli and the browser server must share a Playwright major.minor, so they are proposed together",
+      "matchFileNames": ["catalog/kits/playwright/**"],
+      "matchPackageNames": ["@playwright/cli", "playwright", "mcr.microsoft.com/playwright"],
+      "groupName": "playwright kit"
     },
     {
       "description": "Agent CLIs are never auto-merged",

@@ -1,6 +1,6 @@
 // Tier 1 unit & contract tests for Ticket 07:
 // Reference Kits catalog/kits/playwright and catalog/kits/cloudflare, local devFeature staging,
-// @playwright/test auto-detection, proxy-managed CLOUDFLARE_API_TOKEN, and mcp-gateway wiring.
+// @playwright/test auto-detection, the browser sidecars, proxy-managed CLOUDFLARE_API_TOKEN, and mcp-gateway wiring.
 // Zero Docker, zero network.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { assembleProject, loadKit } from '../skills/dev-container/scripts/assembler.mjs';
 import { run as runSkill } from '../skills/dev-container/scripts/commands.mjs';
 import { validateConfig as validateGatewayConfig } from '../core/mcp-gateway/config.mjs';
-import { makePinnedKitsDir } from './kit-fixtures.mjs';
+import { addMcpFixtureKit, makePinnedKitsDir } from './kit-fixtures.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 const EXACT_SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
@@ -36,28 +36,185 @@ function snapshotTree(dir, prefix = '') {
 
 const EXT_BUILDER_IMAGE = `ghcr.io/valerid/dev-setup/addon-builder@sha256:${'d'.repeat(64)}`;
 
-test('catalog/kits/playwright/kit.json validates as a typed service Kit with exact pins and internal-net hardening', () => {
-  const kit = loadKit(REPO, 'playwright');
-  assert.equal(kit.name, 'playwright');
-  assert.equal(kit.type, 'service');
-  assert.match(kit.version, EXACT_SEMVER);
-  assert.equal(kit.params?.version?.detectFrom, 'package.json:@playwright/test');
-  assert.equal(kit.sidecar?.service, 'playwright');
-  assert.equal(kit.sidecar?.image, 'mcr.microsoft.com/playwright:v${param:version}-noble');
-  assert.deepEqual(kit.sidecar?.networks, ['internal-net']);
-  assert.deepEqual(kit.sidecar?.cap_drop, ['ALL']);
-  assert.equal(kit.sidecar?.init, true);
-  assert.ok(kit.sidecar?.security_opt?.includes('no-new-privileges:true'));
-  assert.equal(kit.devEnv?.PW_TEST_CONNECT_WS_ENDPOINT, 'ws://playwright:3000/');
-  assert.deepEqual(kit.egress, []);
+const readKitFile = (name) => readFileSync(join(REPO, 'catalog/kits/playwright', name), 'utf8');
+const majorMinor = (v) => v.split('.').slice(0, 2).join('.');
 
-  assert.equal(kit.addons?.length, 1);
-  const mcp = kit.addons[0];
-  assert.equal(mcp.kind, 'mcp');
-  assert.equal(mcp.name, 'playwright');
-  assert.deepEqual(mcp.agents, ['claude', 'codex']);
-  assert.equal(mcp.source.npm, '@playwright/mcp');
-  assert.match(mcp.source.version, EXACT_SEMVER, '@playwright/mcp version must be an exact pinned semver');
+test('catalog/kits/playwright/kit.json validates as a Service Kit with an offline browser sidecar and no MCP server', () => {
+  const kit = loadKit(REPO, 'playwright');
+  assert.equal(kit.type, 'service');
+  assert.deepEqual(kit.requiresToolchain, ['node']);
+  assert.equal(kit.params.version.detectFrom, 'package.json:@playwright/test');
+  assert.equal(kit.addons, undefined);
+  assert.deepEqual(kit.egress, []);
+  for (const sidecar of [kit.sidecar, kit.versionSidecar.sidecar]) {
+    assert.equal(sidecar.network_mode, 'service:dev');
+    assert.equal(sidecar.networks, undefined);
+    assert.equal(sidecar.image, undefined);
+    assert.match(sidecar.build.base, /^mcr\.microsoft\.com\/playwright:v[\d.]+-noble@sha256:[0-9a-f]{64}$/);
+    assert.equal(sidecar.build.user, 'pwuser');
+    assert.deepEqual(sidecar.cap_drop, ['ALL']);
+    assert.deepEqual(sidecar.security_opt, ['no-new-privileges:true']);
+    assert.equal(sidecar.command[sidecar.command.indexOf('--host') + 1], '127.0.0.1');
+  }
+  assert.equal(kit.sidecar.command[kit.sidecar.command.indexOf('--port') + 1], '3333');
+  assert.equal(kit.devEnv.PW_TEST_CONNECT_WS_ENDPOINT, 'ws://127.0.0.1:3333/');
+});
+
+test('catalog/kits/playwright: playwright-cli and the browser server share one Playwright major.minor', () => {
+  const kit = loadKit(REPO, 'playwright');
+  const pkg = JSON.parse(readKitFile('package.json'));
+  const lock = readKitFile('pnpm-lock.yaml');
+  assert.deepEqual(pkg.dependencies, { '@playwright/cli': kit.version });
+  assert.match(readKitFile('Dockerfile'), new RegExp(`^ARG VERSION=${kit.version.replaceAll('.', '\\.')}$`, 'm'));
+
+  // What this playwright-cli release bundles, as locked.
+  const snapshot = lock.slice(lock.indexOf('\nsnapshots:'));
+  const bundled = new RegExp(`'@playwright/cli@${kit.version}':\\s+dependencies:\\s+playwright: (\\S+)`).exec(snapshot)?.[1];
+  assert.ok(bundled, `pnpm-lock.yaml must lock @playwright/cli@${kit.version} and its playwright dependency`);
+
+  const server = kit.sidecar.build.npm.playwright;
+  assert.equal(majorMinor(bundled), majorMinor(server), `playwright-cli ${kit.version} bundles ${bundled}, but the browser server is ${server}`);
+  // Every other copy of the server version agrees with it.
+  assert.equal(kit.params.version.default, server);
+  assert.equal(kit.versionSidecar.unlessMinorOf, server);
+  for (const sidecar of [kit.sidecar, kit.versionSidecar.sidecar]) {
+    assert.ok(sidecar.build.base.includes(`:v${server}-noble@`), sidecar.build.base);
+    assert.equal(sidecar.build.base, kit.sidecar.build.base);
+  }
+
+  const config = JSON.parse(readKitFile('cli.config.json'));
+  assert.equal(config.browser.remoteEndpoint, 'ws://127.0.0.1:3333/?browser=chromium');
+  assert.equal(kit.devEnv.PLAYWRIGHT_MCP_CONFIG, '/etc/dev-setup/kits/playwright/cli.config.json');
+});
+
+/** The top-level blocks under `services:` of a rendered Compose file, by service name. */
+function composeServices(compose) {
+  const body = compose.slice(compose.indexOf('\nservices:\n') + 11).split(/^(?=\S)/m)[0];
+  return Object.fromEntries(body.split(/^(?=  \S)/m).map((block) => [block.match(/^  ([^:]+):/)[1], block]));
+}
+
+/** Assemble a project holding `files` (path to JSON value or text) with the playwright Kit. */
+function withProject(files, fn) {
+  const proj = mkdtempSync(join(tmpdir(), 'dev-setup-pw-'));
+  const pinnedKits = makePinnedKitsDir(REPO);
+  try {
+    const write = (path, value) => {
+      mkdirSync(dirname(join(proj, path)), { recursive: true });
+      writeFileSync(join(proj, path), typeof value === 'string' ? value : JSON.stringify(value));
+    };
+    for (const [path, value] of Object.entries(files)) write(path, value);
+    const assemble = (extra = {}) => assembleProject({
+      repo: REPO,
+      kitsDir: pinnedKits,
+      toolchain: 'node',
+      projectDir: proj,
+      image: DEV_IMAGE,
+      egressProxyImage: PROXY_IMAGE,
+      mcpGatewayImage: GATEWAY_IMAGE,
+      addonBuilderImage: EXT_BUILDER_IMAGE,
+      kits: ['playwright'],
+      ...extra,
+    });
+    const read = (name) => readFileSync(join(proj, '.devcontainer', name), 'utf8');
+    return fn({ proj, assemble, read, write });
+  } finally {
+    rmSync(proj, { recursive: true, force: true });
+    rmSync(pinnedKits, { recursive: true, force: true });
+  }
+}
+
+const usesPlaywright = (version) => ({ devDependencies: { '@playwright/test': version } });
+
+test('playwright: a matching project gets one locally built sidecar in dev\'s network namespace', () => {
+  const server = loadKit(REPO, 'playwright').sidecar.build.npm.playwright;
+  // Another patch of the same major.minor still needs only one server.
+  const samePatchLine = `${majorMinor(server)}.9`;
+  withProject({ 'package.json': usesPlaywright(samePatchLine) }, ({ assemble, read }) => {
+    const res = assemble();
+    assert.deepEqual(res.sidecars, ['playwright']);
+    assert.ok(res.files.includes('.devcontainer/sidecar-playwright.Dockerfile'));
+    const compose = read('docker-compose.yml');
+    const { playwright, dev } = composeServices(compose);
+    assert.match(playwright, /network_mode: service:dev/);
+    assert.doesNotMatch(playwright, /networks:|egress-net|image:/);
+    assert.match(playwright, /dockerfile: sidecar-playwright\.Dockerfile/);
+    assert.match(playwright, /pull_policy: build/);
+    assert.match(playwright, /depends_on:\n      dev:\n        condition: service_started\n        restart: true/);
+    assert.match(playwright, /networkInterfaces\(\)\.eth0/);
+    assert.match(dev, /PW_TEST_CONNECT_WS_ENDPOINT: ws:\/\/127\.0\.0\.1:3333\//);
+    assert.match(dev, /PLAYWRIGHT_MCP_CONFIG: \/etc\/dev-setup\/kits\/playwright\/cli\.config\.json/);
+    assert.match(dev, /NO_PROXY: "?localhost,127\.0\.0\.1,egress-proxy"?\n/);
+    assert.doesNotMatch(dev, /playwright:\n\s+condition/);
+
+    const dockerfile = read('sidecar-playwright.Dockerfile');
+    assert.match(dockerfile, /^FROM mcr\.microsoft\.com\/playwright:v[\d.]+-noble@sha256:[0-9a-f]{64}$/m);
+    assert.ok(dockerfile.includes(`pnpm add --save-exact --config.node-linker=hoisted playwright@${server}`), dockerfile);
+    assert.match(dockerfile, /pnpm_config_trust_policy=no-downgrade/);
+    assert.match(dockerfile, /^USER pwuser$/m);
+    assert.doesNotMatch(dockerfile, /playwright install/);
+  });
+});
+
+test('playwright: another major.minor adds a second server for project tests, and going back removes it', () => {
+  withProject({ 'package.json': usesPlaywright('1.62.1') }, ({ proj, assemble, read, write }) => {
+    const res = assemble();
+    assert.deepEqual(res.sidecars, ['playwright', 'playwright-project']);
+    assert.deepEqual(res.params, { playwright: { version: '1.62.1' } });
+    const { playwright, 'playwright-project': second, dev } = composeServices(read('docker-compose.yml'));
+    assert.match(playwright, /'?3333'?/);
+    assert.match(second, /network_mode: service:dev/);
+    assert.match(second, /"3334"/);
+    assert.match(second, /127\.0\.0\.1:3334\//);
+    assert.match(dev, /PW_TEST_CONNECT_WS_ENDPOINT: ws:\/\/127\.0\.0\.1:3334\//);
+    assert.match(dev, /NO_PROXY: "?localhost,127\.0\.0\.1,egress-proxy"?\n/);
+    const dockerfile = read('sidecar-playwright-project.Dockerfile');
+    assert.match(dockerfile, /playwright@1\.62\.1 /);
+    assert.match(dockerfile, /\.\/node_modules\/\.bin\/playwright install/);
+    // The server for playwright-cli stays on the Kit's version.
+    assert.doesNotMatch(read('sidecar-playwright.Dockerfile'), /1\.62\.1/);
+
+    write('package.json', {});
+    assert.deepEqual(assemble().sidecars, ['playwright']);
+    assert.ok(!existsSync(join(proj, '.devcontainer/sidecar-playwright-project.Dockerfile')));
+    assemble({ kits: [] });
+    assert.ok(!existsSync(join(proj, '.devcontainer/sidecar-playwright.Dockerfile')));
+  });
+});
+
+test('playwright: the version comes from the root and pnpm workspace package.json files', () => {
+  const workspace = "packages:\n  - 'apps/*'   # applications\n  - \"tools/**\"\n  - '!tools/legacy/**'\n\ncatalog:\n  - nothing\n";
+  const files = {
+    'pnpm-workspace.yaml': workspace,
+    'package.json': { name: 'root' },
+    'apps/web/package.json': usesPlaywright('^1.62.1'),
+    'tools/e2e/nested/package.json': usesPlaywright('1.62.1'),
+    'tools/legacy/old/package.json': usesPlaywright('1.40.0'),
+    'apps/web/node_modules/x/package.json': usesPlaywright('1.41.0'),
+    'elsewhere/package.json': usesPlaywright('1.42.0'),
+  };
+  withProject(files, ({ assemble, write }) => {
+    assert.deepEqual(assemble().params, { playwright: { version: '1.62.1' } });
+
+    write('package.json', usesPlaywright('1.63.0'));
+    assert.throws(() => assemble(), /conflicting versions of "@playwright\/test": package\.json has 1\.63\.0, apps\/web\/package\.json has 1\.62\.1/);
+    // An explicit value settles a conflict.
+    assert.deepEqual(assemble({ params: { 'playwright.version': '1.63.0' } }).params, { playwright: { version: '1.63.0' } });
+
+    write('package.json', {});
+    write('tools/e2e/nested/package.json', usesPlaywright('latest'));
+    assert.throws(() => assemble(), /from tools\/e2e\/nested\/package\.json: "latest" is not a pinned semver/);
+  });
+});
+
+test('playwright: with no @playwright/test the Kit\'s pinned version is used', () => {
+  const server = loadKit(REPO, 'playwright').sidecar.build.npm.playwright;
+  for (const files of [{}, { 'package.json': { name: 'no-tests' } }]) {
+    withProject(files, ({ assemble }) => {
+      const res = assemble();
+      assert.deepEqual(res.params, { playwright: { version: server } });
+      assert.deepEqual(res.sidecars, ['playwright']);
+    });
+  }
 });
 
 test('catalog/kits/cloudflare/kit.json validates as a typed cli Kit with requiresToolchain and unified secrets[]', () => {
@@ -94,13 +251,13 @@ test('catalog/kits/cloudflare/kit.json validates as a typed cli Kit with require
   assert.match(cfDockerfile, /^FROM scratch$/m);
 });
 
-test('assembleProject with real catalog/kits/playwright and catalog/kits/cloudflare auto-detects version, tracks overlays, isolates secrets without widening allowDomains, wires mcp-gateway, and removes cleanly', () => {
+test('assembleProject with a fixture MCP Kit and catalog/kits/cloudflare tracks overlays, isolates secrets without widening allowDomains, wires mcp-gateway, and removes cleanly', () => {
   const proj = mkdtempSync(join(tmpdir(), 'dev-setup-ref-kits-'));
-  const pinnedKits = makePinnedKitsDir(REPO);
+  const pinnedKits = addMcpFixtureKit(makePinnedKitsDir(REPO));
   try {
     writeFileSync(
       join(proj, 'package.json'),
-      JSON.stringify({ name: 'demo-app', devDependencies: { '@playwright/test': '^1.52.0' } }, null, 2),
+      JSON.stringify({ name: 'demo-app', devDependencies: { '@playwright/test': '^1.63.0' } }, null, 2),
     );
 
     const common = {
@@ -123,27 +280,26 @@ test('assembleProject with real catalog/kits/playwright and catalog/kits/cloudfl
     assert.ok(!existsSync(join(dcDir, 'features')), 'baseline must not have .devcontainer/features');
     const baselineSnapshot = snapshotTree(dcDir);
 
-    // Enable playwright + cloudflare
-    const assembled = assembleProject({ ...common, kits: ['playwright', 'cloudflare'] });
+    // Enable fixture-mcp + cloudflare
+    const assembled = assembleProject({ ...common, kits: ['fixture-mcp', 'cloudflare'] });
     assert.equal(assembled.ok, true);
     assert.equal(assembled.hasGateway, true);
-    assert.deepEqual(assembled.params, { playwright: { version: '1.52.0' } });
-    assert.deepEqual(assembled.sidecars, ['playwright']);
+    assert.deepEqual(assembled.sidecars, ['fixture-mcp']);
     assert.deepEqual(assembled.injectRoutes, ['github', 'cloudflare']);
     assert.deepEqual(assembled.kitImages.map((o) => o.name), ['claude', 'codex', 'cloudflare']);
-    assert.deepEqual(assembled.gatewayServers.sort(), ['cloudflare', 'playwright']);
+    assert.deepEqual(assembled.gatewayServers.sort(), ['cloudflare', 'fixture']);
 
     // Verify docker-compose.yml
     const compose = readFileSync(join(dcDir, 'docker-compose.yml'), 'utf8');
     const proxyIdx = compose.indexOf('  egress-proxy:');
     const gwIdx = compose.indexOf('  mcp-gateway:');
-    const pwIdx = compose.indexOf('  playwright:');
+    const fxIdx = compose.indexOf('  fixture-mcp:');
     const devIdx = compose.indexOf('  dev:');
-    assert.ok(proxyIdx >= 0 && gwIdx > proxyIdx && pwIdx > gwIdx && devIdx > pwIdx);
+    assert.ok(proxyIdx >= 0 && gwIdx > proxyIdx && fxIdx > gwIdx && devIdx > fxIdx);
 
     const proxySection = compose.slice(proxyIdx, gwIdx);
-    const gwSection = compose.slice(gwIdx, pwIdx);
-    const pwSection = compose.slice(pwIdx, devIdx);
+    const gwSection = compose.slice(gwIdx, fxIdx);
+    const fxSection = compose.slice(fxIdx, devIdx);
     const devSection = compose.slice(devIdx);
 
     // INV-3: CLOUDFLARE_API_TOKEN expanded from host env ONLY in egress-proxy; proxy-managed in dev and mcp-gateway
@@ -151,21 +307,18 @@ test('assembleProject with real catalog/kits/playwright and catalog/kits/cloudfl
     assert.match(gwSection, /CLOUDFLARE_API_TOKEN:\s*proxy-managed/);
     assert.doesNotMatch(gwSection, /CLOUDFLARE_API_TOKEN:\s*\$\{/);
     assert.match(gwSection, /CLOUDFLARE_API_BASE_URL:\s*http:\/\/egress-proxy:8080\/cloudflare/);
-    assert.match(gwSection, /PW_TEST_CONNECT_WS_ENDPOINT:\s*ws:\/\/playwright:3000\//);
+    assert.match(gwSection, /FIXTURE_URL:\s*http:\/\/fixture-mcp:8000/);
     assert.match(devSection, /CLOUDFLARE_API_TOKEN:\s*proxy-managed/);
     assert.doesNotMatch(devSection, /CLOUDFLARE_API_TOKEN:\s*\$\{/);
     assert.match(devSection, /CLOUDFLARE_API_BASE_URL:\s*http:\/\/egress-proxy:8080\/cloudflare/);
-    assert.match(devSection, /PW_TEST_CONNECT_WS_ENDPOINT:\s*ws:\/\/playwright:3000\//);
-    assert.match(devSection, /NO_PROXY:.*mcp-gateway.*playwright|NO_PROXY:.*playwright.*mcp-gateway/);
+    assert.match(devSection, /FIXTURE_URL:\s*http:\/\/fixture-mcp:8000/);
+    assert.match(devSection, /NO_PROXY:.*mcp-gateway.*fixture-mcp/);
 
-    // Playwright sidecar hardening (INV-1)
-    assert.match(pwSection, /image:\s*mcr\.microsoft\.com\/playwright:v1\.52\.0-noble/);
-    assert.match(pwSection, /playwright@1\.52\.0/);
-    assert.match(pwSection, /- internal-net/);
-    assert.doesNotMatch(pwSection, /egress-net/);
-    assert.match(pwSection, /- ALL/);
-    assert.match(pwSection, /init:\s*true/);
-    assert.match(pwSection, /no-new-privileges:true/);
+    // A sidecar that declares no hardening gets it by default (INV-1)
+    assert.match(fxSection, /- internal-net/);
+    assert.doesNotMatch(fxSection, /egress-net/);
+    assert.match(fxSection, /- ALL/);
+    assert.match(fxSection, /no-new-privileges:true/);
 
     const devcontainer = JSON.parse(readFileSync(join(dcDir, 'devcontainer.json'), 'utf8'));
     assert.equal(devcontainer.features, undefined);
@@ -189,10 +342,10 @@ test('assembleProject with real catalog/kits/playwright and catalog/kits/cloudfl
     const gwRaw = JSON.parse(readFileSync(join(dcDir, 'mcp-gateway.json'), 'utf8'));
     const gwValidated = validateGatewayConfig(gwRaw);
     assert.equal(gwValidated.servers.length, 2);
-    const pwGw = gwValidated.servers.find((s) => s.name === 'playwright');
+    const fxGw = gwValidated.servers.find((s) => s.name === 'fixture');
     const cfGw = gwValidated.servers.find((s) => s.name === 'cloudflare');
-    assert.equal(pwGw?.source.npm, '@playwright/mcp');
-    assert.deepEqual(pwGw?.env, ['PW_TEST_CONNECT_WS_ENDPOINT']);
+    assert.equal(fxGw?.source.npm, 'fixture-mcp-server');
+    assert.deepEqual(fxGw?.env, ['FIXTURE_URL']);
     assert.equal(cfGw?.source.npm, '@cloudflare/mcp-server-cloudflare');
     assert.deepEqual(cfGw?.env, ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_API_BASE_URL']);
 
@@ -203,7 +356,7 @@ test('assembleProject with real catalog/kits/playwright and catalog/kits/cloudfl
     assert.equal(resolvedExt.gatewayUrl, 'http://mcp-gateway:8090');
     assert.deepEqual(
       resolvedExt.addons.filter((e) => e.kind === 'mcp').map((e) => e.name).sort(),
-      ['cloudflare', 'playwright'],
+      ['cloudflare', 'fixture'],
     );
     const dockerfile = readFileSync(join(dcDir, 'Dockerfile'), 'utf8');
     assert.match(dockerfile, /COPY --from=ghcr\.io\/valerid\/dev-setup\/kits\/cloudflare:/);
@@ -220,44 +373,18 @@ test('assembleProject with real catalog/kits/playwright and catalog/kits/cloudfl
   }
 });
 
-test('catalog/kits/playwright fails closed when @playwright/test is floating or missing without --param', () => {
-  const proj = mkdtempSync(join(tmpdir(), 'dev-setup-pw-fail-'));
-  const pinnedKits = makePinnedKitsDir(REPO);
-  try {
-    const common = {
-      repo: REPO,
-      kitsDir: pinnedKits,
-      toolchain: 'node',
-      projectDir: proj,
-      image: DEV_IMAGE,
-      egressProxyImage: PROXY_IMAGE,
-      mcpGatewayImage: GATEWAY_IMAGE,
-      addonBuilderImage: EXT_BUILDER_IMAGE,
-      kits: ['playwright'],
-    };
-
-    // Missing package.json and no --param -> fails closed
-    assert.throws(() => assembleProject(common), /missing required parameter "version"/i);
-
-    // Floating "latest" in package.json -> fails closed
-    writeFileSync(join(proj, 'package.json'), JSON.stringify({ devDependencies: { '@playwright/test': 'latest' } }));
-    assert.throws(() => assembleProject(common), /not a pinned semver/i);
-
-    // Explicit --param override succeeds
-    const res = assembleProject({ ...common, params: { 'playwright.version': '1.52.0' } });
-    assert.equal(res.ok, true);
-    assert.deepEqual(res.params, { playwright: { version: '1.52.0' } });
-  } finally {
-    rmSync(proj, { recursive: true, force: true });
-    rmSync(pinnedKits, { recursive: true, force: true });
-  }
+test('catalog/kits/playwright fails closed on a floating @playwright/test unless --param settles it', () => {
+  withProject({ 'package.json': usesPlaywright('latest') }, ({ assemble }) => {
+    assert.throws(() => assemble(), /not a pinned semver/i);
+    assert.deepEqual(assemble({ params: { 'playwright.version': '1.52.0' } }).params, { playwright: { version: '1.52.0' } });
+  });
 });
 
 test('dev-container assemble CLI wires real playwright + cloudflare Kits end-to-end', async () => {
   const proj = mkdtempSync(join(tmpdir(), 'dev-setup-ref-cli-'));
   const pinnedKits = makePinnedKitsDir(REPO);
   try {
-    writeFileSync(join(proj, 'package.json'), JSON.stringify({ devDependencies: { '@playwright/test': '1.52.0' } }));
+    writeFileSync(join(proj, 'package.json'), JSON.stringify({ devDependencies: { '@playwright/test': '1.63.0' } }));
     const res = await runSkill(
       [
         'assemble', 'node', proj,
@@ -274,8 +401,8 @@ test('dev-container assemble CLI wires real playwright + cloudflare Kits end-to-
     assert.equal(res.doc.ok, true);
     assert.deepEqual(res.doc.sidecars, ['playwright']);
     assert.deepEqual(res.doc.injectRoutes, ['github', 'cloudflare']);
-    assert.deepEqual(res.doc.kitImages.map((o) => o.name), ['claude', 'codex', 'cloudflare']);
-    assert.equal(res.doc.hasGateway, true);
+    assert.deepEqual(res.doc.kitImages.map((o) => o.name), ['claude', 'codex', 'playwright', 'cloudflare']);
+    assert.equal(res.doc.hasGateway, true); // the cloudflare MCP server
   } finally {
     rmSync(proj, { recursive: true, force: true });
     rmSync(pinnedKits, { recursive: true, force: true });

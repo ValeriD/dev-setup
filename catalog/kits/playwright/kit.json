@@ -2,36 +2,45 @@
   "$schema": "../kit.schema.json",
   "name": "playwright",
   "type": "service",
-  "version": "1.0.0",
-  "description": "Isolated Playwright browser sidecar on internal-net + Playwright MCP server (zero Chromium binaries in dev)",
+  "version": "0.1.18",
+  "description": "playwright-cli in dev and an offline Playwright browser sidecar sharing dev's network namespace",
   "notes": [
-    "Sidecar image tag v${param:version}-noble is pinned to the project's exact @playwright/test version; operators can append @sha256:... in the assembled docker-compose.yml when strict digest pinning is desired.",
-    "The playwright sidecar sits exclusively on internal internal-net (cap_drop: ALL, no-new-privileges, init: true) with zero internet route."
+    "Ports 3333 (browser server) and 3334 (second server, only when the project's Playwright major.minor differs) are taken on dev's localhost.",
+    "A project's own chromium.launch() scripts must use chromium.connect(process.env.PW_TEST_CONNECT_WS_ENDPOINT); see catalog/kits/playwright/README.md.",
+    "@playwright/cli and the browser server are one pair: both must have the same Playwright major.minor."
+  ],
+  "image": "ghcr.io/valerid/dev-setup/kits/playwright:0.1.18",
+  "requiresToolchain": [
+    "node"
   ],
   "params": {
     "version": {
       "type": "string",
-      "description": "Exact @playwright/test version matching the project's package.json",
+      "description": "The project's @playwright/test version, from the root and pnpm workspace package.json files",
       "detectFrom": "package.json:@playwright/test",
+      "default": "1.63.0",
       "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"
     }
   },
   "sidecar": {
     "service": "playwright",
-    "image": "mcr.microsoft.com/playwright:v${param:version}-noble",
+    "build": {
+      "base": "mcr.microsoft.com/playwright:v1.63.0-noble@sha256:eff16c30e6f3f4af0a03fa4b706120d5e9b0891c344a27d64559aff5900a4a27",
+      "npm": {
+        "playwright": "1.63.0"
+      },
+      "user": "pwuser"
+    },
     "command": [
-      "npx",
-      "-y",
-      "playwright@${param:version}",
+      "node",
+      "/opt/sidecar/node_modules/playwright/cli.js",
       "run-server",
       "--port",
-      "3000",
+      "3333",
       "--host",
-      "0.0.0.0"
+      "127.0.0.1"
     ],
-    "networks": [
-      "internal-net"
-    ],
+    "network_mode": "service:dev",
     "cap_drop": [
       "ALL"
     ],
@@ -39,27 +48,76 @@
       "no-new-privileges:true"
     ],
     "init": true,
-    "shm_size": "1gb"
+    "shm_size": "1gb",
+    "healthcheck": {
+      "test": [
+        "CMD",
+        "node",
+        "-e",
+        "if(!require('os').networkInterfaces().eth0)process.exit(1);require('http').get('http://127.0.0.1:3333/',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"
+      ],
+      "interval": "2s",
+      "timeout": "2s",
+      "start_period": "10s",
+      "retries": 5
+    }
+  },
+  "versionSidecar": {
+    "param": "version",
+    "unlessMinorOf": "1.63.0",
+    "sidecar": {
+      "service": "playwright-project",
+      "build": {
+        "base": "mcr.microsoft.com/playwright:v1.63.0-noble@sha256:eff16c30e6f3f4af0a03fa4b706120d5e9b0891c344a27d64559aff5900a4a27",
+        "npm": {
+          "playwright": "${param:version}"
+        },
+        "setup": [
+          [
+            "playwright",
+            "install"
+          ]
+        ],
+        "user": "pwuser"
+      },
+      "command": [
+        "node",
+        "/opt/sidecar/node_modules/playwright/cli.js",
+        "run-server",
+        "--port",
+        "3334",
+        "--host",
+        "127.0.0.1"
+      ],
+      "network_mode": "service:dev",
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "init": true,
+      "shm_size": "1gb",
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "node",
+          "-e",
+          "if(!require('os').networkInterfaces().eth0)process.exit(1);require('http').get('http://127.0.0.1:3334/',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"
+        ],
+        "interval": "2s",
+        "timeout": "2s",
+        "start_period": "10s",
+        "retries": 5
+      }
+    },
+    "devEnv": {
+      "PW_TEST_CONNECT_WS_ENDPOINT": "ws://127.0.0.1:3334/"
+    }
   },
   "devEnv": {
-    "PW_TEST_CONNECT_WS_ENDPOINT": "ws://playwright:3000/"
+    "PW_TEST_CONNECT_WS_ENDPOINT": "ws://127.0.0.1:3333/",
+    "PLAYWRIGHT_MCP_CONFIG": "/etc/dev-setup/kits/playwright/cli.config.json"
   },
-  "egress": [],
-  "addons": [
-    {
-      "kind": "mcp",
-      "name": "playwright",
-      "agents": [
-        "claude",
-        "codex"
-      ],
-      "source": {
-        "npm": "@playwright/mcp",
-        "version": "0.0.28"
-      },
-      "env": [
-        "PW_TEST_CONNECT_WS_ENDPOINT"
-      ]
-    }
-  ]
+  "egress": []
 }
