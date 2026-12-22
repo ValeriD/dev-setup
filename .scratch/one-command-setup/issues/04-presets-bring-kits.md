@@ -1,6 +1,6 @@
 # 04: Presets bring their Kits, and Kits can be added alone
 
-**Status:** ready-for-agent
+**Status:** resolved
 **Model:** Opus
 
 ## What to build
@@ -14,15 +14,15 @@ Choosing a Preset gives a project everything it needs, and any Kit can be added 
 
 ## Acceptance criteria
 
-- [ ] `frontend-development` declares the `playwright` Kit, and adopting it then assembling produces a stack with that Kit without any flag.
-- [ ] Two Presets that bring the same Kit produce one Kit; removing one Preset keeps it.
-- [ ] Removing a Preset removes a Kit only when no other Preset and no untagged entry needs it. `H plan-remove-preset` shows which Kits go and which stay, and why.
-- [ ] Two Presets needing different Toolchains, or a Preset that conflicts with the project's Toolchain, stop with a clear message and change nothing.
-- [ ] `H` can list Kits with their descriptions, types and required params, and has a read-only plan for removing a Kit that names the sidecar, egress and Secrets that go with it.
-- [ ] Onboarding shows the Kits each chosen Preset brings and offers the others. Presets are chosen before the first `assemble`.
-- [ ] Status and Resync cover Kits as well as add-ons, so a Kit added to a Preset is offered to projects that use it.
-- [ ] `H presets` reports an unknown Kit or Toolchain name in a Preset file.
-- [ ] A Preset skill that needs an executable no selected Kit provides is reported before the container starts, using a declared requirement rather than guessing from the skill's text.
+- [x] `frontend-development` declares the `playwright` Kit, and adopting it then assembling produces a stack with that Kit without any flag.
+- [x] Two Presets that bring the same Kit produce one Kit; removing one Preset keeps it.
+- [x] Removing a Preset removes a Kit only when no other Preset and no untagged entry needs it. `H plan-remove-preset` shows which Kits go and which stay, and why.
+- [x] Two Presets needing different Toolchains, or a Preset that conflicts with the project's Toolchain, stop with a clear message and change nothing.
+- [x] `H` can list Kits with their descriptions, types and required params, and has a read-only plan for removing a Kit that names the sidecar, egress and Secrets that go with it.
+- [x] Onboarding shows the Kits each chosen Preset brings and offers the others. Presets are chosen before the first `assemble`.
+- [x] Status and Resync cover Kits as well as add-ons, so a Kit added to a Preset is offered to projects that use it.
+- [x] `H presets` reports an unknown Kit or Toolchain name in a Preset file.
+- [x] A Preset skill that needs an executable no selected Kit provides is reported before the container starts, using a declared requirement rather than guessing from the skill's text.
 
 ## Technical context
 
@@ -39,3 +39,7 @@ Choosing a Preset gives a project everything it needs, and any Kit can be added 
 ## Blocked by
 
 - 02: `H up` regenerates, `H validate` detects drift
+
+## Comments
+
+Built in 50faefd, 9cd531e and e08bdcf, plus a review follow-up: `status` counts Kit domains, and the playwright-cli entry no longer opens browser-download domains. The questions the skill asks during onboarding are text only and have not been tried in a live session. `assemble --replace` deletes `addons.json`, so a migration adopts Presets after it (for 05).
