@@ -23,6 +23,7 @@ import {
   allowing, canon, composeBuildPatEnv, composeEnvExpressionsHash, composeEnvPassed, countTags, ENV_EXPRESSIONS_LABEL, egressCoverage, egressDeclarations, extensionIdentity, localEnvName, PAT_ENV, readProjectManifest, readRemoteEnv, secretDeclarations, secretSource,
 } from './manifests.mjs';
 import { kitsWithout, listPresets, tagKit } from './presets.mjs';
+import { kitEgressLayers } from './plans.mjs';
 import { kitItem } from './project-render.mjs';
 import { validate } from './project.mjs';
 import { verifyImage } from './registry.mjs';
@@ -61,7 +62,7 @@ export function status([dir], { 'skip-image-check': skipImage, domain }, ctx) {
       presets: presetStatus(ctx, manifest),
       addons: addonAges(manifest.addons),
       layers: layersDoc(image),
-      egress: egressStatus(image, layers, domain),
+      egress: egressStatus(image, [...layers, ...kitEgressLayers(project, manifest)], domain),
       env: hostEnv(project, validated.secrets ?? [], image, remoteEnv, buildPat(project, ctx)),
       container: containerStatus(project, validated.image, remoteEnv),
     },
@@ -77,7 +78,7 @@ function layersDoc(image) {
 }
 
 /**
- * Every egress domain of the three layers with who declares it and which parent domains
+ * Every egress domain of the three layers and the project's Kits with who declares it and which parent domains
  * already allow it. With `domain`: whether that host is already allowed, and by what;
  * `allowed: null` when nothing in the project allows it and the image layers are unknown,
  * and a `note` whenever they are unknown.

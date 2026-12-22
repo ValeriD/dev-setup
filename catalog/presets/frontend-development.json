@@ -33,11 +33,6 @@
         "path": "skills/playwright-cli",
         "sha": "b1a5903c5b633b8c9f843ad7b629c2a78437040c"
       },
-      "egress": [
-        "cdn.playwright.dev",
-        "playwright.download.prss.microsoft.com",
-        "storage.googleapis.com"
-      ],
       "requiresKit": "playwright"
     },
     {

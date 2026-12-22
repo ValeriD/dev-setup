@@ -99,6 +99,16 @@ function lockedKits(project, manifest) {
 /** Kits as egress layers, so their domains are found like the Base's and the Toolchain's. */
 const kitLayers = (kitList) => kitList.map(({ name, addons = [], egress = [] }) => ({ layer: `Kit ${name}`, manifest: { addons, egress } }));
 
+/** The egress layers of the project's assembled Kits; none when its lockfile cannot be read (`validate` reports that). */
+export function kitEgressLayers(project, manifest) {
+  try {
+    return kitLayers(lockedKits(project, manifest));
+  } catch (err) {
+    if (!(err instanceof ManifestError)) throw err;
+    return [];
+  }
+}
+
 /** The Secrets the given Kits declare: name -> declarers. A variable a Kit fills in itself is none. */
 function kitSecretDeclarers(kitList) {
   const by = new Map();

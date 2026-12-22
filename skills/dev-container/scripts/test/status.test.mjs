@@ -200,6 +200,8 @@ test('status reports Pinned Ref ages, egress, and unset host env names without p
     ['api.search.example.com', [{ layer: P, neededBy: 'addons[1] (mcp "search")' }]],
     ['docs.example.com', [{ layer: P, neededBy: 'addons[2] (mcp-remote "docs")' }]],
     ['mine.example.com', [{ layer: P, neededBy: 'top-level egress' }]],
+    ...['anthropic.com', 'claude.ai', 'claude.com'].map((x) => [x, [{ layer: 'Kit claude', neededBy: 'top-level egress' }]]),
+    ...['openai.com', 'chatgpt.com'].map((x) => [x, [{ layer: 'Kit codex', neededBy: 'top-level egress' }]]),
   ]);
   assert.ok(d.egress.domains.every((x) => !x.coveredBy.length));
   const unknownCheck = h(['status', p, '--skip-image-check', '--domain', 'Fresh.Example.io']).doc.egress.check;
@@ -524,7 +526,7 @@ test('status reads the Base and Variant layers from the pinned image without run
   assert.deepEqual(d.layers, { known: true, image, read: [{ layer: 'Base' }, { layer: 'Toolchain', toolchain: 'node' }] });
 
   const by = Object.fromEntries(d.egress.domains.map((x) => [x.domain, x]));
-  assert.deepEqual(Object.keys(by), ['github.com', 'example.org', 'variant-docs.example.net', 'cdn.example.com', 'api.github.com', 'mine.example.com'], 'Base, then Variant, then the project');
+  assert.deepEqual(Object.keys(by), ['github.com', 'example.org', 'variant-docs.example.net', 'cdn.example.com', 'api.github.com', 'mine.example.com', 'anthropic.com', 'claude.ai', 'claude.com', 'openai.com', 'chatgpt.com'], 'Base, then Variant, then the project, then its Kits');
   assert.deepEqual(by['github.com'].declaredBy, [{ layer: 'Base', neededBy: 'top-level egress' }]);
   assert.deepEqual(by['variant-docs.example.net'].declaredBy, [{ layer: 'Toolchain', neededBy: 'addons[0] (mcp-remote "vdocs")' }]);
   assert.deepEqual(by['cdn.example.com'].declaredBy, [{ layer: 'Consuming Project', neededBy: 'addons[0] (skill "acme/skills/skills/lint")' }]);

@@ -671,6 +671,10 @@ test('plan-remove-kit names the sidecars, egress and Secrets that go, writes not
   assert.match(h(['plan-remove-kit', p, 'codex']).doc.error, /default Agent Kit.*list the Agent Kit to keep \(claude\)/);
   // Kits count for the other plans too.
   assert.deepEqual(h(['plan-remove', p, '0']).doc.dropsWithEntry, [{ domain: 'shared.example.com', stillAllowedBy: ['Kit playwright: top-level egress'] }]);
+  const { check, domains } = h(['status', p, '--skip-image-check', '--domain', 'cdn.browsers.example.com']).doc.egress;
+  assert.equal(check.allowed, true, 'status counts what a Kit allows');
+  assert.deepEqual(check.allowedBy.filter((a) => a.layer === 'Kit playwright').map((a) => a.domain), ['browsers.example.com']);
+  assert.ok(domains.some((d) => d.domain === 'openai.com' && d.declaredBy.some((b) => b.layer === 'Kit codex')));
   const disallow = h(['plan-disallow', p, 'browsers.example.com']);
   assert.equal(disallow.code, 1);
   assert.deepEqual(disallow.doc.neededBy, [{ domain: 'browsers.example.com', layer: 'Kit playwright', neededBy: 'top-level egress' }]);
