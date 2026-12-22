@@ -1,28 +1,26 @@
 // Host-side Compose Dev Container assembly orchestrator (ADR-0006, ADR-0007, ADR-0008, ADR-0009).
-// Delegates Kit loading/merging to kit-loader.mjs, Compose/devcontainer rendering
-// to compose-render.mjs, and Dockerfile rendering to dockerfile-render.mjs.
+// Records the project's choices in `addons.json`, pins what they resolve to in
+// `addons.lock.json`, and writes the files project-render.mjs renders from the two.
+// All writes happen here, after everything has been validated and resolved.
 // Performs zero host `git` execution: all git-backed Agent Add-ons are fetched and
 // rendered at `docker build` time by the `addon-builder` stage.
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
   DEFAULT_MCP_GATEWAY_URL,
   ManifestError,
-  renderMcpGatewayConfig,
   schema as addonsSchema,
-  secretNames,
   skillName,
   validateManifest,
   writeAtomic,
 } from './addons/index.mjs';
-import {
-  renderComposeYaml,
-  renderDevcontainerJson,
-} from './compose-render.mjs';
+import { renderComposeYaml, renderDevcontainerJson } from './compose-render.mjs';
 import { renderDevDockerfile } from './dockerfile-render.mjs';
+import { detectGithubRepo } from './git-origin.mjs';
 import {
   DEFAULT_AGENT_KITS,
   DEFAULT_MCP_GATEWAY_IMAGE,
+  detectParamFromProject,
   expandKitSecrets,
   getKitSchema,
   listKits,
@@ -31,7 +29,9 @@ import {
   resolveKitParams,
   validateKit,
 } from './kit-loader.mjs';
-import { PAT_ENV } from './manifests.mjs';
+import { inputHash, isPinned, LOCK_FILE, readLock, serializeLock } from './lockfile.mjs';
+import { PAT_ENV, readJson } from './manifests.mjs';
+import { kitItem, kitNames, planProject, renderProject, selectKits } from './project-render.mjs';
 import { DIGEST_REF } from './registry.mjs';
 
 export {
@@ -45,23 +45,165 @@ export {
   renderComposeYaml,
   renderDevDockerfile,
   renderDevcontainerJson,
+  renderProject,
   resolveKitParams,
   validateKit,
 };
 
-const ZERO_DIGEST_RE = /@sha256:0{64}$/;
+const MANIFEST_FILE = '.devcontainer/addons.json';
 
 function requireDigestRef(value, flagName, suffix = '') {
-  if (typeof value !== 'string' || !DIGEST_REF.test(value) || ZERO_DIGEST_RE.test(value)) {
+  if (!isPinned(value)) {
     throw new ManifestError([`${flagName} must be digest-pinned (…@sha256:<64 hex>, non-zero)${suffix}, got ${JSON.stringify(value)}`]);
   }
   return value;
 }
 
+/** A digest ref as it is; a tag resolved and verified through `resolveImage`. */
+function pinImage(ref, flagName, resolveImage, suffix = '') {
+  if (typeof ref === 'string' && !DIGEST_REF.test(ref) && typeof resolveImage === 'function') {
+    const r = resolveImage(ref);
+    if (!r || (typeof r === 'object' && !r.ok)) {
+      throw new ManifestError([`${flagName}: failed to resolve/verify ${JSON.stringify(ref)}: ${r?.error ?? 'unknown error'}`]);
+    }
+    return requireDigestRef(typeof r === 'string' ? r : r.image, flagName, suffix);
+  }
+  return requireDigestRef(ref, flagName, suffix);
+}
+
+/** The project's `addons.json`, checked, or null when it has none. */
+function readManifest(project) {
+  const file = join(project, MANIFEST_FILE);
+  if (!existsSync(file)) return null;
+  const { value, error } = readJson(file);
+  if (error) throw new ManifestError([`${file}: ${error}`]);
+  checkManifest(value, file);
+  return value;
+}
+
+function checkManifest(manifest, file) {
+  const problems = validateManifest(manifest);
+  if (problems.length) throw new ManifestError(problems.map((p) => `${file}: ${p}`));
+}
+
+/** The Toolchain definition copied into the lockfile, and the image ref it names. */
+function toolchainDefinition(repo, name) {
+  const dir = join(repo, 'catalog/toolchains', name);
+  if (!existsSync(join(dir, 'toolchain.json'))) throw new ManifestError([`unknown Toolchain "${name}"`]);
+  const dcFile = join(dir, 'devcontainer.json');
+  const user = existsSync(dcFile) ? readFileSync(dcFile, 'utf8').match(/"remoteUser"\s*:\s*"([^"]+)"/) : null;
+  return {
+    definition: {
+      name,
+      remoteUser: user?.[1] ?? 'node',
+      manifest: JSON.parse(readFileSync(join(dir, 'addons.json'), 'utf8')),
+    },
+    image: JSON.parse(readFileSync(join(dir, 'toolchain.json'), 'utf8')).image,
+  };
+}
+
 /**
- * Assemble a Consuming Project's `.devcontainer/` from Base + Toolchain + selected Kits +
- * `.devcontainer/addons.json`. Fails closed before mutating any file if validation,
- * parameter resolution, or collision checks fail. Never invokes `git` on the host.
+ * The inputs read from the project itself: its GitHub repository, and the value of every
+ * detectable Kit param the manifest does not set. Read-only; never runs `git`.
+ * @returns {{githubRepo: string|null, params: Record<string, Record<string, string>>, problem?: string}}
+ */
+export function detectInputs({ projectDir, manifest, lock }) {
+  const { repo: githubRepo, problem } = detectGithubRepo(projectDir);
+  const params = {};
+  for (const [name, chosen] of selectKits(manifest)) {
+    for (const [key, spec] of Object.entries(lock.kits[name]?.params ?? {})) {
+      if (!spec.detectFrom || Object.hasOwn(chosen, key)) continue;
+      const value = detectParamFromProject(spec.detectFrom, projectDir);
+      if (value !== null) (params[name] ??= {})[key] = value;
+    }
+  }
+  return { githubRepo, params, ...(problem ? { problem } : {}) };
+}
+
+/**
+ * What the project's files on disk would be regenerated to, without writing anything or
+ * resolving any image. Throws a ManifestError when the project has no lockfile or manifest,
+ * or when the lockfile lacks something the manifest now needs.
+ * @returns {ReturnType<typeof renderProject> & {lockedHash: string}}
+ */
+export function renderFromDisk(projectDir) {
+  const project = resolve(projectDir);
+  const lock = readLock(project);
+  if (!lock) throw new ManifestError([`${join(project, LOCK_FILE)} is missing`]);
+  const manifest = readManifest(project);
+  if (!manifest) throw new ManifestError([`${join(project, MANIFEST_FILE)} is missing`]);
+  const detected = detectInputs({ projectDir: project, manifest, lock });
+  return { ...renderProject({ manifest, lock, detected }), lockedHash: lock.inputHash };
+}
+
+/** `--kits`: exactly these Kits, keeping the existing entries (tags, params) of those that stay. */
+function chooseKits(manifest, names) {
+  const wanted = [...new Set(names)];
+  const items = manifest.kits ?? [];
+  const listed = new Set(items.map((i) => kitItem(i).name));
+  if (wanted.length === listed.size && wanted.every((n) => listed.has(n))) return;
+  const next = [
+    ...items.filter((i) => wanted.includes(kitItem(i).name)),
+    ...wanted.filter((n) => !listed.has(n)).map((name) => ({ name })),
+  ];
+  if (next.length) manifest.kits = next;
+  else delete manifest.kits;
+}
+
+/** Record `--param` values on the `kits[]` entries of the selected Kits that declare them. */
+function chooseParams(manifest, params, definitions) {
+  for (const name of kitNames(manifest)) {
+    for (const key of Object.keys(definitions[name].params ?? {})) {
+      const value = params[`${name}.${key}`] ?? params[key];
+      if (value === undefined) continue;
+      manifest.kits ??= [];
+      let own = manifest.kits.filter((i) => kitItem(i).name === name);
+      if (!own.length) {
+        // A default Agent Kit: list every default, since listing one Agent Kit drops the others.
+        const listed = new Set(manifest.kits.map((i) => kitItem(i).name));
+        manifest.kits.push(...DEFAULT_AGENT_KITS.filter((n) => !listed.has(n)).map((n) => ({ name: n })));
+        own = manifest.kits.filter((i) => kitItem(i).name === name);
+      }
+      const having = own.filter((i) => Object.hasOwn(kitItem(i).params ?? {}, key));
+      for (const item of having.length ? having : own.slice(0, 1)) {
+        const at = manifest.kits.indexOf(item);
+        const entry = kitItem(item);
+        manifest.kits[at] = { ...entry, params: { ...entry.params, [key]: String(value) } };
+      }
+    }
+  }
+}
+
+/** A new project's manifest, in a readable key order. */
+function newManifest({ toolchain, kits }) {
+  return { $schema: addonsSchema.$id, ...(toolchain ? { toolchain } : {}), ...(kits?.length ? { kits: kits.map((name) => ({ name })) } : {}), addons: [] };
+}
+
+/** Kit definitions for the selection: the locked copy, else the catalogue's with its image pinned. */
+function lockKits({ repo, kitsDir, manifest, previous, resolveImage }) {
+  const kits = {};
+  for (const name of kitNames(manifest)) {
+    if (previous?.kits[name]) {
+      kits[name] = previous.kits[name];
+      continue;
+    }
+    const kit = loadKit(repo, name, { kitsDir });
+    kits[name] = kit.image ? { ...kit, image: pinImage(kit.image, `kit "${name}" image`, resolveImage) } : kit;
+  }
+  return kits;
+}
+
+function filesUnder(dir, prefix = '') {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((d) =>
+    d.isDirectory() ? filesUnder(join(dir, d.name), join(prefix, d.name)) : [join(prefix, d.name)]);
+}
+
+/**
+ * Assemble a Consuming Project's `.devcontainer/`. With `toolchain` and `image` (the first
+ * run), the given choices are recorded in `addons.json`; a choice not given keeps what the
+ * manifest says. Without them the project is regenerated from its manifest and lockfile.
+ * Locked pins and definitions are reused: only what the lockfile lacks is resolved.
+ * Fails closed before mutating any file. Never invokes `git` on the host.
  */
 export function assembleProject({
   repo,
@@ -74,204 +216,137 @@ export function assembleProject({
   addonBuilderImage,
   githubRepo,
   patEnvVar,
-  kits = [],
+  kits,
   params = {},
-  gatewayUrl = DEFAULT_MCP_GATEWAY_URL,
+  gatewayUrl,
   resolveImage,
+  replace = false,
 }) {
   const project = resolve(projectDir);
   if (!existsSync(project) || !statSync(project).isDirectory()) {
     throw new ManifestError([`${project} is not a directory`]);
   }
-  requireDigestRef(image, '--image');
+  const flagless = toolchain === undefined;
+  if (!flagless) requireDigestRef(image, '--image');
 
-  const toolchainDir = join(repo, 'catalog/toolchains', toolchain);
-  if (!existsSync(join(toolchainDir, 'toolchain.json'))) {
-    throw new ManifestError([`unknown Toolchain "${toolchain}"`]);
-  }
-
-  // Resolve defaults for core images (core/images.json) and toolchain remoteUser when not explicitly passed.
-  const coreImagesPath = join(repo, 'core/images.json');
-  const coreImages = existsSync(coreImagesPath)
-    ? JSON.parse(readFileSync(coreImagesPath, 'utf8'))
-    : {};
-  const toolchainDcPath = join(toolchainDir, 'devcontainer.json');
-  let toolchainUser = 'node';
-  if (existsSync(toolchainDcPath)) {
-    const m = readFileSync(toolchainDcPath, 'utf8').match(/"remoteUser"\s*:\s*"([^"]+)"/);
-    if (m) toolchainUser = m[1];
-  }
-  const resolveCatalogImage = (ref, flagName, suffix = '') => {
-    if (typeof ref === 'string' && !DIGEST_REF.test(ref) && typeof resolveImage === 'function') {
-      const r = resolveImage(ref);
-      if (!r || (typeof r === 'object' && !r.ok)) {
-        throw new ManifestError([`${flagName}: failed to resolve/verify ${JSON.stringify(ref)}: ${r?.error ?? 'unknown error'}`]);
-      }
-      return requireDigestRef(typeof r === 'string' ? r : r.image, flagName, suffix);
-    }
-    return requireDigestRef(ref, flagName, suffix);
-  };
-
-  const resolvedProxyImage = egressProxyImage !== undefined
-    ? requireDigestRef(egressProxyImage, '--egress-proxy-image')
-    : resolveCatalogImage(coreImages.egressProxy, '--egress-proxy-image');
-  const resolvedGatewayImage = mcpGatewayImage !== undefined
-    ? requireDigestRef(mcpGatewayImage, '--mcp-gateway-image')
-    : coreImages.mcpGateway;
-  const resolvedAddonBuilderImage = addonBuilderImage !== undefined
-    ? requireDigestRef(addonBuilderImage, '--addon-builder-image')
-    : resolveCatalogImage(coreImages.addonBuilder, '--addon-builder-image');
-  const resolvedPatEnvVar = patEnvVar ?? PAT_ENV;
-  const resolvedGithubRepo = githubRepo ?? 'owner/repo';
-
-  // Determine which Kits to load: unified `--kits` selection.
-  // If no Agent Kit is explicitly named in `kits`, default to DEFAULT_AGENT_KITS (claude, codex).
-  const loadedRequested = [];
-  const requestedNames = [];
-  for (const k of kits) {
-    if (!requestedNames.includes(k)) requestedNames.push(k);
-  }
-  const hasExplicitAgentInKits = requestedNames.some((n) => DEFAULT_AGENT_KITS.includes(n));
-  const allKitNames = [];
-  for (const name of [...(hasExplicitAgentInKits ? [] : DEFAULT_AGENT_KITS), ...requestedNames]) {
-    if (!allKitNames.includes(name)) allKitNames.push(name);
-  }
-
-  const resolvedParamsByKit = {};
-  for (const name of allKitNames) {
-    const rawKit = loadKit(repo, name, { kitsDir });
-    const { kit: resolvedKit, resolvedParams } = resolveKitParams(rawKit, {
-      projectDir: project,
-      explicitParams: params,
-    });
-    loadedRequested.push(resolvedKit);
-    if (Object.keys(resolvedParams).length > 0) {
-      resolvedParamsByKit[name] = resolvedParams;
-    }
-  }
-
-  const activeAgents = loadedRequested.filter((k) => k.type === 'agent').map((k) => k.name);
-
-  // Read Base, Toolchain, and Project Add-on Manifests
-  const baseManifestPath = join(repo, 'core/base/addons.json');
-  const toolchainManifestPath = join(repo, 'catalog/toolchains', toolchain, 'addons.json');
-  const projectManifestPath = join(project, '.devcontainer/addons.json');
-  const baseManifest = JSON.parse(readFileSync(baseManifestPath, 'utf8'));
-  const toolchainManifest = JSON.parse(readFileSync(toolchainManifestPath, 'utf8'));
-  const projectManifestExists = existsSync(projectManifestPath);
-  const projectManifest = projectManifestExists
-    ? JSON.parse(readFileSync(projectManifestPath, 'utf8'))
-    : { $schema: addonsSchema.$id, addons: [] };
-
-  // Validate project manifest before merging
-  const projProblems = validateManifest(projectManifest);
-  if (projProblems.length > 0) {
-    throw new ManifestError(projProblems.map((p) => `${projectManifestPath}: ${p}`));
-  }
-
-  // Merge everything and fail closed BEFORE writing any file
-  const plan = mergeAssembly({
-    toolchain,
-    toolchainUser,
-    devImage: image,
-    egressProxyImage: resolvedProxyImage,
-    mcpGatewayImage: resolvedGatewayImage,
-    addonBuilderImage: resolvedAddonBuilderImage,
-    githubRepo: resolvedGithubRepo,
-    patEnvVar: resolvedPatEnvVar,
-    baseManifest,
-    toolchainManifest,
-    kits: loadedRequested,
-    projectManifest,
-    activeAgents,
-  });
-
-  if (plan.hasGateway) {
-    plan.mcpGatewayImage = mcpGatewayImage !== undefined
-      ? requireDigestRef(plan.mcpGatewayImage, '--mcp-gateway-image', ' when stdio MCP servers are declared')
-      : resolveCatalogImage(plan.mcpGatewayImage, '--mcp-gateway-image', ' when stdio MCP servers are declared');
-  }
-  for (const kitImg of plan.kitImages) {
-    kitImg.image = resolveCatalogImage(kitImg.image, `kit "${kitImg.name}" image`);
-  }
-
-  // Prepare .devcontainer/ and atomically write declarative ADR-0009 files
   const dcDir = join(project, '.devcontainer');
+  if (replace && existsSync(dcDir) && !lstatSync(dcDir).isDirectory()) {
+    throw new Error(`${dcDir} is not a directory; nothing was written`);
+  }
+  const previous = replace ? null : readLock(project);
+  if (flagless && !previous) {
+    throw new ManifestError([`${join(project, LOCK_FILE)} is missing, so there is nothing to regenerate from; run "assemble <toolchain> ${project} --image <ref> [options]" once`]);
+  }
+  const manifestPath = join(project, MANIFEST_FILE);
+  const existing = replace ? null : readManifest(project);
+  if (flagless && !existing) throw new ManifestError([`${manifestPath} is missing`]);
+
+  // 1. The choices: what the manifest says, changed by the options that were given.
+  const manifest = existing ? structuredClone(existing) : newManifest({ toolchain, kits: kits && [...new Set(kits)] });
+  if (toolchain !== undefined) manifest.toolchain = toolchain;
+  if (!manifest.toolchain) throw new ManifestError([`${manifestPath}: "toolchain" is missing`]);
+  if (kits !== undefined) chooseKits(manifest, kits);
+  if (githubRepo !== undefined) {
+    if (githubRepo === detectGithubRepo(project).repo) delete manifest.githubRepo;
+    else manifest.githubRepo = githubRepo;
+  }
+  if (patEnvVar !== undefined) {
+    if (patEnvVar === PAT_ENV) delete manifest.patEnvVar;
+    else manifest.patEnvVar = patEnvVar;
+  }
+
+  // 2. What they resolve to.
+  const sameToolchain = previous?.toolchain.name === manifest.toolchain;
+  const fromCatalog = sameToolchain ? null : toolchainDefinition(repo, manifest.toolchain);
+  const coreImages = () => {
+    const file = join(repo, 'core/images.json');
+    return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+  };
+  const coreImage = (key, override, flagName) => {
+    if (override !== undefined) return requireDigestRef(override, flagName);
+    return previous?.images[key] ?? pinImage(coreImages()[key], flagName, resolveImage);
+  };
+  const toolchainImage = image !== undefined
+    ? requireDigestRef(image, '--image')
+    : sameToolchain ? previous.images.toolchain : pinImage(fromCatalog.image, `Toolchain "${manifest.toolchain}" image`, resolveImage);
+  const egressProxy = coreImage('egressProxy', egressProxyImage, '--egress-proxy-image');
+  const addonBuilder = coreImage('addonBuilder', addonBuilderImage, '--addon-builder-image');
+  const gateway = gatewayUrl ?? previous?.gatewayUrl;
+  const lock = {
+    images: { toolchain: toolchainImage, egressProxy, addonBuilder },
+    ...(gateway && gateway !== DEFAULT_MCP_GATEWAY_URL ? { gatewayUrl: gateway } : {}),
+    base: previous?.base ?? JSON.parse(readFileSync(join(repo, 'core/base/addons.json'), 'utf8')),
+    toolchain: sameToolchain ? previous.toolchain : fromCatalog.definition,
+    kits: lockKits({ repo, kitsDir, manifest, previous, resolveImage }),
+  };
+
+  chooseParams(manifest, params, lock.kits);
+  checkManifest(manifest, manifestPath);
+  const detected = detectInputs({ projectDir: project, manifest, lock });
+
+  // The MCP Gateway is pinned only when the merged add-ons need it.
+  if (planProject({ manifest, lock, detected }).plan.hasGateway) {
+    const suffix = ' when stdio MCP servers are declared';
+    lock.images.mcpGateway = mcpGatewayImage !== undefined
+      ? requireDigestRef(mcpGatewayImage, '--mcp-gateway-image', suffix)
+      : previous?.images.mcpGateway ?? pinImage(coreImages().mcpGateway, '--mcp-gateway-image', resolveImage, suffix);
+  }
+
+  // 3. Render, then write.
+  const rendered = renderProject({ manifest, lock, detected });
+  const { plan } = rendered;
+  lock.inputHash = inputHash(manifest, detected);
+
+  let replaced = [];
+  if (replace && existsSync(dcDir)) {
+    replaced = filesUnder(dcDir).map((rel) => join('.devcontainer', rel));
+    rmSync(dcDir, { recursive: true });
+  }
   mkdirSync(dcDir, { recursive: true });
-  if (!projectManifestExists) {
-    writeAtomic(projectManifestPath, `${JSON.stringify(projectManifest, null, 2)}\n`);
+  if (!existing || JSON.stringify(existing) !== JSON.stringify(manifest)) {
+    writeAtomic(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
   }
-
-  const resolvedAddonsDoc = {
-    agents: plan.activeAgents,
-    gatewayUrl,
-    addons: plan.mergedAddons.addons.map(({ layer: _layer, ...entry }) => entry),
-  };
-  writeAtomic(join(dcDir, 'addons.resolved.json'), `${JSON.stringify(resolvedAddonsDoc, null, 2)}\n`);
-
-  const egressProxyDoc = {
-    allowDomains: plan.allowDomains,
-    injectRoutes: plan.injectRoutes,
-  };
-  writeAtomic(join(dcDir, 'egress-proxy.json'), `${JSON.stringify(egressProxyDoc, null, 2)}\n`);
-
-  const mcpGatewayPath = join(dcDir, 'mcp-gateway.json');
-  const gatewayServers = [];
-  if (plan.hasGateway) {
-    const gatewayCfg = renderMcpGatewayConfig(plan.mergedAddons.addons);
-    gatewayServers.push(...gatewayCfg.servers.map((s) => s.name).sort());
-    writeAtomic(mcpGatewayPath, `${JSON.stringify(gatewayCfg, null, 2)}\n`);
-  } else if (existsSync(mcpGatewayPath)) {
-    rmSync(mcpGatewayPath, { force: true });
+  writeAtomic(join(project, LOCK_FILE), serializeLock(lock));
+  for (const [file, text] of Object.entries(rendered.files)) {
+    if (text === null) rmSync(join(project, file), { force: true });
+    else writeAtomic(join(project, file), text);
   }
-
-  writeAtomic(join(dcDir, 'Dockerfile'), renderDevDockerfile(plan));
-  writeAtomic(join(dcDir, 'docker-compose.yml'), renderComposeYaml(plan));
-  writeAtomic(join(dcDir, 'devcontainer.json'), renderDevcontainerJson(plan));
-
   // Remove any legacy `.devcontainer/generated/` or `.devcontainer/features/` directories
   for (const legacy of ['generated', 'features']) {
-    const legacyPath = join(dcDir, legacy);
-    if (existsSync(legacyPath)) {
-      rmSync(legacyPath, { recursive: true, force: true });
-    }
+    rmSync(join(dcDir, legacy), { recursive: true, force: true });
   }
 
-  const files = [
-    '.devcontainer/Dockerfile',
-    '.devcontainer/docker-compose.yml',
-    '.devcontainer/devcontainer.json',
-    '.devcontainer/addons.json',
-    '.devcontainer/addons.resolved.json',
-    '.devcontainer/egress-proxy.json',
-    ...(plan.hasGateway ? ['.devcontainer/mcp-gateway.json'] : []),
-  ];
+  const warnings = [];
+  if (!rendered.githubRepo) {
+    warnings.push(`no GitHub route was written: ${detected.problem ?? 'the project has no GitHub "origin" remote'}. To scope one, add "githubRepo": "<owner>/<repo>" to ${MANIFEST_FILE} and run "assemble ${project}" again`);
+  }
+  for (const name of rendered.unusedHostEnv) warnings.push(`hostEnv "${name}" names no declared Secret`);
 
-  const mcp = plan.mergedAddons.addons
-    .filter((e) => e.kind === 'mcp' || e.kind === 'mcp-remote')
-    .map((e) => e.name);
-  const skills = plan.mergedAddons.addons
-    .filter((e) => e.kind === 'skill')
-    .map((e) => skillName(e));
-  const secrets = secretNames(plan.mergedAddons.addons, plan.mergedAddons.secrets);
-
+  const entries = plan.mergedAddons.addons;
   return {
     ok: true,
     dir: project,
-    toolchain,
-    kits: allKitNames,
+    toolchain: manifest.toolchain,
+    kits: kitNames(manifest),
     agents: plan.activeAgents,
-    params: resolvedParamsByKit,
+    params: rendered.params,
+    githubRepo: rendered.githubRepo,
     sidecars: plan.sidecars.map((s) => s.service),
     kitImages: plan.kitImages,
     injectRoutes: plan.injectRoutes.map((r) => r.id),
     hasGateway: plan.hasGateway,
     hasPrivateAddons: plan.hasPrivateAddons,
-    gatewayServers,
-    mcp,
-    skills,
+    gatewayServers: rendered.gatewayServers,
+    mcp: entries.filter((e) => e.kind === 'mcp' || e.kind === 'mcp-remote').map((e) => e.name),
+    skills: entries.filter((e) => e.kind === 'skill').map((e) => skillName(e)),
     egress: plan.allowDomains,
-    secrets,
-    files,
+    secrets: rendered.secrets,
+    files: [
+      MANIFEST_FILE,
+      LOCK_FILE,
+      ...Object.entries(rendered.files).filter(([, text]) => text !== null).map(([file]) => file),
+    ],
+    ...(replace ? { replaced } : {}),
+    ...(warnings.length ? { warnings } : {}),
   };
 }

@@ -5,7 +5,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,6 +18,7 @@ import {
   mergeAssembly,
   renderComposeYaml,
   renderDevDockerfile,
+  renderFromDisk,
   resolveKitParams,
   validateKit,
 } from '../assembler.mjs';
@@ -736,12 +737,13 @@ test('assembleProject omits mcp-gateway when zero stdio MCPs exist, adds Kits cl
   assert.ok(resolvedCalls.some((r) => r.includes('kits/claude:')));
   assert.match(readFileSync(join(resolveProj, '.devcontainer/Dockerfile'), 'utf8'), /kits\/claude:[^@\s]+@sha256:e{64}/);
 
+  const unresolved = mkdtempSync(join(root, 'unresolved-proj-'));
   assert.throws(
     () =>
       assembleProject({
         repo: REPO,
         toolchain: 'node',
-        projectDir: resolveProj,
+        projectDir: unresolved,
         image: DEV_IMAGE,
         githubRepo: 'ValeriD/demo-app',
         kits: ['claude'],
@@ -749,6 +751,7 @@ test('assembleProject omits mcp-gateway when zero stdio MCPs exist, adds Kits cl
       }),
     /cosign signature missing/,
   );
+  assert.deepEqual(readdirSync(unresolved), [], 'a failed resolution writes nothing');
 });
 
 // ---------- 5. CLI dispatch via commands.mjs ----------
@@ -917,4 +920,292 @@ test('renderDevDockerfile and compose-render emit conditional git_pat secrets an
   } finally {
     rmSync(pinnedKits, { recursive: true, force: true });
   }
+});
+
+// ---------- 7. Manifest + lockfile: regeneration without flags ----------
+
+const GITHUB_ORIGIN = 'https://github.com/acme/web-app.git';
+
+/** A resolver that pins every tag to one digest and records what it was asked for. */
+function recordingResolver(calls, digit = 'e') {
+  return (ref) => {
+    calls.push(ref);
+    return { ok: true, image: `${ref.replace(/:latest$/, '')}@sha256:${digit.repeat(64)}` };
+  };
+}
+const noResolve = (ref) => assert.fail(`unexpected registry/cosign call for ${ref}`);
+
+function makeProject(files = {}) {
+  const dir = mkdtempSync(join(root, 'locked-'));
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  }
+  return dir;
+}
+const originConfig = (url) => `[core]\n\tbare = false\n[remote "origin"]\n\turl = ${url}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n`;
+const readDc = (proj, file) => readFileSync(join(proj, '.devcontainer', file), 'utf8');
+const readJsonDc = (proj, file) => JSON.parse(readDc(proj, file));
+const writeManifest = (proj, manifest) => {
+  mkdirSync(join(proj, '.devcontainer'), { recursive: true });
+  writeFileSync(join(proj, '.devcontainer/addons.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+};
+const editManifest = (proj, edit) => {
+  const manifest = readJsonDc(proj, 'addons.json');
+  edit(manifest);
+  writeManifest(proj, manifest);
+};
+/** A first run that resolves every tag (core images, and Kit images when unpinned). */
+const firstRun = (proj, extra = {}) => assembleProject({
+  repo: REPO, kitsDir: customKitsDir, toolchain: 'node', projectDir: proj, image: DEV_IMAGE,
+  resolveImage: recordingResolver([]), ...extra,
+});
+const regenerate = (proj, extra = {}) => assembleProject({ repo: REPO, kitsDir: customKitsDir, projectDir: proj, resolveImage: noResolve, ...extra });
+
+test('a first assemble with Kits, params, repository and PAT variable, then `assemble DIR`, leaves every file byte-identical with no registry call', async () => {
+  const proj = makeProject({ 'package.json': JSON.stringify({ devDependencies: { '@playwright/test': '1.52.0' } }) });
+  const first = await run([
+    'assemble', 'node', proj, '--image', DEV_IMAGE, '--egress-proxy-image', PROXY_IMAGE,
+    '--mcp-gateway-image', GATEWAY_IMAGE, '--addon-builder-image', `ghcr.io/valerid/dev-setup/addon-builder@sha256:${'d'.repeat(64)}`,
+    '--kits', 'playwright,cloudflare', '--param', 'playwright.version=1.55.1',
+    '--github-repo', 'acme/web-app', '--pat-env-var', 'MY_REPO_PAT', '--gateway-url', 'http://mcp-gateway:9000',
+  ], { repo: REPO, kitsDir: customKitsDir });
+  assert.equal(first.code, 0, JSON.stringify(first.doc));
+  const before = snapshotTree(join(proj, '.devcontainer'));
+
+  const manifest = JSON.parse(before['addons.json']);
+  assert.deepEqual(Object.keys(manifest), ['$schema', 'toolchain', 'kits', 'addons', 'githubRepo', 'patEnvVar']);
+  assert.deepEqual(manifest.kits, [{ name: 'playwright', params: { version: '1.55.1' } }, { name: 'cloudflare' }]);
+  assert.equal(manifest.githubRepo, 'acme/web-app');
+  assert.equal(manifest.patEnvVar, 'MY_REPO_PAT');
+
+  const lock = JSON.parse(before['addons.lock.json']);
+  assert.equal(lock.version, 1);
+  assert.match(lock.inputHash, /^sha256:[0-9a-f]{64}$/);
+  assert.deepEqual(Object.keys(lock.images), ['toolchain', 'egressProxy', 'addonBuilder', 'mcpGateway']);
+  assert.equal(lock.toolchain.remoteUser, 'node');
+  assert.deepEqual(Object.keys(lock.kits), ['claude', 'codex', 'playwright', 'cloudflare']);
+  assert.equal(lock.gatewayUrl, 'http://mcp-gateway:9000');
+
+  assert.equal(regenerate(proj).ok, true);
+  assert.deepEqual(snapshotTree(join(proj, '.devcontainer')), before);
+  const cli = await run(['assemble', proj], { repo: REPO, kitsDir: customKitsDir });
+  assert.equal(cli.code, 0, JSON.stringify(cli.doc));
+  assert.deepEqual(snapshotTree(join(proj, '.devcontainer')), before);
+});
+
+test('tagged images are resolved once, and a hand-formatted manifest is not rewritten', () => {
+  const proj = makeProject();
+  const manifestText = '{ "kits": ["claude"],   "addons": [] }\n';
+  mkdirSync(join(proj, '.devcontainer'));
+  writeFileSync(join(proj, '.devcontainer/addons.json'), manifestText);
+  const calls = [];
+  firstRun(proj, { resolveImage: recordingResolver(calls) });
+  assert.deepEqual(calls, ['ghcr.io/valerid/dev-setup/egress-proxy:latest', 'ghcr.io/valerid/dev-setup/addon-builder:latest']);
+  assert.deepEqual(readJsonDc(proj, 'addons.json'), { kits: ['claude'], addons: [], toolchain: 'node' });
+
+  const recorded = readDc(proj, 'addons.json').replace('"claude"\n  ]', '"claude" ]');
+  writeFileSync(join(proj, '.devcontainer/addons.json'), recorded);
+  regenerate(proj);
+  assert.equal(readDc(proj, 'addons.json'), recorded);
+});
+
+test('with a lockfile, changing Kit, Base, Toolchain or core/images.json in the checkout changes nothing', () => {
+  const checkout = mkdtempSync(join(root, 'checkout-'));
+  for (const dir of ['core', 'catalog/toolchains']) cpSync(join(REPO, dir), join(checkout, dir), { recursive: true });
+  cpSync(customKitsDir, join(checkout, 'catalog/kits'), { recursive: true });
+  const proj = makeProject();
+  assembleProject({ repo: checkout, toolchain: 'node', projectDir: proj, image: DEV_IMAGE, kits: ['cloudflare'], resolveImage: recordingResolver([]) });
+  const before = snapshotTree(join(proj, '.devcontainer'));
+
+  const edit = (file, change) => {
+    const doc = JSON.parse(readFileSync(join(checkout, file), 'utf8'));
+    change(doc);
+    writeFileSync(join(checkout, file), JSON.stringify(doc));
+  };
+  edit('catalog/kits/cloudflare/kit.json', (kit) => { kit.egress = ['changed.example.com']; });
+  edit('catalog/kits/claude/kit.json', (kit) => { kit.devEnv = { CHANGED: '1' }; });
+  edit('core/base/addons.json', (m) => { m.egress = [...(m.egress ?? []), 'base.example.com']; });
+  edit('catalog/toolchains/node/addons.json', (m) => { m.egress = [...(m.egress ?? []), 'toolchain.example.com']; });
+  edit('core/images.json', (images) => { images.egressProxy = 'ghcr.io/valerid/dev-setup/egress-proxy:next'; });
+  writeFileSync(join(checkout, 'catalog/toolchains/node/devcontainer.json'), '{ "remoteUser": "other" }');
+
+  assert.equal(assembleProject({ repo: checkout, projectDir: proj, resolveImage: noResolve }).ok, true);
+  assert.deepEqual(snapshotTree(join(proj, '.devcontainer')), before);
+  rmSync(join(checkout, 'catalog'), { recursive: true, force: true });
+  rmSync(join(checkout, 'core'), { recursive: true, force: true });
+  assert.equal(assembleProject({ repo: checkout, projectDir: proj, resolveImage: noResolve }).ok, true, 'nothing is read from the checkout');
+  assert.deepEqual(snapshotTree(join(proj, '.devcontainer')), before);
+});
+
+test('adding a Kit resolves only what it needs, keeps every pin, and a failed resolution writes nothing', () => {
+  const kitsDir = mkdtempSync(join(root, 'tagged-kits-'));
+  cpSync(customKitsDir, kitsDir, { recursive: true });
+  const cf = JSON.parse(readFileSync(join(kitsDir, 'cloudflare/kit.json'), 'utf8'));
+  cf.image = 'ghcr.io/valerid/dev-setup/kits/cloudflare:4.14.0';
+  writeFileSync(join(kitsDir, 'cloudflare/kit.json'), JSON.stringify(cf));
+
+  const proj = makeProject();
+  firstRun(proj, { kitsDir });
+  const pins = readJsonDc(proj, 'addons.lock.json').images;
+  editManifest(proj, (m) => { m.kits = [{ name: 'cloudflare' }]; });
+  const before = snapshotTree(join(proj, '.devcontainer'));
+
+  assert.throws(() => regenerate(proj, { kitsDir, resolveImage: () => ({ ok: false, error: 'cosign signature missing' }) }), /cosign signature missing/);
+  assert.deepEqual(snapshotTree(join(proj, '.devcontainer')), before);
+
+  const calls = [];
+  regenerate(proj, { kitsDir, resolveImage: recordingResolver(calls, '9') });
+  assert.deepEqual(calls, ['ghcr.io/valerid/dev-setup/kits/cloudflare:4.14.0']);
+  const lock = readJsonDc(proj, 'addons.lock.json');
+  assert.deepEqual(lock.images, pins);
+  assert.equal(lock.kits.cloudflare.image, `ghcr.io/valerid/dev-setup/kits/cloudflare:4.14.0@sha256:${'9'.repeat(64)}`);
+
+  // The first stdio MCP server needs the gateway image, and only that.
+  editManifest(proj, (m) => { m.addons = [{ kind: 'mcp', name: 'docs', agents: ['claude'], source: { npm: 'docs-mcp', version: '1.0.0' } }]; });
+  const gatewayCalls = [];
+  regenerate(proj, { kitsDir, resolveImage: recordingResolver(gatewayCalls, '8') });
+  assert.deepEqual(gatewayCalls, ['ghcr.io/valerid/dev-setup/mcp-gateway:latest']);
+});
+
+test('remoteEnv is generated from every declared Secret and hostEnv, and Secrets the Egress Proxy holds stay out of dev', () => {
+  const proj = makeProject();
+  writeManifest(proj, {
+    toolchain: 'node',
+    kits: ['cloudflare'],
+    secrets: ['BUILD_KEY', 'CLOUDFLARE_API_TOKEN'],
+    hostEnv: { API_TOKEN: 'MY_HOST_API_TOKEN', CLOUDFLARE_API_TOKEN: 'MY_CF_TOKEN' },
+    addons: [
+      { kind: 'mcp', name: 'docs', agents: ['claude'], source: { npm: 'docs-mcp', version: '1.0.0' }, env: ['API_TOKEN'] },
+      { kind: 'mcp-remote', name: 'search', agents: ['claude'], url: 'https://search.example.com/mcp', bearerTokenEnv: 'SEARCH_TOKEN', egress: ['search.example.com'] },
+    ],
+  });
+  const res = firstRun(proj);
+  const expected = {
+    API_TOKEN: '${localEnv:MY_HOST_API_TOKEN}',
+    BUILD_KEY: '${localEnv:BUILD_KEY}',
+    SEARCH_TOKEN: '${localEnv:SEARCH_TOKEN}',
+  };
+  assert.deepEqual(readJsonDc(proj, 'devcontainer.json').remoteEnv, expected);
+  assert.deepEqual(res.secrets.sort(), ['API_TOKEN', 'BUILD_KEY', 'CLOUDFLARE_API_TOKEN', 'SEARCH_TOKEN']);
+  assert.match(readDc(proj, 'docker-compose.yml'), /CLOUDFLARE_API_TOKEN: \$\{MY_CF_TOKEN:-\}/);
+  regenerate(proj);
+  assert.deepEqual(readJsonDc(proj, 'devcontainer.json').remoteEnv, expected);
+
+  const before = snapshotTree(join(proj, '.devcontainer'));
+  for (const host of ['MY_CF_TOKEN', 'DEV_SETUP_GITHUB_PAT']) {
+    editManifest(proj, (m) => { m.hostEnv.API_TOKEN = host; });
+    assert.throws(() => regenerate(proj), /INV-3 violation: Secret API_TOKEN/);
+  }
+  editManifest(proj, (m) => { m.hostEnv.API_TOKEN = 'MY_HOST_API_TOKEN'; });
+  assert.deepEqual(snapshotTree(join(proj, '.devcontainer')), before);
+});
+
+test('the GitHub route follows the origin in .git/config (HTTPS or SSH), githubRepo wins, and without either no route is written', () => {
+  const route = (proj) => readJsonDc(proj, 'egress-proxy.json').injectRoutes.find((r) => r.id === 'github');
+  for (const url of [
+    GITHUB_ORIGIN,
+    'https://x-access-token:s3cret@github.com/acme/web-app',
+    'git@github.com:acme/web-app.git',
+    'ssh://git@github.com/acme/web-app.git',
+    'ssh://git@ssh.github.com:443/acme/web-app.git',
+  ]) {
+    const proj = makeProject({ '.git/config': originConfig(url) });
+    const res = firstRun(proj);
+    assert.equal(res.githubRepo, 'acme/web-app', url);
+    assert.match(route(proj).allowedPathRegex, /^\^\/acme\/web-app\(/, url);
+    assert.equal(res.warnings, undefined);
+    assert.equal(readJsonDc(proj, 'addons.json').githubRepo, undefined, 'the default is not written');
+  }
+
+  const override = makeProject({ '.git/config': originConfig(GITHUB_ORIGIN) });
+  firstRun(override, { githubRepo: 'acme/other' });
+  assert.equal(readJsonDc(override, 'addons.json').githubRepo, 'acme/other');
+  regenerate(override);
+  assert.match(route(override).allowedPathRegex, /acme\/other/);
+  firstRun(override, { githubRepo: 'acme/web-app' });
+  assert.equal(readJsonDc(override, 'addons.json').githubRepo, undefined, 'back to the detected repository: the override goes');
+
+  for (const files of [{}, { '.git/config': originConfig('git@gitlab.com:acme/web-app.git') }, { '.git/config': '[core]\n' }]) {
+    const proj = makeProject(files);
+    const res = firstRun(proj);
+    assert.equal(res.githubRepo, null);
+    assert.equal(route(proj), undefined);
+    assert.doesNotMatch(readDc(proj, 'docker-compose.yml'), /DEV_SETUP_GITHUB_PAT: \$\{|owner\/repo/);
+    assert.match(res.warnings.join(), /no GitHub route was written.*"githubRepo": "<owner>\/<repo>"/);
+  }
+});
+
+test('a .git file (worktree or submodule) is followed to its config, or reported, never misread', () => {
+  const main = makeProject({ '.git/config': originConfig(GITHUB_ORIGIN), '.git/worktrees/wt/commondir': '../..\n' });
+  const worktree = makeProject({ '.git': `gitdir: ${join(main, '.git/worktrees/wt')}\n` });
+  assert.equal(firstRun(worktree).githubRepo, 'acme/web-app');
+
+  const parent = makeProject({ '.git/config': originConfig('git@github.com:acme/parent.git'), '.git/modules/sub/config': originConfig('git@github.com:acme/sub.git'), 'sub/.git': 'gitdir: ../.git/modules/sub\n' });
+  assert.equal(firstRun(join(parent, 'sub')).githubRepo, 'acme/sub');
+
+  for (const pointer of ['gitdir: /nonexistent/gitdir\n', 'garbage\n']) {
+    const res = firstRun(makeProject({ '.git': pointer }));
+    assert.equal(res.githubRepo, null);
+    assert.match(res.warnings.join(), /\.git is a file.*githubRepo/);
+  }
+});
+
+test('kits[] entries of one Kit collapse, conflicting params are an error, and --param settles them', () => {
+  const proj = makeProject();
+  const kits = [{ name: 'playwright', preset: 'frontend', params: { version: '1.52.0' } }, { name: 'playwright' }];
+  writeManifest(proj, { toolchain: 'node', kits, addons: [] });
+  const res = firstRun(proj);
+  assert.deepEqual(res.kits, ['claude', 'codex', 'playwright']);
+  assert.deepEqual(res.params, { playwright: { version: '1.52.0' } });
+
+  editManifest(proj, (m) => { m.kits[1].params = { version: '1.53.0' }; });
+  const before = snapshotTree(join(proj, '.devcontainer'));
+  assert.throws(() => regenerate(proj), /kit "playwright": conflicting params "version"/);
+  assert.deepEqual(snapshotTree(join(proj, '.devcontainer')), before);
+  assert.deepEqual(firstRun(proj, { params: { version: '1.54.0' } }).params, { playwright: { version: '1.54.0' } });
+  assert.deepEqual(readJsonDc(proj, 'addons.json').kits.map((k) => k.params.version), ['1.54.0', '1.54.0']);
+
+  editManifest(proj, (m) => { m.kits = [{ name: 'playwright', params: { version: '1.54.0', nope: 'x' } }]; });
+  assert.throws(() => regenerate(proj), /kit "playwright" has no parameter "nope"/);
+});
+
+test('renderFromDisk renders without writing and shows stale files and changed inputs', () => {
+  const proj = makeProject({ 'package.json': JSON.stringify({ devDependencies: { '@playwright/test': '1.52.0' } }) });
+  firstRun(proj, { kits: ['playwright'] });
+  const before = snapshotTree(join(proj, '.devcontainer'));
+  const fresh = renderFromDisk(proj);
+  assert.equal(fresh.inputHash, fresh.lockedHash);
+  for (const [file, text] of Object.entries(fresh.files)) {
+    assert.equal(text, before[file.replace('.devcontainer/', '')] ?? null, file);
+  }
+
+  writeFileSync(join(proj, 'package.json'), JSON.stringify({ devDependencies: { '@playwright/test': '1.53.0' } }));
+  const stale = renderFromDisk(proj);
+  assert.notEqual(stale.inputHash, stale.lockedHash);
+  assert.match(stale.files['.devcontainer/docker-compose.yml'], /playwright:v1\.53\.0-noble/);
+  assert.deepEqual(snapshotTree(join(proj, '.devcontainer')), before);
+  regenerate(proj);
+  assert.equal(readJsonDc(proj, 'addons.lock.json').inputHash, stale.inputHash);
+});
+
+test('without a lockfile `assemble DIR` fails clearly; it takes no options; a bad lockfile or failing --replace changes nothing', async () => {
+  const proj = makeProject({ '.devcontainer/devcontainer.json': '{ "image": "x" }\n', '.devcontainer/addons.json': '{"addons":[]}\n' });
+  const before = snapshotTree(proj);
+  const res = await run(['assemble', proj], { repo: REPO, kitsDir: customKitsDir });
+  assert.equal(res.code, 1);
+  assert.match(res.doc.problems.join(), /addons\.lock\.json is missing.*assemble <toolchain>.*--image <ref>/);
+  assert.deepEqual(snapshotTree(proj), before);
+  await assert.rejects(run(['assemble', proj, '--kits', 'claude'], { repo: REPO }), /takes no options \(got --kits\)/);
+
+  assert.throws(() => firstRun(proj, { kits: ['bogus'], replace: true }), /unknown kit "bogus"/);
+  assert.deepEqual(snapshotTree(proj), before);
+
+  firstRun(proj, { kits: ['playwright'], params: { version: '1.52.0' } });
+  const lock = readJsonDc(proj, 'addons.lock.json');
+  lock.kits.playwright.sidecar.volumes = ['/var/run/docker.sock:/var/run/docker.sock'];
+  writeFileSync(join(proj, '.devcontainer/addons.lock.json'), JSON.stringify(lock));
+  const tampered = snapshotTree(proj);
+  assert.throws(() => regenerate(proj), /kits\.playwright: sidecar\.volumes must never mount docker\.sock \(INV-6\)/);
+  assert.deepEqual(snapshotTree(proj), tampered);
 });

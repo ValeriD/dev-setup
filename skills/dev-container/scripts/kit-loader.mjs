@@ -319,7 +319,7 @@ export function loadKit(repo, name, { kitsDir, allowLocalImage = false } = {}) {
 }
 
 /** Detect a parameter value from a project file (currently supports `package.json:<pkg>`). */
-function detectParamFromProject(detectFrom, projectDir) {
+export function detectParamFromProject(detectFrom, projectDir) {
   const sep = detectFrom.indexOf(':');
   if (sep <= 0) return null;
   const sourceFile = detectFrom.slice(0, sep);

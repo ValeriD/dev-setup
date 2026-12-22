@@ -1,8 +1,8 @@
 // Thin CLI router for the dev-container helper. Each subcommand returns { doc, code }
 // for the entry point to print; domain logic lives in registry.mjs, project.mjs,
 // plans.mjs, assembler.mjs, inspect.mjs, and status.mjs.
-import { existsSync, lstatSync, readdirSync, rmSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { ManifestError } from './addons/index.mjs';
 import { assembleProject } from './assembler.mjs';
@@ -45,7 +45,9 @@ const USAGE = `usage: dev-container.mjs <command> [args]
            [--egress-proxy-image REF] [--mcp-gateway-image REF] [--addon-builder-image REF]
            [--github-repo OWNER/REPO] [--pat-env-var NAME] [--gateway-url URL] [--replace]
                                                 compose Toolchain + Kits + project addons.json into .devcontainer/
+                                                and record the choices in addons.json and addons.lock.json
                                                 (--replace deletes an existing .devcontainer/ first for migrate)
+  assemble DIR                                  regenerate from addons.json and addons.lock.json; no options
   validate DIR                                  check .devcontainer/devcontainer.json and addons.json
   presets [--name NAME]                         list Presets (catalog/presets/*.json) with descriptions and problems
   plan-remove-preset DIR NAME                   which entries removing a Preset drops, and their egress (read-only)
@@ -82,7 +84,7 @@ const COMMANDS = {
   'image-digest': { positionals: 1, options: { ref: { type: 'string' } }, fn: imageDigest },
   'verify-image': { positionals: 1, options: { ref: { type: 'string' }, current: { type: 'string' } }, fn: verifyImage },
   assemble: {
-    positionals: 2,
+    positionals: [1, 2],
     options: {
       image: { type: 'string' },
       kits: { type: 'string' },
@@ -165,7 +167,8 @@ export async function run(argv, ctx) {
   } catch (err) {
     throw new UsageError(`${err.message}\n${USAGE}`);
   }
-  if (parsed.positionals.length !== cmd.positionals) throw new UsageError(`${name}: expected ${cmd.positionals} argument(s)\n${USAGE}`);
+  const counts = [cmd.positionals].flat();
+  if (!counts.includes(parsed.positionals.length)) throw new UsageError(`${name}: expected ${counts.join(' or ')} argument(s)\n${USAGE}`);
   const r = await cmd.fn(parsed.positionals, parsed.values, ctx);
   return { doc: r.doc, code: r.code ?? (r.doc.ok === false ? 1 : 0) };
 }
@@ -174,27 +177,20 @@ export async function run(argv, ctx) {
 
 const parseCsvList = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
 
-function filesUnder(dir, prefix = '') {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((d) =>
-    d.isDirectory() ? filesUnder(join(dir, d.name), join(prefix, d.name)) : [join(prefix, d.name)]);
-}
-
-function assemble([toolchain, dir], opts, { repo, kitsDir }) {
-  requireToolchain(repo, toolchain);
-  if (!opts.image) throw new UsageError('assemble: --image is required');
+function assemble(positionals, opts, { repo, kitsDir }) {
+  const [toolchain, dir] = positionals.length === 2 ? positionals : [undefined, positionals[0]];
   const params = {};
-  for (const p of opts.param ?? []) {
-    const eq = p.indexOf('=');
-    if (eq <= 0) throw new UsageError(`assemble: invalid --param ${JSON.stringify(p)} (expected KEY=VALUE)`);
-    params[p.slice(0, eq)] = p.slice(eq + 1);
-  }
-  const project = resolve(dir);
-  const devcontainerDir = join(project, '.devcontainer');
-  let replaced = [];
-  if (opts.replace && existsSync(devcontainerDir)) {
-    if (!lstatSync(devcontainerDir).isDirectory()) throw new Error(`${devcontainerDir} is not a directory; nothing was written`);
-    replaced = filesUnder(devcontainerDir).map((rel) => join('.devcontainer', rel));
-    rmSync(devcontainerDir, { recursive: true });
+  if (toolchain === undefined) {
+    const given = Object.keys(opts).map((o) => `--${o}`);
+    if (given.length) throw new UsageError(`assemble DIR takes no options (got ${given.join(', ')}); edit .devcontainer/addons.json, or name the Toolchain: assemble TOOLCHAIN DIR --image REF`);
+  } else {
+    requireToolchain(repo, toolchain);
+    if (!opts.image) throw new UsageError('assemble: --image is required');
+    for (const p of opts.param ?? []) {
+      const eq = p.indexOf('=');
+      if (eq <= 0) throw new UsageError(`assemble: invalid --param ${JSON.stringify(p)} (expected KEY=VALUE)`);
+      params[p.slice(0, eq)] = p.slice(eq + 1);
+    }
   }
   try {
     const doc = assembleProject({
@@ -203,7 +199,7 @@ function assemble([toolchain, dir], opts, { repo, kitsDir }) {
       toolchain,
       projectDir: dir,
       image: opts.image,
-      kits: opts.kits !== undefined ? parseCsvList(opts.kits) : [],
+      kits: opts.kits !== undefined ? parseCsvList(opts.kits) : undefined,
       params,
       egressProxyImage: opts['egress-proxy-image'],
       mcpGatewayImage: opts['mcp-gateway-image'],
@@ -211,12 +207,13 @@ function assemble([toolchain, dir], opts, { repo, kitsDir }) {
       githubRepo: opts['github-repo'],
       patEnvVar: opts['pat-env-var'],
       gatewayUrl: opts['gateway-url'],
+      replace: opts.replace,
       resolveImage: verifySignedImage,
     });
-    return { doc: opts.replace ? { ...doc, replaced } : doc };
+    return { doc };
   } catch (err) {
     if (err instanceof ManifestError) {
-      return { doc: { ok: false, dir: project, toolchain, problems: err.problems }, code: 1 };
+      return { doc: { ok: false, dir: resolve(dir), ...(toolchain ? { toolchain } : {}), problems: err.problems }, code: 1 };
     }
     throw err;
   }
