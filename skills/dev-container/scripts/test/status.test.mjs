@@ -217,6 +217,11 @@ test('status reports Pinned Ref ages, egress, and unset host env names without p
 });
 
 const providerEnv = (opts) => fakeInfisicalRig(join(root, `rig${n++}`), { ...opts, secretValue: SECRET_VALUE }).env;
+const providerUpEnv = (opts) => {
+  const { bin, env } = fakeInfisicalRig(join(root, `rig${n++}`), { ...opts, secretValue: SECRET_VALUE });
+  writeFileSync(join(bin, 'npx'), '#!/bin/sh\necho \'{"outcome":"success","containerId":"x"}\'\n', { mode: 0o755 });
+  return env;
+};
 
 test('env-presence prints booleans only and refuses anything but --names', () => {
   const r = h(['env-presence', '--names', 'SEARCH_TOKEN,UNSET_ONE'], { SEARCH_TOKEN: SECRET_VALUE });
@@ -274,8 +279,7 @@ test('status with an unusable Secret Provider still runs and reports set: null w
 
 test('up adds the shadow warning, by name only, for a name set on the host and by the provider', () => {
   const p = project([searchMcp], ['api.search.example.com'], { SEARCH_TOKEN: '${localEnv:SEARCH_TOKEN}' });
-  const rig = providerEnv({ set: ['SEARCH_TOKEN'] });
-  writeFileSync(join(rig.PATH.split(':')[0], 'npx'), '#!/bin/sh\necho \'{"outcome":"success","containerId":"x"}\'\n', { mode: 0o755 });
+  const rig = providerUpEnv({ set: ['SEARCH_TOKEN'] });
   const both = h(['up', p], { ...rig, SEARCH_TOKEN: SECRET_VALUE });
   assert.equal(both.code, 0, both.log);
   assert.deepEqual(both.doc.warnings, ['SEARCH_TOKEN is set on the host and overridden by infisical']);
@@ -331,8 +335,7 @@ test('a Kit Secret only egress-proxy receives is reported in env.secrets and env
   const both = h(['status', p, '--skip-image-check'], { ...providerEnv({ set: ['KIT_API_TOKEN'] }), KIT_API_TOKEN: SECRET_VALUE });
   assert.deepEqual(both.doc.env.warnings, ['KIT_API_TOKEN is set on the host and overridden by infisical']);
 
-  const rig = providerEnv({ set: ['KIT_API_TOKEN'] });
-  writeFileSync(join(rig.PATH.split(':')[0], 'npx'), '#!/bin/sh\necho \'{"outcome":"success","containerId":"x"}\'\n', { mode: 0o755 });
+  const rig = providerUpEnv({ set: ['KIT_API_TOKEN'] });
   const up = h(['up', p], { ...rig, KIT_API_TOKEN: SECRET_VALUE });
   assert.equal(up.code, 0, up.log);
   assert.deepEqual(up.doc.warnings, ['KIT_API_TOKEN is set on the host and overridden by infisical']);

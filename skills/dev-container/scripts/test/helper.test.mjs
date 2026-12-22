@@ -576,7 +576,7 @@ test('resolveBinding: path beats origin slug beats default, merged field by fiel
   const r = (projectPath, originSlug) => resolveBinding({ configText, projectPath, originSlug });
   assert.deepEqual(r('/work/app', 'acme/app').binding, { provider: 'infisical', projectId: 'by-path', env: 'dev', path: '/', domain: 'https://secrets.example.com' });
   assert.deepEqual(r('/elsewhere', 'Acme/App').binding, { provider: 'infisical', projectId: 'by-slug', env: 'staging', path: '/', domain: 'https://secrets.example.com' });
-  assert.equal(r('/work/plain', null).binding.provider, 'env');
+  assert.deepEqual(r('/work/plain', null).binding, { provider: 'env' }, 'an env project under an infisical default drops foreign fields');
   assert.match(r('/elsewhere', null).error, /needs "projectId" for \/elsewhere/, 'default alone lacks a required field');
   assert.deepEqual(resolveBinding({ configText: undefined, projectPath: '/x' }).binding, { provider: 'env' }, 'a missing file means env');
   assert.deepEqual(resolveBinding({ configText: '{"version":1}', projectPath: '/x' }).binding, { provider: 'env' });
@@ -664,10 +664,7 @@ test('without a secrets.json nothing changes: the devcontainer CLI runs unwrappe
   assert.equal(read('npx.marker').trim(), 'from-host');
 });
 
-test('an env project under an infisical default resolves to env only, with no foreign fields', async () => {
-  const { resolveBinding } = await import('../secret-provider.mjs');
-  const configText = JSON.stringify({ version: 1, default: { provider: 'infisical', projectId: 'p', env: 'dev', domain: 'https://secrets.example.com' }, projects: { '/work/plain': { provider: 'env' } } });
-  assert.deepEqual(resolveBinding({ configText, projectPath: '/work/plain' }).binding, { provider: 'env' });
+test('bind-secrets --provider env under an infisical default returns env only, with no foreign fields', () => {
   const rig = providerRig({ config: { version: 1, default: { provider: 'infisical', projectId: 'p', domain: 'https://secrets.example.com' } } });
   const p = dir();
   const r = rig.run('bind-secrets', p, '--provider', 'env');

@@ -127,7 +127,7 @@ A new `H` subcommand writes the binding (`bind-secrets DIR --provider … --proj
 
 ## 9. Testing
 
-Plug into the existing test setup; don't alter it. The feature adds no new test files, helper modules, npm scripts, tiers, env gates or containers. Every test is Tier 1 and already runs in `test:unit` or `test:skill`.
+Plug into the existing test setup; don't alter it. The feature adds no new test files, npm scripts, tiers, env gates or containers (one shared test fixture module, `tests/provider-fixtures.mjs`, was added as an approved exception in ticket 12). Every test is Tier 1 and already runs in `test:unit` or `test:skill`.
 
 | Seam | File | Pattern |
 |---|---|---|
