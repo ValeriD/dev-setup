@@ -8,7 +8,7 @@ import {
   secretDeclarers,
 } from './addons/index.mjs';
 import { renderComposeYaml, renderDevcontainerJson } from './compose-render.mjs';
-import { renderDevDockerfile } from './dockerfile-render.mjs';
+import { renderDevDockerfile, renderSidecarDockerfiles } from './dockerfile-render.mjs';
 import { DEFAULT_AGENT_KITS, mergeAssembly, resolveKitParams } from './kit-loader.mjs';
 import { inputHash } from './lockfile.mjs';
 import { PAT_ENV } from './manifests.mjs';
@@ -148,6 +148,7 @@ export function renderProject({ manifest, lock, detected }) {
     '.devcontainer/Dockerfile': renderDevDockerfile(plan),
     '.devcontainer/docker-compose.yml': renderComposeYaml(plan),
     '.devcontainer/devcontainer.json': renderDevcontainerJson(plan),
+    ...Object.fromEntries(Object.entries(renderSidecarDockerfiles(plan)).map(([name, text]) => [`.devcontainer/${name}`, text])),
   };
   return {
     ...planned,

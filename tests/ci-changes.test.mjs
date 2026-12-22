@@ -159,7 +159,7 @@ test('check-kit-image.sh builds all kits on PR without publishing them on main',
     REF: 'refs/heads/main',
     CHANGED_FILES: 'scripts/check-kit-image.sh',
   });
-  assert.deepEqual(r.images, ['kit/claude', 'kit/cloudflare', 'kit/codex']);
+  assert.deepEqual(r.images, ['kit/claude', 'kit/cloudflare', 'kit/codex', 'kit/playwright']);
   assert.deepEqual(r.publish_images, []);
   assert.deepEqual(r.publish_kits, []);
   assert.equal(r.run_smoke, 'false');
@@ -205,6 +205,7 @@ test('workflow_dispatch and missing/all-zero base treat everything as changed', 
     'kit/claude',
     'kit/cloudflare',
     'kit/codex',
+    'kit/playwright',
     'addon-builder',
   ];
   for (const env of [
@@ -214,7 +215,7 @@ test('workflow_dispatch and missing/all-zero base treat everything as changed', 
     const r = runChanges(env);
     assert.deepEqual(r.images, expectedAll);
     assert.deepEqual(r.publish_images, expectedAll);
-    assert.deepEqual(r.publish_kits, ['claude', 'cloudflare', 'codex']);
+    assert.deepEqual(r.publish_kits, ['claude', 'cloudflare', 'codex', 'playwright']);
     assert.equal(r.run_smoke, 'true');
   }
 });

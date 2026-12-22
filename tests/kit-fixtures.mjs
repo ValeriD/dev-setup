@@ -1,7 +1,7 @@
 // Test-only helper: copies real repo catalog/kits/ into a temp directory and pins
 // each Kit's `image` tag to a deterministic fixture digest so offline unit and
 // smoke tests exercise strict fail-closed assembleProject() without GHCR/cosign.
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -22,4 +22,30 @@ export function makePinnedKitsDir(repo, digest = FIXTURE_OVERLAY_DIGEST) {
     }
   }
   return dir;
+}
+
+/** Add a Service Kit with a stdio MCP server, whose `env` comes from the Kit's devEnv, to a temp Kits dir. */
+export function addMcpFixtureKit(kitsDir) {
+  mkdirSync(join(kitsDir, 'fixture-mcp'));
+  writeFileSync(
+    join(kitsDir, 'fixture-mcp/kit.json'),
+    JSON.stringify({
+      name: 'fixture-mcp',
+      type: 'service',
+      version: '1.0.0',
+      description: 'Test fixture: a sidecar with a stdio MCP server',
+      sidecar: { service: 'fixture-mcp', image: 'example.com/fixture:1.0.0' },
+      devEnv: { FIXTURE_URL: 'http://fixture-mcp:8000' },
+      addons: [
+        {
+          kind: 'mcp',
+          name: 'fixture',
+          agents: ['claude', 'codex'],
+          source: { npm: 'fixture-mcp-server', version: '1.0.0' },
+          env: ['FIXTURE_URL'],
+        },
+      ],
+    }),
+  );
+  return kitsDir;
 }

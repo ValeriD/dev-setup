@@ -1,14 +1,15 @@
-// Tier 2 scoped smoke test for Ticket 07: Reference Kits (catalog/kits/playwright + catalog/kits/cloudflare).
-// Boots ONE shared Compose stack assembled from real catalog/kits/playwright and catalog/kits/cloudflare:
-// - Verifies CLOUDFLARE_API_TOKEN=proxy-managed in dev while egress-proxy injects the real token
-//   exclusively onto the cloudflare upstream HTTPS route (stripping any dummy header from dev).
-// - Verifies zero Chromium binaries inside dev, PW_TEST_CONNECT_WS_ENDPOINT=ws://playwright:3000/,
-//   playwright sidecar isolation on internal internal-net (cap_drop: ALL, init: true, zero egress),
-//   and real WebSocket connectivity from dev to the playwright sidecar.
+// Tier 2 scoped smoke test for the reference Kits (catalog/kits/playwright + catalog/kits/cloudflare).
+// Boots ONE shared Compose stack assembled from the real Kits, through `H up`:
+// - cloudflare: dev holds CLOUDFLARE_API_TOKEN=proxy-managed while egress-proxy injects the real
+//   token exclusively onto the upstream HTTPS route.
+// - playwright: the locally built browser sidecar in dev's network namespace serves playwright-cli
+//   and unchanged @playwright/test tests from dev's localhost, has no internet route, is closed to
+//   the rest of internal-net, and survives `H up --recreate`.
 //
-// Uses local DEV_IMAGE for the mock HTTPS upstream and (unless DEV_SETUP_PLAYWRIGHT_IMAGE is set)
-// a lightweight Node WS server for the playwright sidecar so local Tier 2 runs never pull a ~2GB
-// Playwright browser image.
+// The first run pulls the ~2.5 GB official Playwright image that the sidecar is built from.
+// DEV_SETUP_SMOKE_PLAYWRIGHT_VERSION sets the project's @playwright/test version; another
+// major.minor than the Kit's also builds and tests the second server (much slower: it
+// downloads that version's browsers).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -17,6 +18,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assembleProject } from '../skills/dev-container/scripts/assembler.mjs';
+import { run as runSkill } from '../skills/dev-container/scripts/commands.mjs';
 import { makePinnedKitsDir } from './kit-fixtures.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -28,6 +30,14 @@ const DUMMY_GW_DIGEST = `ghcr.io/valerid/dev-setup/mcp-gateway@sha256:${'c'.repe
 const DEV_IMAGE = process.env.DEV_SETUP_TEST_IMAGE || 'dev-setup-node:smoke';
 const PROXY_IMAGE = process.env.DEV_SETUP_EGRESS_PROXY_IMAGE || 'dev-setup-egress-proxy:smoke';
 const PROJECT_NAME = `devsetup-refkits-${process.pid}`;
+const PW_KIT = JSON.parse(readFileSync(join(REPO, 'catalog/kits/playwright/kit.json'), 'utf8'));
+const SERVER_VERSION = PW_KIT.sidecar.build.npm.playwright;
+const PROJECT_VERSION = process.env.DEV_SETUP_SMOKE_PLAYWRIGHT_VERSION || SERVER_VERSION;
+const majorMinor = (v) => v.split('.').slice(0, 2).join('.');
+const SECOND_SERVER = majorMinor(PROJECT_VERSION) !== majorMinor(SERVER_VERSION);
+const TEST_PORT = SECOND_SERVER ? 3334 : 3333;
+const SIDECARS = SECOND_SERVER ? ['playwright', 'playwright-project'] : ['playwright'];
+const PAGE_TITLE = 'served-on-dev-localhost';
 
 function sh(cmd, args, opts = {}) {
   const r = spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 16 << 20, ...opts });
@@ -44,21 +54,63 @@ let projectDir;
 let composeFile;
 let overrideFile;
 let devId;
-let proxyId;
-let pwId;
 
-function compose(args, extraEnv = {}) {
+/** The host environment both `H up` and plain compose calls run with. */
+const HOST_ENV = {
+  COMPOSE_PROJECT_NAME: PROJECT_NAME,
+  DEV_SETUP_GITHUB_PAT: FAKE_PAT,
+  CLOUDFLARE_API_TOKEN: FAKE_CF_TOKEN,
+  GIT_AUTHOR_NAME: 'Smoke Tester',
+  GIT_AUTHOR_EMAIL: 'smoke@example.com',
+};
+
+function compose(args) {
   return sh('docker', ['compose', '-p', PROJECT_NAME, '-f', composeFile, '-f', overrideFile, ...args], {
     cwd: projectDir,
-    env: {
-      ...process.env,
-      DEV_SETUP_GITHUB_PAT: FAKE_PAT,
-      CLOUDFLARE_API_TOKEN: FAKE_CF_TOKEN,
-      GIT_AUTHOR_NAME: 'Smoke Tester',
-      GIT_AUTHOR_EMAIL: 'smoke@example.com',
-      ...extraEnv,
-    },
+    env: { ...process.env, ...HOST_ENV },
   });
+}
+
+const containerId = (service) => compose(['ps', '-q', service]).out.trim();
+const inspect = (id) => JSON.parse(must('docker', ['inspect', id]))[0];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function waitHealthy(service) {
+  let state;
+  for (let i = 0; i < 60; i++) {
+    const id = containerId(service);
+    state = id ? inspect(id).State : undefined;
+    if (state?.Health?.Status === 'healthy') return id;
+    await sleep(1000);
+  }
+  assert.fail(`${service} did not become healthy: ${JSON.stringify(state)}\n${compose(['logs', service]).out}`);
+}
+
+/** `H up`, then wait for the sidecars and start the page the browser opens, on dev's loopback only. */
+async function hostUp(flags = []) {
+  const saved = { ...process.env };
+  Object.assign(process.env, HOST_ENV);
+  let res;
+  try {
+    res = await runSkill(['up', projectDir, ...flags], { repo: REPO });
+  } finally {
+    for (const key of Object.keys(HOST_ENV)) {
+      if (key in saved) process.env[key] = saved[key];
+      else delete process.env[key];
+    }
+  }
+  assert.equal(res.doc.ok, true, JSON.stringify(res.doc));
+  devId = containerId('dev');
+  for (const service of SIDECARS) await waitHealthy(service);
+  must('docker', ['exec', '-d', devId, 'node', '/workspace/smoke/page.mjs']);
+  devOk('for i in $(seq 50); do curl -fsS --noproxy "*" http://127.0.0.1:5173/ >/dev/null 2>&1 && exit 0; sleep 0.2; done; exit 1');
+}
+
+/** Open the page with no endpoint arguments, read its title, and close the browser. */
+function cliTitle() {
+  const out = devOk("cd /workspace && playwright-cli open http://127.0.0.1:5173/ && playwright-cli eval 'document.title'");
+  devExec('cd /workspace && playwright-cli close');
+  return out;
 }
 
 function devExec(script) {
@@ -71,7 +123,7 @@ function devOk(script) {
   return r.out;
 }
 
-before(() => {
+before(async () => {
   if (!process.env.DEV_SETUP_EGRESS_PROXY_IMAGE) {
     must('docker', ['build', '-t', PROXY_IMAGE, join(REPO, 'core/egress-proxy')]);
   }
@@ -86,8 +138,35 @@ before(() => {
   mkdirSync(join(projectDir, '.vscode'), { recursive: true });
   writeFileSync(
     join(projectDir, 'package.json'),
-    JSON.stringify({ name: 'refkits-smoke', devDependencies: { '@playwright/test': '1.52.0' } }, null, 2),
+    JSON.stringify({ name: 'refkits-smoke', devDependencies: { '@playwright/test': PROJECT_VERSION } }, null, 2),
   );
+
+  // A page server, and an ordinary @playwright/test test with no mention of the sidecar.
+  const smokeDir = join(projectDir, 'smoke');
+  mkdirSync(smokeDir);
+  writeFileSync(
+    join(smokeDir, 'page.mjs'),
+    `import http from 'node:http';
+http.createServer((_req, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<title>${PAGE_TITLE}</title>'); })
+  .listen(5173, '127.0.0.1');
+`,
+  );
+  writeFileSync(join(smokeDir, 'playwright.config.mjs'), "export default { testDir: '.', reporter: 'line', outputDir: '/tmp/pw-results' };\n");
+  writeFileSync(
+    join(smokeDir, 'page.spec.mjs'),
+    `import { test, expect } from '@playwright/test';
+test('a page on localhost', async ({ page }) => {
+  await page.goto('http://127.0.0.1:5173/');
+  await expect(page).toHaveTitle('${PAGE_TITLE}');
+});
+`,
+  );
+  // The project's own dependencies, installed as this host user so cleanup can remove them.
+  must('docker', [
+    'run', '--rm', '--user', `${process.getuid()}:${process.getgid()}`, '-e', 'HOME=/tmp',
+    '-v', `${projectDir}:/workspace`, DEV_IMAGE,
+    'npm', 'install', '--no-save', '--no-package-lock', '--no-audit', '--no-fund', `@playwright/test@${PROJECT_VERSION}`,
+  ]);
 
   // Generate a temporary self-signed CA + leaf cert for mock-cf.test so egress-proxy validates real TLS.
   const certsDir = join(projectDir, '.smoke-certs');
@@ -130,23 +209,7 @@ srv.listen(8443, '0.0.0.0', () => console.log('mock-cf ready'));
 `,
   );
 
-  // Lightweight RFC 6455 WebSocket echo server standing in for mcr.microsoft.com/playwright unless overridden.
-  const mockPwScript = join(certsDir, 'mock-pw-ws.mjs');
-  writeFileSync(
-    mockPwScript,
-    `import http from 'node:http';
-import crypto from 'node:crypto';
-const srv = http.createServer((_req, res) => { res.writeHead(200); res.end('ok'); });
-srv.on('upgrade', (req, socket) => {
-  const key = req.headers['sec-websocket-key'];
-  const accept = crypto.createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
-  socket.write('HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Accept: ' + accept + '\\r\\n\\r\\n');
-  socket.end();
-});
-srv.listen(3000, '0.0.0.0', () => console.log('mock-pw-ws ready'));
-`,
-  );
-  must('chmod', ['a+r', mockCfScript, mockPwScript]);
+  must('chmod', ['a+r', mockCfScript]);
 
   // Assemble the real .devcontainer/ using catalog/kits/playwright and catalog/kits/cloudflare.
   const DUMMY_BUILDER_DIGEST = `ghcr.io/valerid/dev-setup/addon-builder@sha256:${'d'.repeat(64)}`;
@@ -165,6 +228,7 @@ srv.listen(3000, '0.0.0.0', () => console.log('mock-pw-ws ready'));
       kits: ['playwright', 'cloudflare'],
     });
     assert.equal(assembled.ok, true);
+    assert.deepEqual(assembled.sidecars, SIDECARS);
 
     // Redirect the assembled cloudflare injectRoute upstream to our local TLS mock-cf.test:8443.
     const proxyCfgPath = join(projectDir, '.devcontainer/egress-proxy.json');
@@ -179,14 +243,17 @@ srv.listen(3000, '0.0.0.0', () => console.log('mock-pw-ws ready'));
     const claudeKitImg = process.env.DEV_SETUP_CLAUDE_KIT_IMAGE || 'dev-setup-kit-claude:smoke';
     const codexKitImg = process.env.DEV_SETUP_CODEX_KIT_IMAGE || 'dev-setup-kit-codex:smoke';
     const cfKitImg = process.env.DEV_SETUP_CF_KIT_IMAGE || 'dev-setup-kit-cloudflare:smoke';
+    const pwKitImg = process.env.DEV_SETUP_PLAYWRIGHT_KIT_IMAGE || 'dev-setup-kit-playwright:smoke';
     if (!process.env.DEV_SETUP_EXT_BUILDER_IMAGE) must('docker', ['build', '-t', extBuilderImg, '-f', join(REPO, 'core/addon-builder/Dockerfile'), REPO]);
     if (!process.env.DEV_SETUP_CLAUDE_KIT_IMAGE) must('docker', ['build', '-t', claudeKitImg, join(REPO, 'catalog/kits/claude')]);
     if (!process.env.DEV_SETUP_CODEX_KIT_IMAGE) must('docker', ['build', '-t', codexKitImg, join(REPO, 'catalog/kits/codex')]);
     if (!process.env.DEV_SETUP_CF_KIT_IMAGE) must('docker', ['build', '-t', cfKitImg, join(REPO, 'catalog/kits/cloudflare')]);
+    if (!process.env.DEV_SETUP_PLAYWRIGHT_KIT_IMAGE) must('docker', ['build', '-t', pwKitImg, join(REPO, 'catalog/kits/playwright')]);
 
     const claudeOverlay = JSON.parse(readFileSync(join(pinnedKits, 'claude/kit.json'), 'utf8')).image;
     const codexOverlay = JSON.parse(readFileSync(join(pinnedKits, 'codex/kit.json'), 'utf8')).image;
     const cfOverlay = JSON.parse(readFileSync(join(pinnedKits, 'cloudflare/kit.json'), 'utf8')).image;
+    const pwOverlay = JSON.parse(readFileSync(join(pinnedKits, 'playwright/kit.json'), 'utf8')).image;
     const dfPath = join(projectDir, '.devcontainer/Dockerfile');
     writeFileSync(
       dfPath,
@@ -195,7 +262,8 @@ srv.listen(3000, '0.0.0.0', () => console.log('mock-pw-ws ready'));
         .replaceAll(DUMMY_BUILDER_DIGEST, extBuilderImg)
         .replaceAll(claudeOverlay, claudeKitImg)
         .replaceAll(codexOverlay, codexKitImg)
-        .replaceAll(cfOverlay, cfKitImg),
+        .replaceAll(cfOverlay, cfKitImg)
+        .replaceAll(pwOverlay, pwKitImg),
     );
   } finally {
     rmSync(pinnedKits, { recursive: true, force: true });
@@ -207,15 +275,6 @@ srv.listen(3000, '0.0.0.0', () => console.log('mock-pw-ws ready'));
     .replaceAll(DUMMY_PROXY_DIGEST, PROXY_IMAGE)
     .replaceAll(DUMMY_GW_DIGEST, DEV_IMAGE);
   writeFileSync(composeFile, composeText);
-
-  const playwrightOverride = process.env.DEV_SETUP_PLAYWRIGHT_IMAGE
-    ? `  playwright:
-    image: ${process.env.DEV_SETUP_PLAYWRIGHT_IMAGE}`
-    : `  playwright:
-    image: ${DEV_IMAGE}
-    command: ["node", "/certs/mock-pw-ws.mjs"]
-    volumes:
-      - ../.smoke-certs:/certs:ro`;
 
   overrideFile = join(projectDir, '.devcontainer/docker-compose.smoke.yml');
   writeFileSync(
@@ -238,26 +297,24 @@ srv.listen(3000, '0.0.0.0', () => console.log('mock-pw-ws ready'));
       - ../.smoke-certs/ca.crt:/etc/ssl/certs/ca-certificates.crt:ro
   mcp-gateway:
     command: ["sleep", "infinity"]
-${playwrightOverride}
 `,
   );
+  const dcJsonPath = join(projectDir, '.devcontainer/devcontainer.json');
+  const dcJson = JSON.parse(readFileSync(dcJsonPath, 'utf8'));
+  dcJson.dockerComposeFile = ['docker-compose.yml', 'docker-compose.smoke.yml'];
+  writeFileSync(dcJsonPath, `${JSON.stringify(dcJson, null, 2)}\n`);
 
-  const up = compose(['up', '-d', '--build', '--wait', 'mock-cf', 'egress-proxy', 'playwright', 'dev']);
-  if (up.code !== 0) {
-    const logs = compose(['logs']);
-    assert.equal(up.code, 0, `compose up failed\nstdout: ${up.out}\nstderr: ${up.err}\nlogs:\n${logs.out}${logs.err}`);
-  }
-
-  devId = compose(['ps', '-q', 'dev']).out.trim();
-  proxyId = compose(['ps', '-q', 'egress-proxy']).out.trim();
-  pwId = compose(['ps', '-q', 'playwright']).out.trim();
-  assert.ok(devId && proxyId && pwId, 'dev, egress-proxy, and playwright containers must be running');
+  await hostUp();
 });
 
 after(() => {
   if (composeFile && overrideFile) {
-    compose(['down', '-v', '--remove-orphans']);
+    // --rmi local: only the images this project's compose built (dev and the sidecars).
+    compose(['down', '-v', '--remove-orphans', '--rmi', 'local']);
   }
+  // Images an earlier build of this run left untagged (dev is rebuilt by --recreate).
+  const leftovers = sh('docker', ['images', '-q', '--filter', `label=com.docker.compose.project=${PROJECT_NAME}`]).out.split('\n').filter(Boolean);
+  if (leftovers.length > 0) sh('docker', ['rmi', ...new Set(leftovers)]);
   if (projectDir) {
     rmSync(projectDir, { recursive: true, force: true });
   }
@@ -281,27 +338,69 @@ test('catalog/kits/cloudflare: dev sees CLOUDFLARE_API_TOKEN=proxy-managed, wran
   assert.equal(parsed.authorization, `Bearer ${FAKE_CF_TOKEN}`);
 });
 
-test('catalog/kits/playwright: zero Chromium in dev, PW_TEST_CONNECT_WS_ENDPOINT set, playwright sidecar isolated on internal-net and reachable over WS', () => {
-  const devEnv = devOk('env');
-  assert.match(devEnv, /^PW_TEST_CONNECT_WS_ENDPOINT=ws:\/\/playwright:3000\/$/m);
+test('catalog/kits/playwright: the sidecars share dev\'s namespace, run unprivileged, and download nothing at start', () => {
+  const dev = inspect(devId);
+  for (const service of SIDECARS) {
+    const id = containerId(service);
+    const sidecar = inspect(id);
+    assert.equal(sidecar.HostConfig.NetworkMode, `container:${devId}`, service);
+    assert.deepEqual(sidecar.HostConfig.CapDrop, ['ALL'], service);
+    assert.ok(sidecar.HostConfig.SecurityOpt?.includes('no-new-privileges:true'), service);
+    assert.notEqual(must('docker', ['exec', id, 'id', '-u']).trim(), '0', service);
+    assert.match(must('docker', ['exec', id, 'cat', '/proc/1/status']), /^CapEff:\s+0+$/m, service);
+  }
+  const nets = Object.keys(dev.NetworkSettings.Networks);
+  assert.equal(nets.length, 1);
+  assert.equal(JSON.parse(must('docker', ['network', 'inspect', nets[0]]))[0].Internal, true, 'INV-1');
 
-  // Zero Chromium binaries in dev
   const hasBrowser = devExec('command -v chromium || command -v chromium-browser || command -v google-chrome || test -d /ms-playwright');
-  assert.notEqual(hasBrowser.code, 0, 'dev container must contain zero Chromium binaries or /ms-playwright');
+  assert.notEqual(hasBrowser.code, 0, 'dev must contain no browser');
+});
 
-  // Inspect playwright sidecar hardening (INV-1, cap_drop: ALL, init: true, no-new-privileges)
-  const pwInspect = JSON.parse(must('docker', ['inspect', pwId]))[0];
-  const pwNets = Object.keys(pwInspect.NetworkSettings.Networks);
-  assert.equal(pwNets.length, 1, `playwright sidecar must sit on exactly 1 network, got ${pwNets}`);
-  const netInspect = JSON.parse(must('docker', ['network', 'inspect', pwNets[0]]))[0];
-  assert.equal(netInspect.Internal, true, 'playwright sidecar network must be internal: true (INV-1)');
-  assert.deepEqual(pwInspect.HostConfig.CapDrop, ['ALL']);
-  assert.equal(pwInspect.HostConfig.Init, true);
-  assert.ok(pwInspect.HostConfig.SecurityOpt?.includes('no-new-privileges:true'));
+test('catalog/kits/playwright: playwright-cli opens a page bound to 127.0.0.1 in dev', () => {
+  const env = devOk('env');
+  assert.match(env, new RegExp(`^PW_TEST_CONNECT_WS_ENDPOINT=ws://127\\.0\\.0\\.1:${TEST_PORT}/$`, 'm'));
+  assert.doesNotMatch(env, /^NO_PROXY=.*playwright/m);
+  assert.notEqual(devOk('id -u').trim(), '0');
+  assert.match(cliTitle(), new RegExp(PAGE_TITLE));
+});
 
-  // Real WebSocket handshake from dev to ws://playwright:3000/ over internal-net
-  const wsStatus = devOk(
-    `node -e "const net=require('net');const s=net.connect(3000,'playwright',()=>{s.write('GET / HTTP/1.1\\r\\nHost: playwright:3000\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\\r\\nSec-WebSocket-Version: 13\\r\\n\\r\\n');});let d='';s.on('data',c=>{d+=c;if(d.includes('\\r\\n\\r\\n')){process.stdout.write(d.split('\\r\\n')[0]);s.end();}});s.on('error',e=>{console.error(e);process.exit(1);});"`,
-  );
-  assert.match(wsStatus, /^HTTP\/1\.1 101 Switching Protocols/, `expected WS 101 handshake, got: ${wsStatus}`);
+test('catalog/kits/playwright: an unchanged @playwright/test test passes against the sidecar', () => {
+  for (const browser of ['chromium', 'firefox', 'webkit']) {
+    const out = devOk(`cd /workspace && ./node_modules/.bin/playwright test --config=smoke/playwright.config.mjs --browser=${browser}`);
+    assert.match(out, /1 passed/, browser);
+  }
+});
+
+test('catalog/kits/playwright: the browser has no internet route', () => {
+  devOk('cd /workspace && playwright-cli open http://127.0.0.1:5173/');
+  try {
+    for (const url of ['https://example.com/', 'https://1.1.1.1/']) {
+      const r = devExec(`cd /workspace && timeout 90 playwright-cli goto ${url}`);
+      assert.match(r.out + r.err, /net::ERR_|Timeout .*exceeded/, `${url} must fail to load: ${r.out}${r.err}`);
+    }
+  } finally {
+    devExec('cd /workspace && playwright-cli close');
+  }
+});
+
+test('catalog/kits/playwright: nothing else on internal-net can connect to the browser server', () => {
+  const [network] = Object.keys(inspect(devId).NetworkSettings.Networks);
+  const address = inspect(devId).NetworkSettings.Networks[network].IPAddress;
+  for (const port of SECOND_SERVER ? [3333, 3334] : [3333]) {
+    const probe = `require('net').connect(${port},'${address}').on('connect',()=>{console.log('CONNECTED');process.exit(0)}).on('error',(e)=>{console.log(e.code);process.exit(0)})`;
+    const out = must('docker', ['run', '--rm', '--network', network, DEV_IMAGE, 'node', '-e', probe]);
+    assert.equal(out.trim(), 'ECONNREFUSED', `port ${port}`);
+  }
+});
+
+// Last: it replaces dev, which is what would strand a sidecar in the old namespace.
+test('catalog/kits/playwright: the browser still works after H up --recreate', async () => {
+  const before = devId;
+  await hostUp(['--recreate']);
+  assert.notEqual(devId, before, 'dev must have been recreated');
+  for (const service of SIDECARS) {
+    assert.equal(inspect(containerId(service)).HostConfig.NetworkMode, `container:${devId}`, service);
+  }
+  assert.match(cliTitle(), new RegExp(PAGE_TITLE));
 });

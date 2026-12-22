@@ -22,7 +22,8 @@ test('regex managers match Dockerfile ARG pins across variants, Agent Kit overla
   assert.ok(patternMatches(pnpmMgr, 'core/mcp-gateway/Dockerfile'), 'pnpm manager should cover core/mcp-gateway/Dockerfile');
   assert.ok(patternMatches(pnpmMgr, 'catalog/kits/cloudflare/Dockerfile'), 'pnpm manager should cover catalog/kits/cloudflare/Dockerfile');
   assert.ok(patternMatches(pnpmMgr, 'core/addon-builder/Dockerfile'), 'pnpm manager should cover core/addon-builder/Dockerfile');
-  for (const file of ['catalog/toolchains/node/Dockerfile', 'core/mcp-gateway/Dockerfile', 'catalog/kits/cloudflare/Dockerfile', 'core/addon-builder/Dockerfile']) {
+  assert.ok(patternMatches(pnpmMgr, 'catalog/kits/playwright/Dockerfile'), 'pnpm manager should cover catalog/kits/playwright/Dockerfile');
+  for (const file of ['catalog/toolchains/node/Dockerfile', 'core/mcp-gateway/Dockerfile', 'catalog/kits/cloudflare/Dockerfile', 'catalog/kits/playwright/Dockerfile', 'core/addon-builder/Dockerfile']) {
     const content = read(file);
     const [hit] = run(pnpmMgr, content);
     assert.ok(hit, file);
@@ -34,6 +35,7 @@ test('regex managers match Dockerfile ARG pins across variants, Agent Kit overla
     ['@anthropic-ai/claude-code', 'claude'],
     ['@openai/codex', 'codex'],
     ['wrangler', 'cloudflare'],
+    ['@playwright/cli', 'playwright'],
   ]) {
     const kitDockerfile = `catalog/kits/${kitName}/Dockerfile`;
     const kitJson = `catalog/kits/${kitName}/kit.json`;
@@ -153,6 +155,7 @@ test('ADR-0001 pnpm 7-day supply-chain policy stays in parity across all Dockerf
     'catalog/toolchains/node/Dockerfile',
     'core/mcp-gateway/Dockerfile',
     'catalog/kits/cloudflare/Dockerfile',
+    'catalog/kits/playwright/Dockerfile',
     'core/addon-builder/Dockerfile',
   ]) {
     const text = read(file);
@@ -168,4 +171,26 @@ test('ADR-0001 pnpm 7-day supply-chain policy stays in parity across all Dockerf
       `catalog/toolchains/node/devcontainer.json is missing ADR-0001 policy "${k}": "${v}"`,
     );
   }
+});
+
+test('the Playwright Kit pins are all tracked, and proposed as one group', () => {
+  const file = 'catalog/kits/playwright/kit.json';
+  const text = read(file);
+  const kit = JSON.parse(text);
+  const managed = (dep) => config.customManagers
+    .filter((m) => m.depNameTemplate === dep && patternMatches(m, file))
+    .flatMap((m) => run(m, text));
+  const server = kit.sidecar.build.npm.playwright;
+  assert.deepEqual(managed('playwright').map((g) => g.currentValue), [server, server, server]);
+
+  const base = config.customManagers.find((m) => m.datasourceTemplate === 'docker' && patternMatches(m, file));
+  const hits = run(base, text);
+  assert.equal(hits.length, 2);
+  assert.equal(`${hits[0].depName}:${hits[0].currentValue}@${hits[0].currentDigest}`, kit.sidecar.build.base);
+
+  const sidecarPnpm = config.customManagers.find((m) => patternMatches(m, 'skills/dev-container/scripts/dockerfile-render.mjs'));
+  assert.equal(run(sidecarPnpm, read('skills/dev-container/scripts/dockerfile-render.mjs')).length, 1);
+
+  const group = config.packageRules.find((r) => r.groupName === 'playwright kit');
+  assert.deepEqual(group.matchPackageNames, ['@playwright/cli', 'playwright', 'mcr.microsoft.com/playwright']);
 });

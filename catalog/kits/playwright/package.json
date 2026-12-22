@@ -1,0 +1,8 @@
+{
+  "name": "dev-setup-kit-playwright",
+  "version": "0.0.0",
+  "private": true,
+  "dependencies": {
+    "@playwright/cli": "0.1.18"
+  }
+}

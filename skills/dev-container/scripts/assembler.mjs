@@ -15,7 +15,7 @@ import {
   writeAtomic,
 } from './addons/index.mjs';
 import { renderComposeYaml, renderDevcontainerJson } from './compose-render.mjs';
-import { renderDevDockerfile } from './dockerfile-render.mjs';
+import { renderDevDockerfile, renderSidecarDockerfiles, SIDECAR_DOCKERFILE_RE } from './dockerfile-render.mjs';
 import { detectGithubRepo } from './git-origin.mjs';
 import {
   DEFAULT_AGENT_KITS,
@@ -45,6 +45,7 @@ export {
   renderComposeYaml,
   renderDevDockerfile,
   renderDevcontainerJson,
+  renderSidecarDockerfiles,
   renderProject,
   resolveKitParams,
   validateKit,
@@ -130,6 +131,15 @@ function differingFiles(project, files) {
   });
 }
 
+/** Sidecar Dockerfiles on disk that no selected Kit generates any more, as `{ path: null }`. */
+function staleSidecarFiles(project, files) {
+  const dir = join(project, '.devcontainer');
+  if (!existsSync(dir)) return {};
+  return Object.fromEntries(readdirSync(dir)
+    .filter((name) => SIDECAR_DOCKERFILE_RE.test(name) && !(`.devcontainer/${name}` in files))
+    .map((name) => [`.devcontainer/${name}`, null]));
+}
+
 /**
  * What the project's files on disk would be regenerated to, without writing anything or
  * resolving any image. Throws a ManifestError when the project has no lockfile or manifest,
@@ -145,7 +155,8 @@ export function renderFromDisk(projectDir) {
   if (!manifest) throw new ManifestError([`${join(project, MANIFEST_FILE)} is missing`]);
   const detected = detectInputs({ projectDir: project, manifest, lock });
   const rendered = renderProject({ manifest, lock, detected });
-  return { ...rendered, lockedHash: lock.inputHash, differing: differingFiles(project, rendered.files) };
+  const files = { ...rendered.files, ...staleSidecarFiles(project, rendered.files) };
+  return { ...rendered, files, lockedHash: lock.inputHash, differing: differingFiles(project, files) };
 }
 
 /** `--kits`: exactly these Kits, keeping the existing entries (tags, params) of those that stay. */
@@ -313,7 +324,7 @@ export function assembleProject({
     ? readFileSync(manifestPath, 'utf8')
     : `${JSON.stringify(manifest, null, 2)}\n`;
   // The lockfile last: an interrupted run leaves the old input hash, so the next `up` regenerates.
-  const written = { [MANIFEST_FILE]: manifestText, ...rendered.files, [LOCK_FILE]: serializeLock(lock) };
+  const written = { [MANIFEST_FILE]: manifestText, ...rendered.files, ...staleSidecarFiles(project, rendered.files), [LOCK_FILE]: serializeLock(lock) };
   const changed = differingFiles(project, written).map((d) => d.file);
 
   let replaced = [];
