@@ -1,5 +1,6 @@
 // Reading and checking Extension Manifests and Presets, shared by the helper's
 // subcommands. Read-only: nothing here writes a file.
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse as parseJsonc, printParseErrorCode } from 'jsonc-parser';
@@ -162,19 +163,54 @@ export function readComposeServiceEnv(file, service) {
   return Object.keys(env).length ? env : null;
 }
 
-/** The host variable a compose service's `environment` passes for `name` (e.g. `${VAR:-}`), or null. */
-export function composeEnvName(project, service, name) {
+/**
+ * The one reader of a project's compose service environments: null when there is no readable
+ * devcontainer.json or no compose file on disk, else `service => { NAME: expression }` with the
+ * files merged in order, so the last file wins (Docker Compose semantics).
+ */
+function composeEnvReader(project) {
   const dcFile = join(project, '.devcontainer/devcontainer.json');
   if (!existsSync(dcFile)) return null;
   const { value, errors } = readJsonc(dcFile);
   if (errors.length) return null;
-  for (const rel of composeFiles(value)) {
-    const env = readComposeServiceEnv(join(project, '.devcontainer', rel), service);
-    const val = env?.[name];
+  const files = composeFiles(value).map((rel) => join(project, '.devcontainer', rel)).filter((f) => existsSync(f));
+  if (!files.length) return null;
+  return (service) => files.reduce((acc, f) => ({ ...acc, ...readComposeServiceEnv(f, service) }), {});
+}
+
+/** `services.<service>.environment` of the project's compose files, merged: { NAME: expression }. */
+const composeServiceEnv = (project, service) => composeEnvReader(project)?.(service) ?? {};
+
+/** The host variable a compose service's `environment` passes for `name` (e.g. `${VAR:-}`), or null. */
+export function composeEnvName(project, service, name) {
+  const val = composeServiceEnv(project, service)[name];
+  return (typeof val === 'string' && val.match(COMPOSE_ENV_REF)?.[1]) || null;
+}
+
+/** Every `NAME: ${HOST:-}` line of a compose service's `environment`, as { name, hostEnv }. */
+export function composeEnvPassed(project, service) {
+  return Object.entries(composeServiceEnv(project, service)).flatMap(([name, val]) => {
     const ref = typeof val === 'string' ? val.match(COMPOSE_ENV_REF) : null;
-    if (ref) return ref[1];
-  }
-  return null;
+    return ref ? [{ name, hostEnv: ref[1] }] : [];
+  });
+}
+
+/** The compose label the `dev` service carries: a hash of the env expressions it and `egress-proxy` were created from. */
+export const ENV_EXPRESSIONS_LABEL = 'dev-setups.env-expressions';
+
+/**
+ * Hash of the `${NAME:-}` expressions (never values) of the `dev` and `egress-proxy` environments:
+ * the record `status` compares to see that a compose environment changed since creation.
+ */
+export function envExpressionsHash(dev, proxy) {
+  const only = (env) => Object.fromEntries(Object.entries(env ?? {}).filter(([, v]) => typeof v === 'string' && v.includes('${')));
+  return createHash('sha256').update(canon({ dev: only(dev), 'egress-proxy': only(proxy) })).digest('hex');
+}
+
+/** The same hash read back from the project's compose files, or null when there is no compose file to read. */
+export function composeEnvExpressionsHash(project) {
+  const read = composeEnvReader(project);
+  return read ? envExpressionsHash(read('dev'), read('egress-proxy')) : null;
 }
 
 /** A project's devcontainer.json `remoteEnv` object, or null when it is missing or unreadable. */

@@ -46,6 +46,8 @@ Then tell the user, with the `hostEnv` from `validate` filled in for `NAME` (it 
 
 > Export `NAME` on the host before the container starts, e.g. in your shell profile: `export NAME=<your value>`. VS Code and `devcontainer up` read it from the environment they were started from. The value stays on your machine; only the reference is in the repository. While it is unset, the container start prints a warning naming it (and the MCP server that needs it, or "container-wide").
 
+When the project is bound to a Secret Provider (`H status <dir> --skip-image-check` shows an `env.provider.name` other than `env`), tell the user instead to add `NAME` in the secret manager, in the project and environment bound, and to apply it with `H up <dir> --recreate`: see [secret-providers.md](secret-providers.md).
+
 ## Remove a secret
 
 Only a container-wide secret, a name in the top-level `secrets` of `.devcontainer/addons.json`, is removed this way. A secret an MCP server declares goes when that server is removed ([addons.md](addons.md)). Only names pass through you, as in **Add a secret**.
@@ -62,6 +64,6 @@ Then, when the `remoteEnv` line was deleted, tell the user they can unset `unset
 
 ## Finish
 
-Egress and `remoteEnv` take effect when the container is created. Ask once, after all the user's changes: "Recreate the dev container now to apply them? Recreating ends any agent sessions running inside." On yes, run `H up <dir> --recreate`. On no, say the changes apply at the next recreate (VS Code "Rebuild Container").
+Egress and `remoteEnv` take effect when the container is created. Ask once, after all the user's changes: "Recreate the dev container now to apply them? Recreating ends any agent sessions running inside." On yes, run `H up <dir> --recreate`. On no, say the changes apply at the next recreate (VS Code "Rebuild Container", or `H up <dir> --recreate` with a Secret Provider, whose values a VS Code rebuild does not get).
 
 Print the changed files (uncommitted, for the user to review and commit), the domains allowed or disallowed, the secret names added with the server that needs each (or "container-wide") or removed, the host variables still to export or now free to unset, and whether the container was recreated.

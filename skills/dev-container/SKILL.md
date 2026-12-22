@@ -5,7 +5,7 @@ description: Wire a project to a hardened dev-setups Dev Container from the host
 
 # dev-container
 
-You run on the host and change a **Consuming Project**'s `.devcontainer/` so it develops inside a published **Toolchain** with composable **Kits** and **Agent Add-ons**. Speak in the `CONTEXT.md` terms of the dev-setups repository: Dev Container, Toolchain, Kit, Kit Image, Agent Add-on, Add-on Manifest, Add-on Layer, Add-on Builder, Preset, Pinned Ref, Egress Allowlist, Egress Proxy, Secret, Environment Variable, Protected Paths, Consuming Project.
+You run on the host and change a **Consuming Project**'s `.devcontainer/` so it develops inside a published **Toolchain** with composable **Kits** and **Agent Add-ons**. Speak in the `CONTEXT.md` terms of the dev-setups repository: Dev Container, Toolchain, Kit, Kit Image, Agent Add-on, Add-on Manifest, Add-on Layer, Add-on Builder, Preset, Pinned Ref, Egress Allowlist, Egress Proxy, Secret, Secret Provider, Environment Variable, Protected Paths, Consuming Project.
 
 ## The helper
 
@@ -22,7 +22,7 @@ Run `H check` first, every time:
 These hold in every operation:
 
 - **The user commits.** Leave every change uncommitted and end with a summary of the changed files. Never run `git commit`, `git push` or anything that creates commits.
-- **Confirm before anything outside the project folder or hard to undo.** Each confirmation is one explicit question, asked once: creating a GitHub repository (always `--private`), writing the host VS Code settings, starting or recreating the container (warn that sessions running in it will end).
+- **Confirm before anything outside the project folder or hard to undo.** Each confirmation is one explicit question, asked once: creating a GitHub repository (always `--private`), writing the host VS Code settings, writing the Secret Provider binding in the host's `secrets.json`, starting or recreating the container (warn that sessions running in it will end).
 - **The project's `docs/agents/` and `.scratch/` belong to `/setup-matt-pocock-skills`.** Leave them as they are. That skill is user-invoked; remind the user to run it, never run it yourself.
 - **Secret values stay with the user.** Only names of host environment variables pass through you: never ask for, read or write a value.
 - **Image digests come from `H verify-image`.** Write a digest to a project only when `verify-image` returned `verified: true` for it. A failed verification is reported and ends the operation with nothing written.

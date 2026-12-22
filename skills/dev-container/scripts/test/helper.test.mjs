@@ -4,11 +4,12 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makePinnedKitsDir } from '../../../../tests/kit-fixtures.mjs';
+import { fakeInfisicalRig } from '../../../../tests/provider-fixtures.mjs';
 
 const SCRIPTS = dirname(dirname(fileURLToPath(import.meta.url)));
 const SKILL = dirname(SCRIPTS);
@@ -308,8 +309,8 @@ test('validate rejects a skill name declared twice, e.g. by two adopted Presets'
 function addRemoteEnv(p, lines) {
   const file = join(p, '.devcontainer/devcontainer.json');
   const text = readFileSync(file, 'utf8');
-  assert.match(text, /"remoteEnv": \{\n/);
-  writeFileSync(file, text.replace('"remoteEnv": {\n', `"remoteEnv": {\n${lines.map((l) => `    ${l},\n`).join('')}`));
+  assert.match(text, /"remoteEnv": \{\}/, 'rendered remoteEnv is empty: git identity is in compose');
+  writeFileSync(file, text.replace('"remoteEnv": {}', `"remoteEnv": {\n${lines.map((l) => `    ${l}`).join(',\n')}\n  }`));
   return readFileSync(file, 'utf8');
 }
 const stdioMcp = (name, env) => ({ kind: 'mcp', agents: ['claude', 'codex'], name, source: { npm: `@acme/${name}`, version: '1.2.3' }, env });
@@ -327,7 +328,7 @@ test('a domain allowed in the project manifest is reported by validate; a URL is
 test('validate passes a named secret with a ${localEnv:} remoteEnv entry and preserves existing remoteEnv keys', () => {
   const p = project([stdioMcp('search', ['FOO']), { ...remoteMcp('docs', 'docs.example.com'), bearerTokenEnv: 'DOCS_TOKEN' }]);
   const text = addRemoteEnv(p, ['"FOO": "${localEnv:FOO}"', '"DOCS_TOKEN": "${localEnv:MY_DOCS_TOKEN}"']);
-  assert.match(text, /"GIT_AUTHOR_NAME": "\$\{localEnv:GIT_AUTHOR_NAME\}"/);
+  assert.doesNotMatch(text, /GIT_AUTHOR_NAME/, 'git identity is no longer a remoteEnv line');
   const r = h(['validate', p]);
   assert.equal(r.code, 0, r.out);
   assert.deepEqual(r.doc.secrets, [
@@ -478,7 +479,7 @@ test('the helper only spawns fixed programs, never commits, and inspect never ru
   for (const f of readdirSync(SCRIPTS).filter((x) => x.endsWith('.mjs'))) {
     const src = readFileSync(join(SCRIPTS, f), 'utf8');
     for (const m of src.matchAll(/\bspawn(?:Sync)?\(\s*([^,]+),/g)) {
-      assert.match(m[1], /^'(git|docker|npx|npm)'$/, `${f}: spawn of ${m[1]}`);
+      assert.match(m[1], /^'(git|docker|npx|npm|infisical)'$/, `${f}: spawn of ${m[1]}`);
     }
     assert.doesNotMatch(src, /\bexec(File)?(Sync)?\(|\bfork\(/, `${f} spawns only fixed programs through spawnSync`);
     assert.doesNotMatch(src, /\bcommit\b/, `${f} must not run git commit, directly or through sh -c`);
@@ -557,4 +558,190 @@ test('imageChanges lists Agent version changes and only the commits that touch t
   assert.equal(unknown.log, null);
   assert.match(unknown.logNote, /not in the dev-setups checkout.*fetch/);
   assert.equal(unknown.versions.length, 3, 'an unlabelled image shows every version as new');
+});
+
+// ---------- Secret Provider (ADR-0010) ----------
+
+test('resolveBinding: path beats origin slug beats default, merged field by field', async () => {
+  const { resolveBinding } = await import('../secret-provider.mjs');
+  const configText = JSON.stringify({
+    version: 1,
+    default: { provider: 'infisical', env: 'dev', domain: 'https://secrets.example.com' },
+    projects: {
+      'acme/app': { projectId: 'by-slug', env: 'staging' },
+      '/work/app': { projectId: 'by-path' },
+      '/work/plain': { provider: 'env' },
+    },
+  });
+  const r = (projectPath, originSlug) => resolveBinding({ configText, projectPath, originSlug });
+  assert.deepEqual(r('/work/app', 'acme/app').binding, { provider: 'infisical', projectId: 'by-path', env: 'dev', path: '/', domain: 'https://secrets.example.com' });
+  assert.deepEqual(r('/elsewhere', 'Acme/App').binding, { provider: 'infisical', projectId: 'by-slug', env: 'staging', path: '/', domain: 'https://secrets.example.com' });
+  assert.deepEqual(r('/work/plain', null).binding, { provider: 'env' }, 'an env project under an infisical default drops foreign fields');
+  assert.match(r('/elsewhere', null).error, /needs "projectId" for \/elsewhere/, 'default alone lacks a required field');
+  assert.deepEqual(resolveBinding({ configText: undefined, projectPath: '/x' }).binding, { provider: 'env' }, 'a missing file means env');
+  assert.deepEqual(resolveBinding({ configText: '{"version":1}', projectPath: '/x' }).binding, { provider: 'env' });
+});
+
+test('resolveBinding rejects unknown keys, value-like fields, a wrong version and bad JSON', async () => {
+  const { resolveBinding } = await import('../secret-provider.mjs');
+  const err = (doc) => resolveBinding({ configText: typeof doc === 'string' ? doc : JSON.stringify(doc), projectPath: '/x' }).error;
+  const ok = { provider: 'infisical', projectId: 'p' };
+  assert.match(err('{nope'), /not valid JSON/);
+  assert.match(err({ version: 2 }), /version must be 1/);
+  assert.match(err({ version: 1, extra: 1 }), /unknown top-level key "extra"/);
+  assert.match(err({ version: 1, default: { ...ok, color: 'x' } }), /unknown field "color"/);
+  assert.match(err({ version: 1, default: { ...ok, token: 'x' } }), /looks like it holds a secret/);
+  assert.match(err({ version: 1, projects: { '/x': { ...ok, clientSecret: 'x' } } }), /looks like it holds a secret/);
+  assert.match(err({ version: 1, default: { ...ok, path: '/' + 'a'.repeat(128) } }), /longer than 128/);
+  assert.equal(err({ version: 1, default: { ...ok, domain: 'https://' + 'a'.repeat(200) + '.example.com' } }), undefined, 'domain is exempt from the length rule');
+  assert.match(err({ version: 1, default: { provider: 'vault' } }), /unknown provider "vault"/);
+  assert.match(err({ version: 1, default: { ...ok, domain: 'http://x' } }), /https:\/\/ URL/);
+});
+
+test('provider wrapping: env passes the command through, infisical builds its run command line', async () => {
+  const { PROVIDERS } = await import('../secret-provider.mjs');
+  const cmd = ['npx', '-y', 'cli', 'up'];
+  assert.deepEqual(PROVIDERS.env.wrap({ provider: 'env' }, cmd), cmd);
+  const argv = PROVIDERS.infisical.wrap({ projectId: 'p', env: 'dev', domain: 'https://s.example.com' }, cmd);
+  assert.deepEqual(argv.slice(argv.indexOf('--domain'), argv.indexOf('--domain') + 2), ['--domain', 'https://s.example.com'], '--domain is forwarded');
+  assert.ok(!PROVIDERS.infisical.wrap({ projectId: 'p', env: 'dev' }, cmd).includes('--path'), '--path is omitted when unset');
+});
+
+/** A project, a fake provider config home, and fake `infisical`/`npx` first on PATH. */
+function providerRig(opts) {
+  const { bin, rec, xdg, env } = fakeInfisicalRig(join(root, `rig${n++}`), opts);
+  writeFileSync(join(bin, 'npx'), `#!/bin/sh
+echo "$@" >> "${rec}/npx.args"
+env | cut -d= -f1 >> "${rec}/npx.names"
+echo "$FAKE_SECRET_MARKER" >> "${rec}/npx.marker"
+echo '{"outcome":"success","containerId":"x"}'
+`, { mode: 0o755 });
+  const run = (...args) => h(args, { env: { ...env, FAKE_SECRET_MARKER: 'from-host' } });
+  const read = (f) => (existsSync(join(rec, f)) ? readFileSync(join(rec, f), 'utf8') : '');
+  return { run, read, xdg };
+}
+
+test('with a fake infisical, every devcontainer call site runs wrapped and no provider output reaches H', () => {
+  const { run, read } = providerRig();
+  const calls = [
+    ['up', dir()],
+    ['first-lockfile', dir()],
+    ['import-lockfile', dir({ 'package.json': '{}', 'yarn.lock': '' })],
+    ['frozen-install', dir({ 'package.json': '{}', 'pnpm-lock.yaml': '' })],
+  ];
+  for (const [cmd, p] of calls) {
+    const r = run(cmd, p);
+    assert.doesNotMatch(r.out + r.err, /PROVIDER-OUTPUT-LEAK|from-provider/, cmd);
+    assert.doesNotMatch(r.out + r.err, /not usable/, cmd);
+  }
+  const lines = read('infisical.args').trim().split('\n');
+  assert.equal(lines.filter((l) => l.endsWith('-- true')).length, 4, 'check() ran its dry run once per H process, not once per call');
+  const real = lines.filter((l) => !l.endsWith('-- true'));
+  assert.equal(real.length, 4, 'one wrapped devcontainer call per call site');
+  for (const l of real) assert.match(l, /^run --projectId proj-1 --env dev --path \/ -- npx -y @devcontainers\/cli@\S+ (up|exec)\b/);
+  const markers = read('npx.marker').trim().split('\n');
+  assert.deepEqual(markers, Array(4).fill('from-provider'), 'the fake npx received the provider variable, and it wins over the host value');
+  assert.ok(read('npx.names').split('\n').includes('FAKE_SECRET_MARKER'));
+});
+
+test('a failed check or a bad binding fails closed before any devcontainer call', () => {
+  for (const [opts, hint] of [[{ failDry: true }], [{ noInfisical: true }, /install the Infisical CLI/], [{ config: { version: 1, default: { provider: 'infisical' } } }]]) {
+    const rig = providerRig(opts);
+    const r = rig.run('up', dir());
+    assert.equal(r.doc.ok, false);
+    assert.ok(r.doc.error && r.doc.hint, r.out);
+    if (hint) assert.match(r.doc.hint, hint);
+    assert.doesNotMatch(r.out + r.err, /PROVIDER-OUTPUT-LEAK/);
+    assert.equal(rig.read('npx.args'), '', 'no devcontainer call was made');
+  }
+});
+
+test('without a secrets.json nothing changes: the devcontainer CLI runs unwrapped', () => {
+  const { run, read } = providerRig({ config: null });
+  const r = run('up', dir());
+  assert.equal(r.doc.ok, true, r.out);
+  assert.equal(read('infisical.args'), '', 'the provider was never run');
+  assert.equal(read('npx.marker').trim(), 'from-host');
+});
+
+test('bind-secrets --provider env under an infisical default returns env only, with no foreign fields', () => {
+  const rig = providerRig({ config: { version: 1, default: { provider: 'infisical', projectId: 'p', domain: 'https://secrets.example.com' } } });
+  const p = dir();
+  const r = rig.run('bind-secrets', p, '--provider', 'env');
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.deepEqual(r.doc.binding, { provider: 'env' });
+});
+
+// ---------- bind-secrets ----------
+
+const secretsFile = (xdg) => join(xdg, 'dev-setups/secrets.json');
+const readSecrets = (xdg) => JSON.parse(readFileSync(secretsFile(xdg), 'utf8'));
+
+test('bind-secrets keys a project with an origin remote by its slug, creating the config directory', () => {
+  const rig = providerRig({ config: null });
+  rmSync(join(rig.xdg, 'dev-setups'), { recursive: true });
+  const p = dir();
+  spawnSync('git', ['init', '-q', p]);
+  spawnSync('git', ['-C', p, 'remote', 'add', 'origin', 'git@github.com:acme/bound-app.git']);
+  const r = rig.run('bind-secrets', p, '--provider', 'infisical', '--project-id', 'proj-9', '--env', 'staging');
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.equal(r.doc.key, 'acme/bound-app');
+  assert.deepEqual(r.doc.provider, { name: 'infisical', ok: true });
+  assert.deepEqual(readSecrets(rig.xdg), { version: 1, projects: { 'acme/bound-app': { provider: 'infisical', projectId: 'proj-9', env: 'staging' } } });
+  assert.doesNotMatch(r.out + r.err, /PROVIDER-OUTPUT-LEAK|from-provider/);
+  assert.match(rig.read('infisical.args'), /run --projectId proj-9 --env staging --path \/ -- true/, 'check() ran its dry run');
+  assert.deepEqual(readdirSync(join(rig.xdg, 'dev-setups')), ['secrets.json'], 'no temp file left behind');
+});
+
+test('bind-secrets keys a project without a remote by its canonical path and keeps every other entry', () => {
+  const config = {
+    version: 1,
+    default: { provider: 'infisical', env: 'dev' },
+    projects: { 'acme/other': { provider: 'infisical', projectId: 'other' }, '/work/plain': { provider: 'env' } },
+  };
+  const rig = providerRig({ config });
+  const p = realpathSync(dir());
+  const r = rig.run('bind-secrets', p, '--provider', 'infisical', '--project-id', 'proj-2');
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.equal(r.doc.key, p);
+  assert.deepEqual(r.doc.binding, { provider: 'infisical', projectId: 'proj-2', env: 'dev', path: '/' });
+  const again = rig.run('bind-secrets', p, '--provider', 'infisical', '--project-id', 'proj-3');
+  assert.equal(again.code, 0, again.out);
+  assert.deepEqual(readSecrets(rig.xdg), { ...config, projects: { ...config.projects, [p]: { provider: 'infisical', projectId: 'proj-3' } } },
+    'rebinding replaces only this project\'s entry');
+});
+
+test('bind-secrets rejects invalid fields and leaves secrets.json untouched', () => {
+  const rig = providerRig();
+  const before = readFileSync(secretsFile(rig.xdg), 'utf8');
+  const p = dir();
+  for (const [args, re] of [
+    [['--provider', 'vault'], /unknown provider "vault"/],
+    [['--provider', 'env', '--project-id', 'x'], /takes no "projectId"/],
+    [['--provider', 'infisical', '--project-id', 'p', '--path', '/' + 'a'.repeat(200)], /longer than 128/],
+    [['--provider', 'infisical', '--project-id', 'p', '--domain', 'http://s.example.com'], /https:\/\/ URL/],
+  ]) {
+    const r = rig.run('bind-secrets', p, ...args);
+    assert.equal(r.code, 1, args.join(' '));
+    assert.equal(r.doc.written, false);
+    assert.match(r.doc.error, re);
+  }
+  const noProjectId = providerRig({ config: { version: 1, default: { provider: 'env' } } });
+  const missing = noProjectId.run('bind-secrets', p, '--provider', 'infisical');
+  assert.match(missing.doc.error, /needs "projectId"/);
+  assert.equal(readFileSync(secretsFile(rig.xdg), 'utf8'), before);
+  const bad = providerRig({ config: { version: 1, projects: { '/x': { provider: 'infisical', apiToken: 'x' } } } });
+  assert.match(bad.run('bind-secrets', p, '--provider', 'env').doc.error, /looks like it holds a secret/, 'an invalid existing file is never rewritten');
+});
+
+test('bind-secrets returns a failed check() with its hint, after writing the binding', () => {
+  const rig = providerRig({ failDry: true, config: null });
+  const p = realpathSync(dir());
+  const r = rig.run('bind-secrets', p, '--provider', 'infisical', '--project-id', 'proj-4');
+  assert.equal(r.code, 1);
+  assert.equal(r.doc.written, true);
+  assert.deepEqual(r.doc.provider, { name: 'infisical', ok: false, hint: 'run `infisical login` and check projectId/env/path/domain' });
+  assert.match(r.doc.error, /not usable/);
+  assert.doesNotMatch(r.out + r.err, /PROVIDER-OUTPUT-LEAK/);
+  assert.equal(readSecrets(rig.xdg).projects[p].projectId, 'proj-4');
 });

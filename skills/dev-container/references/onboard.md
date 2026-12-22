@@ -40,6 +40,17 @@ Read [presets.md](presets.md) and follow its **Adopt** section for this project.
 
 **Done when the user picked Presets (or none) and `H validate <path>` returns `ok: true`.**
 
+## 3b. Bind the Secret Provider
+
+Read `${XDG_CONFIG_HOME:-~/.config}/dev-setups/secrets.json` if it exists. Take this step when its `default.provider` is set and is not `env`, or when the user names a Secret Provider; otherwise skip to step 4. [secret-providers.md](secret-providers.md) has the rules and every result this step reads.
+
+1. Ask for the provider's project ID (it is not a secret), and the environment, path or self-hosted domain only if the user wants other than the defaults.
+2. Ask the one binding question from [secret-providers.md](secret-providers.md#bind-a-project), naming `secrets.json` and this project's entry. On no, leave `secrets.json` untouched, continue with step 4 (Host VS Code settings), and list the provider as not set up in the summary.
+3. Run `H bind-secrets <path> --provider <provider> --project-id <id>` plus those options. On `ok: false`, show `error`, or `provider.hint` when `written` is true, and stop this step: continue with step 4 (Host VS Code settings), and list the provider as not set up in the summary (the container cannot start until it is).
+4. Run `H status <path> --skip-image-check` and read `env.missing`: the Kit Secrets plus `GIT_AUTHOR_NAME` and `GIT_AUTHOR_EMAIL` that neither the host nor the provider sets. Report each missing **name** as a warning: add it in the secret manager, then start the container. Missing names never block onboarding.
+
+**Done when the binding is written and the provider is usable (with any missing names reported), the provider check failed and its hint was shown, the user declined the binding, or no provider applies.**
+
 ## 4. Host VS Code settings
 
 Run `H vscode-settings`. If `satisfied` is false, show the `missing` keys and ask once: "Set these in your VS Code user settings (`<path>`)?" ADR 0003 relies on them: VS Code must not copy the host git config or forward the host Docker credential helper into the container.
@@ -50,9 +61,9 @@ On yes, edit the file at `path` yourself: add or change only the keys in `missin
 
 ## 5. Start the container and the first lockfile
 
-Ask once: "Start the dev container now? Starting (or later recreating) it ends any agent sessions running inside." On no, skip to step 6 and say in the summary how to start it later (VS Code "Reopen in Container"); the first lockfile then still needs creating, so mention that too.
+Ask once: "Start the dev container now? Starting (or later recreating) it ends any agent sessions running inside." On no, skip to step 6 and say in the summary how to start it later (VS Code "Reopen in Container", or `H up <path>` with a Secret Provider bound in step 3b); the first lockfile then still needs creating, so mention that too.
 
-On yes, run `H up <path>`. Then branch on the `lockfiles` from step 1:
+On yes, run `H up <path>`. With a Secret Provider, an `ok: false` with a `hint` is the provider failing closed: show the hint and stop this step ([secret-providers.md](secret-providers.md)). Then branch on the `lockfiles` from step 1:
 
 - None: run `H first-lockfile <path>`. The image enforces frozen installs, so this one install runs with `--no-frozen-lockfile` inside the container; it also creates `package.json` when there was none. Tell the user it created `pnpm-lock.yaml` and why.
 - Only `pnpm-lock.yaml`: nothing to do.
@@ -68,7 +79,8 @@ Print:
 - every file created or changed (including `package.json` and `pnpm-lock.yaml` from step 5), all uncommitted, for the user to review and commit;
 - the Presets adopted, with their entry counts;
 - the GitHub repository created, if any;
-- anything declined or still missing (VS Code settings, container not started, lockfile conversion).
+- the Secret Provider binding (`key` and the provider), with the names still to add in the secret manager; the binding is in the host's `secrets.json`, outside the project;
+- anything declined or still missing (VS Code settings, provider check, container not started, lockfile conversion).
 
 If `hasDocsAgents` from step 1 is false, end with: "Next, run `/setup-matt-pocock-skills` in this project to set up its issue tracker and agent docs."
 

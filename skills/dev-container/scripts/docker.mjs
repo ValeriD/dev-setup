@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { providerFor, spawnArgv } from './secret-provider.mjs';
 
 /** Same pin as CI (CLI_VERSION) and README.md. */
 export const DEVCONTAINER_CLI = '@devcontainers/cli@0.89.0';
@@ -22,9 +23,15 @@ export function docker(args, opts = {}) {
   return { code: r.status, out: (r.stdout ?? '').trim(), err: spawnFailure(r) };
 }
 
-/** Run `npx -y @devcontainers/cli@... <args>` and return `{ code, out, err }`. */
-export function devcontainer(args, opts = {}) {
-  const r = spawnSync('npx', ['-y', DEVCONTAINER_CLI, ...args], { encoding: 'utf8', maxBuffer: 64 << 20, ...opts });
+/**
+ * Run `npx -y @devcontainers/cli@... <args>` through the project's Secret Provider and return
+ * `{ code, out, err }`, or `{ blocked: { error, hint } }` before any call when the provider is unusable.
+ */
+export function devcontainer(args, { project, ...opts } = {}) {
+  const resolved = providerFor(project);
+  if (resolved.error) return { blocked: { error: resolved.error, hint: resolved.hint } };
+  const argv = resolved.provider.wrap(resolved.binding, ['npx', '-y', DEVCONTAINER_CLI, ...args]);
+  const r = spawnArgv(argv, { encoding: 'utf8', maxBuffer: 64 << 20, ...opts });
   return { code: r.status, out: r.stdout ?? '', err: r.stderr ?? '' };
 }
 

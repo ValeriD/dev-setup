@@ -15,7 +15,7 @@ Inside the Dev Container:
 - **Protected Paths:** the project's `.git/hooks`, `.git/config`, `.devcontainer` and `.vscode` are read-only, so an agent can't change its own Dev Container configuration.
 - **Safer installs:** pnpm is enforced, and new package versions are held back for 7 days.
 - **Agent Add-ons:** skills, plugins, hooks, and MCP servers declared in `.devcontainer/addons.json` and pinned to exact commits or versions. They are assembled during `docker build` by the Add-on Builder.
-- **Secrets:** only their names are written down. You set the values on your host; the Egress Proxy injects them at the network boundary.
+- **Secrets:** only their names are written down. You set the values on your host, or let a Secret Provider such as Infisical supply them ([setup guide](docs/secret-providers.md)); the Egress Proxy injects them at the network boundary.
 - **Logins:** your Claude and Codex logins survive a rebuild, and each project has its own.
 
 Terms such as Toolchain, Kit, Kit Image, Agent Add-on, and Preset are defined in [`CONTEXT.md`](CONTEXT.md). Why things work the way they do is recorded in [`docs/adr/`](docs/adr/).
@@ -49,7 +49,7 @@ npx -y @devcontainers/cli@0.89.0 up --workspace-folder .
 
 On your host, before you start the container:
 - `DEV_SETUP_GITHUB_PAT` (optional): a GitHub token scoped to this repository only.
-- `GIT_AUTHOR_NAME` and `GIT_AUTHOR_EMAIL`: your git identity, so commits made in the container carry your name.
+- `GIT_AUTHOR_NAME` and `GIT_AUTHOR_EMAIL`: your git identity, so commits made in the container carry your name. They are passed through the `dev` service's compose environment when the container is created, so changing them needs `H up --recreate`.
 
 VS Code's "Reopen in Container" works too, but VS Code passes more of the host into the container than the CLI does ([checklist](docs/manual/vscode-reopen-in-container.md)).
 

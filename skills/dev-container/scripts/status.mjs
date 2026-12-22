@@ -14,10 +14,11 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DEFAULT_GIT_BASE, describeEntry, fetchBySha, repoUrl } from './addons/index.mjs';
 import { copyFileFromContainer, docker } from './docker.mjs';
+import { envPresence, shadowWarnings } from './secret-provider.mjs';
 import { lastObject, npmView } from './inspect.mjs';
 import { PROJECT, projectLayers } from './image-layers.mjs';
 import {
-  allowing, canon, composeEnvName, egressCoverage, egressDeclarations, extensionIdentity, listPresets, localEnvName, PAT_ENV, readProjectManifest, readRemoteEnv, secretDeclarations,
+  allowing, canon, composeEnvExpressionsHash, composeEnvPassed, ENV_EXPRESSIONS_LABEL, egressCoverage, egressDeclarations, extensionIdentity, listPresets, localEnvName, PAT_ENV, readProjectManifest, readRemoteEnv, secretDeclarations,
 } from './manifests.mjs';
 import { validate } from './project.mjs';
 import { verifyImage } from './registry.mjs';
@@ -31,7 +32,6 @@ export { PAT_ENV };
 const DAY = 86400e3;
 
 const gitBase = () => process.env.DEV_SETUP_GIT_BASE || DEFAULT_GIT_BASE;
-const isSet = (name) => typeof process.env[name] === 'string' && process.env[name] !== '';
 const ageDays = (iso) => (iso ? Math.floor((Date.now() - Date.parse(iso)) / DAY) : null);
 const sha256 = (buf) => `sha256:${createHash('sha256').update(buf).digest('hex')}`;
 
@@ -223,7 +223,11 @@ function addonAges(addons) {
  * git identity. Names only: a value is never read into the output.
  */
 function hostEnv(project, projectSecrets, image, remoteEnv) {
+  const vars = projectHostVars(project, remoteEnv);
   const layerSecrets = image.known ? secretDeclarations(image.layers) : [];
+  // Every host variable this status looks at, asked of the Secret Provider once.
+  const presence = envPresence(project, hostNames(remoteEnv, layerSecrets.map((s) => s.name), projectSecrets, vars));
+  const isSet = (name) => presence.set[name];
   /** A variable passed by a remoteEnv `${localEnv:…}` line: its host variable, whether that is set, or why it is not passed. */
   const passed = (name, why = '') => {
     const hostVar = localEnvName(remoteEnv, name);
@@ -232,22 +236,63 @@ function hostEnv(project, projectSecrets, image, remoteEnv) {
   const secretDocs = [
     ...layerSecrets.map(({ name, layer, neededBy }) => ({ name, layer, neededBy, ...passed(name, ', so the container does not receive it') })),
     ...projectSecrets.map((s) => ({ name: s.name, layer: PROJECT, neededBy: s.neededBy, hostEnv: s.hostEnv, set: s.hostEnv ? isSet(s.hostEnv) : false })),
+    ...vars.kitSecrets.map((s) => ({ ...s, layer: KIT_LAYER, neededBy: 'egress-proxy', set: isSet(s.hostEnv) })),
   ];
-  const gitDocs = GIT_IDENTITY.map((name) => ({ name, ...passed(name) }));
-  const missing = [...new Set([...secretDocs, ...gitDocs].filter((d) => !d.set).map((d) => d.hostEnv ?? d.name))];
-  return { secrets: secretDocs, gitIdentity: gitDocs, missing, pat: patStatus(project, remoteEnv) };
+  const gitDocs = GIT_IDENTITY.map((name) => {
+    const hostVar = vars.gitVars[name] ?? null;
+    return { name, hostEnv: hostVar, set: hostVar ? isSet(hostVar) : false, ...(hostVar ? {} : { note: `the dev service's compose environment has no ${name}: \${${name}:-}` }) };
+  });
+  // Unknown (null) is not reported as missing: the provider could not be asked.
+  const missing = [...new Set([...secretDocs, ...gitDocs].filter((d) => d.set === false).map((d) => d.hostEnv ?? d.name))];
+  const { shadowed } = presence;
+  return {
+    provider: presence.provider,
+    secrets: secretDocs, gitIdentity: gitDocs, missing, pat: patStatus(vars.patVar, isSet),
+    ...(shadowed.length ? { warnings: shadowWarnings(presence.provider.name, shadowed) } : {}),
+  };
+}
+
+/** `layer` of a Kit Secret in `env.secrets`: a name only the `egress-proxy` service receives (kit-loader renders it as `NAME: ${NAME:-}`). */
+const KIT_LAYER = 'kit';
+
+/** Read compose-derived host variable bindings once per status/up check: git identity, Kit Secrets, and the PAT. */
+function projectHostVars(project, remoteEnv) {
+  const devPassed = composeEnvPassed(project, 'dev');
+  const proxyPassed = composeEnvPassed(project, 'egress-proxy');
+  const gitVars = Object.fromEntries(devPassed.map((x) => [x.name, x.hostEnv]));
+  const patVar = localEnvName(remoteEnv, PAT_ENV) ?? proxyPassed.find((x) => x.name === PAT_ENV)?.hostEnv ?? null;
+  const kitSecrets = proxyPassed.filter((s) => s.name !== PAT_ENV && s.hostEnv !== patVar);
+  return { gitVars, kitSecrets, patVar };
 }
 
 /**
- * The host variable behind DEV_SETUP_GITHUB_PAT (either in devcontainer.json remoteEnv
- * or in egress-proxy's docker-compose.yml environment), by name only. An unset one is a
- * note, not a `missing` entry: only `git push` needs it. null without such a line.
+ * The one collector of host variable names a status looks at: git identity, the remoteEnv lines named in
+ * `remoteNames`, project secrets, Kit Secrets and the PAT. Deduplicated, falsy entries dropped.
  */
-function patStatus(project, remoteEnv) {
-  const hostVar = localEnvName(remoteEnv, PAT_ENV) ?? composeEnvName(project, 'egress-proxy', PAT_ENV);
+const hostNames = (remoteEnv, remoteNames, projectSecrets, vars) => [...new Set([
+  ...GIT_IDENTITY.map((n) => vars.gitVars[n] ?? null),
+  ...remoteNames.map((n) => localEnvName(remoteEnv, n)),
+  ...projectSecrets.map((s) => s.hostEnv),
+  ...vars.kitSecrets.map((s) => s.hostEnv),
+  vars.patVar,
+].filter(Boolean))];
+
+/**
+ * The PAT host variable, by name only. An unset one is a note, not a `missing` entry:
+ * only `git push` needs it. null without such a line.
+ */
+function patStatus(hostVar, isSet) {
   if (!hostVar) return null;
   const set = isSet(hostVar);
-  return { name: PAT_ENV, hostEnv: hostVar, set, ...(set ? {} : { note: `${hostVar} unset: \`git push\` from the container will fail` }) };
+  return { name: PAT_ENV, hostEnv: hostVar, set, ...(set === false ? { note: `${hostVar} unset: \`git push\` from the container will fail` } : {}) };
+}
+
+/** Shadow warnings for `H up`: names behind the project's remoteEnv `${localEnv:…}` lines, git identity, Kit Secrets and the PAT, set both on the host and by the provider. */
+export function shadowWarningsFor(project) {
+  const remoteEnv = readRemoteEnv(project);
+  const vars = projectHostVars(project, remoteEnv);
+  const { provider, shadowed } = envPresence(project, hostNames(remoteEnv, Object.keys(remoteEnv ?? {}), [], vars));
+  return shadowWarnings(provider.name, shadowed);
 }
 
 // ---------- Container ----------
@@ -267,7 +312,7 @@ const layers = (ref) => {
  * The project's container, found by its devcontainer.local_folder label, and whether
  * it runs the current config: the applied manifest hash written by the start-up step,
  * the image (the CLI may run a derived `vsc-…-uid` image, so its layers must start
- * with the configured image's), and the remoteEnv it was created with.
+ * with the configured image's), the remoteEnv it was created with (Secrets), and the compose environment expressions (git identity, the PAT) it was created from.
  */
 function containerStatus(project, configured, remoteEnv) {
   const ps = docker(['ps', '-a', '--filter', `label=devcontainer.local_folder=${project}`, '--format', '{{.ID}}\t{{.State}}']);
@@ -300,8 +345,14 @@ function containerStatus(project, configured, remoteEnv) {
   } catch { /* unknown below */ }
   if (Array.isArray(meta) && meta.length) {
     const was = meta.at(-1)?.remoteEnv ?? null;
-    if (canon(was) !== canon(remoteEnv)) reasons.push('remoteEnv in devcontainer.json changed since the container was created (secrets or git identity)');
+    if (canon(was) !== canon(remoteEnv)) reasons.push('remoteEnv in devcontainer.json changed since the container was created (secrets)');
   } else unknown.push('the container has no devcontainer metadata to compare remoteEnv with');
+
+  // Compose environment: a hash of the `${NAME:-}` expressions on the dev container's own label. Never Config.Env, which holds values.
+  const exprWas = labels[ENV_EXPRESSIONS_LABEL];
+  const exprNow = composeEnvExpressionsHash(project);
+  if (!exprWas || !exprNow) unknown.push('the container has no record of its compose environment expressions to compare (created before they were recorded); recreate to compare');
+  else if (exprWas !== exprNow) reasons.push('the compose environment of dev or egress-proxy (git identity, the PAT) changed since the container was created');
 
   // Running: read as node. Stopped: copy the file out (a start would re-apply the manifest).
   const appliedHash = state === 'running' ? execRead(id) : copyFileFromContainer(id, APPLIED_HASH_PATH);

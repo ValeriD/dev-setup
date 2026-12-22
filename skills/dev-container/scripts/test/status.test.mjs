@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makePinnedKitsDir } from '../../../../tests/kit-fixtures.mjs';
+import { fakeInfisicalRig } from '../../../../tests/provider-fixtures.mjs';
 
 const SCRIPTS = dirname(dirname(fileURLToPath(import.meta.url)));
 const SKILL = dirname(SCRIPTS);
@@ -215,6 +216,78 @@ test('status reports Pinned Ref ages, egress, and unset host env names without p
   assert.equal(readFileSync(join(p, '.devcontainer/addons.json'), 'utf8'), before, 'status writes nothing');
 });
 
+const providerEnv = (opts) => fakeInfisicalRig(join(root, `rig${n++}`), { ...opts, secretValue: SECRET_VALUE }).env;
+const providerUpEnv = (opts) => {
+  const { bin, env } = fakeInfisicalRig(join(root, `rig${n++}`), { ...opts, secretValue: SECRET_VALUE });
+  writeFileSync(join(bin, 'npx'), '#!/bin/sh\necho \'{"outcome":"success","containerId":"x"}\'\n', { mode: 0o755 });
+  return env;
+};
+
+test('env-presence prints booleans only and refuses anything but --names', () => {
+  const r = h(['env-presence', '--names', 'SEARCH_TOKEN,UNSET_ONE'], { SEARCH_TOKEN: SECRET_VALUE });
+  assert.equal(r.code, 0, r.log);
+  assert.deepEqual(r.doc, { SEARCH_TOKEN: true, UNSET_ONE: false });
+  assert.doesNotMatch(r.out, new RegExp(SECRET_VALUE), 'a value never reaches the output');
+  for (const args of [[], ['--names'], ['--names', 'A B'], ['--names', 'A', 'extra'], ['--names', 'A', '--values'], ['--names', '$(id)']]) {
+    const bad = h(['env-presence', ...args], { A: SECRET_VALUE });
+    assert.equal(bad.code, 2, bad.log);
+    assert.doesNotMatch(bad.out, new RegExp(SECRET_VALUE));
+  }
+});
+
+test('status counts names the Secret Provider supplies as set, and warns when the host also sets one', () => {
+  const p = project([searchMcp], ['api.search.example.com'], { SEARCH_TOKEN: '${localEnv:SEARCH_TOKEN}' });
+  const none = h(['status', p, '--skip-image-check'], providerEnv());
+  assert.equal(none.code, 0, none.log);
+  assert.deepEqual(none.doc.env.provider, { name: 'infisical', ok: true });
+  assert.equal(none.doc.env.secrets[0].set, false);
+  assert.ok(none.doc.env.missing.includes('SEARCH_TOKEN'));
+  assert.equal(none.doc.env.warnings, undefined);
+
+  const held = h(['status', p, '--skip-image-check'], providerEnv({ set: ['SEARCH_TOKEN', 'GIT_AUTHOR_NAME'] }));
+  assert.equal(held.doc.env.secrets[0].set, true, 'the provider holds it, the host does not');
+  assert.deepEqual(held.doc.env.gitIdentity.map((g) => [g.name, g.set]), [['GIT_AUTHOR_NAME', true], ['GIT_AUTHOR_EMAIL', false]]);
+  assert.deepEqual(held.doc.env.missing, ['GIT_AUTHOR_EMAIL']);
+  assert.equal(held.doc.env.warnings, undefined, 'set only by the provider: no warning');
+
+  const hostOnly = h(['status', p, '--skip-image-check'], { ...providerEnv(), SEARCH_TOKEN: SECRET_VALUE });
+  assert.equal(hostOnly.doc.env.secrets[0].set, true, 'set on the host only: still set');
+  assert.equal(hostOnly.doc.env.warnings, undefined, 'set only on the host: no warning');
+
+  const both = h(['status', p, '--skip-image-check'], { ...providerEnv({ set: ['SEARCH_TOKEN'] }), SEARCH_TOKEN: SECRET_VALUE });
+  assert.deepEqual(both.doc.env.warnings, ['SEARCH_TOKEN is set on the host and overridden by infisical']);
+  for (const r of [none, held, hostOnly, both]) assert.doesNotMatch(r.out, new RegExp(SECRET_VALUE), 'a secret value never reaches the output');
+
+  const env = h(['status', p, '--skip-image-check'], { SEARCH_TOKEN: SECRET_VALUE, XDG_CONFIG_HOME: join(root, 'no-config') });
+  assert.deepEqual(env.doc.env.provider, { name: 'env', ok: true });
+  assert.equal(env.doc.env.warnings, undefined, 'under env a host value shadows nothing');
+});
+
+test('status with an unusable Secret Provider still runs and reports set: null with a hint', () => {
+  const p = project([searchMcp], ['api.search.example.com'], { SEARCH_TOKEN: '${localEnv:SEARCH_TOKEN}' });
+  const r = h(['status', p, '--skip-image-check'], { ...providerEnv({ failDry: true }), SEARCH_TOKEN: SECRET_VALUE });
+  assert.equal(r.code, 0, r.log);
+  assert.equal(r.doc.ok, true);
+  assert.equal(r.doc.env.provider.ok, false);
+  assert.equal(r.doc.env.provider.name, 'infisical');
+  assert.ok(r.doc.env.provider.hint);
+  assert.equal(r.doc.env.secrets[0].set, null);
+  assert.ok(r.doc.env.gitIdentity.every((g) => g.set === null));
+  assert.deepEqual(r.doc.env.missing, [], 'unknown is not reported as missing');
+  assert.doesNotMatch(r.out, new RegExp(SECRET_VALUE));
+});
+
+test('up adds the shadow warning, by name only, for a name set on the host and by the provider', () => {
+  const p = project([searchMcp], ['api.search.example.com'], { SEARCH_TOKEN: '${localEnv:SEARCH_TOKEN}' });
+  const rig = providerUpEnv({ set: ['SEARCH_TOKEN'] });
+  const both = h(['up', p], { ...rig, SEARCH_TOKEN: SECRET_VALUE });
+  assert.equal(both.code, 0, both.log);
+  assert.deepEqual(both.doc.warnings, ['SEARCH_TOKEN is set on the host and overridden by infisical']);
+  const one = h(['up', p], rig);
+  assert.equal(one.doc.warnings, undefined);
+  assert.doesNotMatch(both.out + one.out, new RegExp(SECRET_VALUE));
+});
+
 test('status notes an unset PAT host variable by name, never its value, and only when devcontainer.json passes one', () => {
   const p = join(root, `p${n++}`);
   mkdirSync(p);
@@ -237,6 +310,118 @@ test('status notes an unset PAT host variable by name, never its value, and only
   const none = h(['status', p, '--skip-image-check']);
   assert.equal(none.code, 0, none.log);
   assert.equal(none.doc.env.pat, null, 'no PAT line, no note');
+});
+
+test('a Kit Secret only egress-proxy receives is reported in env.secrets and env.missing, warned on when shadowed, and the PAT stays under env.pat', () => {
+  const p = join(root, `p${n++}`);
+  mkdirSync(p);
+  assert.equal(h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS, '--pat-env-var', 'MY_PAT']).code, 0);
+  const compose = join(p, '.devcontainer/docker-compose.yml');
+  const patLine = readFileSync(compose, 'utf8').match(/^(\s*)DEV_SETUP_GITHUB_PAT:.*$/m);
+  writeFileSync(compose, readFileSync(compose, 'utf8').replace(patLine[0], `${patLine[0]}\n${patLine[1]}KIT_API_TOKEN: \${KIT_API_TOKEN:-}`));
+  const kit = (d) => d.env.secrets.find((x) => x.name === 'KIT_API_TOKEN');
+
+  const unset = h(['status', p, '--skip-image-check'], providerEnv());
+  assert.equal(unset.code, 0, unset.log);
+  assert.deepEqual(kit(unset.doc), { name: 'KIT_API_TOKEN', hostEnv: 'KIT_API_TOKEN', layer: 'kit', neededBy: 'egress-proxy', set: false });
+  assert.ok(unset.doc.env.missing.includes('KIT_API_TOKEN'));
+  assert.ok(!unset.doc.env.secrets.some((x) => x.name === 'DEV_SETUP_GITHUB_PAT'), 'the PAT is not a Kit Secret entry');
+  assert.equal(unset.doc.env.pat.hostEnv, 'MY_PAT');
+
+  const held = h(['status', p, '--skip-image-check'], providerEnv({ set: ['KIT_API_TOKEN'] }));
+  assert.equal(kit(held.doc).set, true);
+  assert.ok(!held.doc.env.missing.includes('KIT_API_TOKEN'));
+
+  const both = h(['status', p, '--skip-image-check'], { ...providerEnv({ set: ['KIT_API_TOKEN'] }), KIT_API_TOKEN: SECRET_VALUE });
+  assert.deepEqual(both.doc.env.warnings, ['KIT_API_TOKEN is set on the host and overridden by infisical']);
+
+  const rig = providerUpEnv({ set: ['KIT_API_TOKEN'] });
+  const up = h(['up', p], { ...rig, KIT_API_TOKEN: SECRET_VALUE });
+  assert.equal(up.code, 0, up.log);
+  assert.deepEqual(up.doc.warnings, ['KIT_API_TOKEN is set on the host and overridden by infisical']);
+  for (const r of [unset, held, both, up]) assert.doesNotMatch(r.out, new RegExp(SECRET_VALUE), 'a secret value never reaches the output');
+});
+
+test('git identity comes from the dev service compose environment, and pending recreate compares only its ${NAME:-} expressions', async () => {
+  const p = project([], undefined);
+  assert.doesNotMatch(readFileSync(join(p, '.devcontainer/devcontainer.json'), 'utf8'), /GIT_/, 'no git remoteEnv');
+  const compose = join(p, '.devcontainer/docker-compose.yml');
+  const original = readFileSync(compose, 'utf8');
+  const label = original.match(/dev-setups\.env-expressions: ([0-9a-f]{64})/)[1];
+
+  const named = h(['status', p, '--skip-image-check'], { GIT_AUTHOR_NAME: 'Dev' });
+  assert.deepEqual(named.doc.env.gitIdentity.map((g) => [g.name, g.hostEnv, g.set]), [['GIT_AUTHOR_NAME', 'GIT_AUTHOR_NAME', true], ['GIT_AUTHOR_EMAIL', 'GIT_AUTHOR_EMAIL', false]]);
+  assert.doesNotMatch(named.out, /"Dev"/, 'the identity value never reaches the output');
+  // A rename in compose is followed; without the dev line there is nothing to pass, with a note.
+  writeFileSync(compose, original.replace('GIT_AUTHOR_EMAIL: ${GIT_AUTHOR_EMAIL:-}', 'GIT_AUTHOR_EMAIL: ${MY_EMAIL:-}'));
+  assert.deepEqual(h(['status', p, '--skip-image-check'], { MY_EMAIL: 'x' }).doc.env.gitIdentity[1], { name: 'GIT_AUTHOR_EMAIL', hostEnv: 'MY_EMAIL', set: true });
+  writeFileSync(compose, original.replace(/^\s*GIT_AUTHOR_EMAIL: .*\n/m, ''));
+  assert.match(h(['status', p, '--skip-image-check']).doc.env.gitIdentity[1].note, /no GIT_AUTHOR_EMAIL/);
+  writeFileSync(compose, original);
+
+  const { composeEnvExpressionsHash } = await import('../manifests.mjs');
+  assert.equal(composeEnvExpressionsHash(p), label, 'the label written at assembly matches the compose file');
+
+  // A thin fake `docker` first on PATH serves the container's labels (FAKE_LABELS) and logs every call: status never reads the container env (which holds values).
+  const bin = join(root, 'docker-spy');
+  const calls = join(root, 'docker-calls');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'docker'), `#!/bin/sh
+echo "$@" >> "${calls}"
+case "$1" in
+  ps) printf 'abc123\\trunning\\n' ;;
+  inspect) printf '%s\\tsha256:img\\n' "$FAKE_LABELS" ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
+  const exprNeedle = /compose environment/;
+  const status = (labels) => {
+    const r = h(['status', p, '--skip-image-check'], { PATH: `${bin}:${process.env.PATH}`, FAKE_LABELS: JSON.stringify(labels) });
+    assert.equal(r.code, 0, r.log);
+    assert.equal(r.doc.container.found, true);
+    return r.doc.container;
+  };
+  const exprEntries = (list) => list.filter((x) => exprNeedle.test(x));
+
+  const match = status({ 'dev-setups.env-expressions': label });
+  assert.deepEqual(exprEntries(match.reasons), [], 'label matches the compose file: no env-expression reason');
+  assert.deepEqual(exprEntries(match.unknown), []);
+
+  writeFileSync(compose, original.replace('GIT_AUTHOR_EMAIL: ${GIT_AUTHOR_EMAIL:-}', 'GIT_AUTHOR_EMAIL: ${MY_EMAIL:-}'));
+  const edited = status({ 'dev-setups.env-expressions': label });
+  assert.equal(exprEntries(edited.reasons).length, 1, 'an edited ${VAR:-} expression is a pending-recreate reason');
+  assert.deepEqual(exprEntries(edited.unknown), []);
+  writeFileSync(compose, original);
+
+  const unlabelled = status({});
+  assert.deepEqual(exprEntries(unlabelled.reasons), [], 'no label: not a guess');
+  assert.equal(exprEntries(unlabelled.unknown).length, 1, 'no label on the container: unknown');
+
+  const log = readFileSync(calls, 'utf8');
+  assert.ok(/inspect/.test(log), 'the fake docker was consulted');
+  assert.ok(!/Config\.Env|\.Env\b/.test(log), `no command reads the container env:\n${log}`);
+});
+
+test('with several compose files, the last file wins for the env name, the passed list and the expressions hash', async () => {
+  const p = project([], undefined);
+  const dir = join(p, '.devcontainer');
+  const dc = join(dir, 'devcontainer.json');
+  const { composeEnvName, composeEnvPassed, composeEnvExpressionsHash } = await import('../manifests.mjs');
+  const single = composeEnvExpressionsHash(p);
+  const svc = (v) => `services:\n  dev:\n    environment:\n      GIT_AUTHOR_NAME: \${${v}:-}\n`;
+  writeFileSync(join(dir, 'a.yml'), svc('FIRST_NAME'));
+  writeFileSync(join(dir, 'b.yml'), svc('SECOND_NAME'));
+  const only = (files) => writeFileSync(dc, JSON.stringify({ ...JSON.parse(readFileSync(dc, 'utf8')), dockerComposeFile: files }));
+  only(['a.yml', 'b.yml']);
+  const ab = composeEnvExpressionsHash(p);
+  assert.equal(composeEnvName(p, 'dev', 'GIT_AUTHOR_NAME'), 'SECOND_NAME');
+  assert.deepEqual(composeEnvPassed(p, 'dev'), [{ name: 'GIT_AUTHOR_NAME', hostEnv: 'SECOND_NAME' }]);
+  only(['b.yml']);
+  assert.equal(composeEnvExpressionsHash(p), ab, 'the last file alone gives the same hash as the pair');
+  only(['b.yml', 'a.yml']);
+  assert.equal(composeEnvName(p, 'dev', 'GIT_AUTHOR_NAME'), 'FIRST_NAME');
+  assert.notEqual(composeEnvExpressionsHash(p), ab);
+  assert.notEqual(single, ab);
 });
 
 test('SC-09: after a Preset edit, status reports drift with a per-entry diff and the exact resync entries', () => {

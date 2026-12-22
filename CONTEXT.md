@@ -64,6 +64,10 @@ _Avoid_: RO overlays, read-only overlays
 A sensitive host value (such as an API token or PAT) declared by name only and injected exclusively at the boundary — by the Egress Proxy at runtime or transiently during image build — so its value never enters the development container.
 _Avoid_: Named Secret, credential, container-wide secret
 
+**Secret Provider**:
+A host-side secret manager (Infisical in v1; `env` is the default passthrough) that supplies Secret values to the devcontainer CLI's environment when the Dev Container is created, bound per project in host-only config and never reachable from any container. It fails closed: a configured provider that cannot be used stops the command instead of falling back to host variables.
+_Avoid_: Vault, secret store, credential helper
+
 **Environment Variable**:
 A non-sensitive configuration value (such as git author identity or internal service URLs) passed directly into the development container or a sidecar.
 _Avoid_: Secret, credential
