@@ -51,7 +51,7 @@ export {
   validateKit,
 };
 
-const MANIFEST_FILE = '.devcontainer/addons.json';
+export const MANIFEST_FILE = '.devcontainer/addons.json';
 
 function requireDigestRef(value, flagName, suffix = '') {
   if (!isPinned(value)) {
@@ -73,7 +73,7 @@ function pinImage(ref, flagName, resolveImage, suffix = '') {
 }
 
 /** The project's `addons.json`, checked, or null when it has none. */
-function readManifest(project) {
+export function readManifest(project) {
   const file = join(project, MANIFEST_FILE);
   if (!existsSync(file)) return null;
   const { value, error } = readJson(file);
@@ -160,6 +160,18 @@ export function renderFromDisk(projectDir) {
 }
 
 /**
+ * The definitions a manifest would be assembled from: the locked ones, and this checkout's for
+ * what the lockfile lacks. No image is resolved, so it serves to check a manifest, never to write.
+ */
+export function draftLock({ repo, kitsDir, manifest, previous }) {
+  return {
+    base: previous?.base ?? JSON.parse(readFileSync(join(repo, 'core/base/addons.json'), 'utf8')),
+    toolchain: manifest.toolchain === previous?.toolchain.name ? previous.toolchain : toolchainDefinition(repo, manifest.toolchain).definition,
+    kits: Object.fromEntries(kitNames(manifest).map((name) => [name, previous?.kits[name] ?? loadKit(repo, name, { kitsDir })])),
+  };
+}
+
+/**
  * The host variable `up` needs a token in before it may build, for a project with a lockfile: the
  * add-ons PAT's when an entry of the Base, Toolchain, Kit or project layer is private. It reads
  * the manifest as it is now, so an edit not yet assembled counts; a Kit or Toolchain the lockfile
@@ -173,15 +185,8 @@ export function addonsPatVarNeeded({ repo, kitsDir, projectDir }) {
     const lock = readLock(project);
     const manifest = lock && readManifest(project);
     if (!manifest) return null;
-    const toolchain = manifest.toolchain === lock.toolchain.name
-      ? lock.toolchain
-      : toolchainDefinition(repo, manifest.toolchain).definition;
-    const layers = [
-      lock.base,
-      toolchain.manifest,
-      ...kitNames(manifest).map((name) => lock.kits[name] ?? loadKit(repo, name, { kitsDir })),
-      manifest,
-    ];
+    const { base, toolchain, kits } = draftLock({ repo, kitsDir, manifest, previous: lock });
+    const layers = [base, toolchain.manifest, ...Object.values(kits), manifest];
     if (!layers.some((layer) => layer.addons?.some((e) => e.private === true))) return null;
     const name = manifest.addonsPatEnvVar ?? ADDONS_PAT_ENV;
     return name === (manifest.patEnvVar ?? PAT_ENV) ? null : name;
@@ -230,7 +235,7 @@ function chooseParams(manifest, params, definitions) {
 }
 
 /** A new project's manifest, in a readable key order. */
-function newManifest({ toolchain, kits }) {
+export function newManifest({ toolchain, kits }) {
   return { $schema: addonsSchema.$id, ...(toolchain ? { toolchain } : {}), ...(kits?.length ? { kits: kits.map((name) => ({ name })) } : {}), addons: [] };
 }
 

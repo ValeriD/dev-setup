@@ -457,6 +457,270 @@ test('plan-remove-preset drops exactly the tagged entries and says which of thei
   assert.match(c.h(['plan-remove-preset', p, 'web-app']).doc.error, /no entry .* is tagged/);
 });
 
+// ---------- Presets bring Kits (one-command-setup 04) ----------
+
+const EXTRA = { description: 'Extra.', kits: ['cloudflare', 'playwright'], addons: [remoteMcp('extra', 'extra.example.com')] };
+const kitNamed = (name, preset, params) => ({ name, ...(preset ? { preset } : {}), ...(params ? { params } : {}) });
+
+/** A checkout with a second Toolchain, so that two can disagree. */
+function checkoutWithPython(presetFiles) {
+  const c = checkout(presetFiles);
+  rmSync(join(c.dir, 'catalog/toolchains'));
+  cpSync(join(REPO, 'catalog/toolchains'), join(c.dir, 'catalog/toolchains'), { recursive: true });
+  cpSync(join(REPO, 'catalog/toolchains/node'), join(c.dir, 'catalog/toolchains/python'), { recursive: true });
+  return c;
+}
+
+test('adopting frontend-development in an empty folder, then assembling without --kits, gives the playwright stack and both default Agents', () => {
+  const p = dir();
+  const a = h(['adopt-presets', p, 'frontend-development']);
+  assert.equal(a.code, 0, a.out);
+  assert.equal(a.doc.toolchain, 'node', 'the Preset names it');
+  assert.equal(a.doc.addonsPatEnvVar, null);
+  assert.deepEqual(snapshot(join(p, '.devcontainer')), ['addons.json']);
+  assert.deepEqual(Object.keys(manifestOf(p)), ['$schema', 'toolchain', 'kits', 'addons']);
+  assert.deepEqual(manifestOf(p).kits, [kitNamed('playwright', 'frontend-development')]);
+  assert.ok(manifestOf(p).addons.length > 0 && manifestOf(p).addons.every((e) => e.preset === 'frontend-development'));
+
+  const r = assembleOffline(p);
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(r.doc.kits, ['claude', 'codex', 'playwright']);
+  assert.deepEqual(r.doc.sidecars, ['playwright']);
+  assert.match(readDc(p, 'docker-compose.yml'), /^ {2}playwright:$/m);
+  assert.doesNotMatch(readDc(p, 'addons.resolved.json'), /requiresKit/, 'the pinned addon-builder does not know the field');
+  const v = h(['validate', p]);
+  assert.equal(v.code, 0, v.out);
+  assert.deepEqual(Object.keys(v.doc.presets), ['frontend-development']);
+});
+
+test('adopt-presets works on a locked project, refuses to adopt twice, and names the add-ons token', () => {
+  const p = project([skillEntry('skills/own')], ['mine.example.com']);
+  const a = h(['adopt-presets', p, 'engineering-workflow,frontend-development']);
+  assert.equal(a.code, 0, a.out);
+  assert.equal(a.doc.addonsPatEnvVar, 'DEV_SETUP_ADDONS_GITHUB_PAT');
+  assert.match(a.doc.warnings.join(), /DEV_SETUP_ADDONS_GITHUB_PAT before the first "up"/);
+  const mf = manifestOf(p);
+  assert.deepEqual(mf.addons[0], skillEntry('skills/own'));
+  assert.deepEqual(mf.egress, ['mine.example.com']);
+  const before = readDc(p, 'addons.json');
+  const twice = h(['adopt-presets', p, 'frontend-development']);
+  assert.equal(twice.code, 1);
+  assert.match(twice.doc.problems.join(), /already adopted/);
+  assert.equal(readDc(p, 'addons.json'), before);
+  const again = h(['assemble', p]);
+  assert.equal(again.code, 0, again.out);
+  assert.ok(again.doc.kits.includes('playwright'));
+});
+
+test('adopt-presets writes nothing when Toolchains disagree or the result could not be assembled', () => {
+  const c = checkoutWithPython({
+    'py.json': { description: 'x', toolchain: 'python', addons: [] },
+    'js.json': { description: 'x', toolchain: 'node', addons: [] },
+    'browser.json': { description: 'x', kits: ['playwright'], addons: [] },
+    'any.json': { description: 'x', addons: [skillEntry('skills/lint')] },
+    'same-skill.json': { description: 'x', addons: [skillEntry('other/lint')] },
+    'v1.json': { description: 'x', kits: [kitNamed('playwright', null, { version: '1.55.1' })], addons: [] },
+    'v2.json': { description: 'x', kits: [kitNamed('playwright', null, { version: '1.56.0' })], addons: [] },
+    'param.json': { description: 'x', kits: [kitNamed('playwright', null, { nope: '1' })], addons: [] },
+    'mcp-clash.json': { description: 'x', kits: ['cloudflare'], addons: [remoteMcp('cloudflare', 'cf.example.com')] },
+    'broken.json': '{',
+  });
+  const p = dir();
+  for (const [why, args] of [
+    [/one Toolchain.*"py" needs "python".*"js" needs "node"/, ['py,js']],
+    [/--toolchain is "python".*"js" needs "node"/, ['js', '--toolchain', 'python']],
+    [/requires toolchain node, got "python"/, ['browser', '--toolchain', 'python']],
+    [/pass --toolchain/, ['any']],
+    [/unknown Toolchain "ruby"/, ['any', '--toolchain', 'ruby']],
+    [/skill name "lint" is already declared/, ['any,same-skill', '--toolchain', 'node']],
+    [/conflicting params "version"/, ['v1,v2', '--toolchain', 'node']],
+    [/no parameter "nope"/, ['param', '--toolchain', 'node']],
+    [/MCP server name "cloudflare" is already declared/, ['mcp-clash', '--toolchain', 'node']],
+    [/no Preset "gone"/, ['any,gone', '--toolchain', 'node']],
+    [/Preset "broken": not valid JSON/, ['broken', '--toolchain', 'node']],
+  ]) {
+    const r = c.h(['adopt-presets', p, ...args]);
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.doc.problems.join('\n'), why);
+    assert.deepEqual(snapshot(p), [], `nothing written: ${args}`);
+  }
+
+  // The project's own Toolchain counts too, and a project from before lockfiles is not touched.
+  const node = project([]);
+  const before = readDc(node, 'addons.json');
+  assert.match(c.h(['adopt-presets', node, 'py']).doc.problems.join(), /the project uses "node", Preset "py" needs "python"/);
+  assert.equal(readDc(node, 'addons.json'), before);
+  assert.match(c.h(['adopt-presets', unlockedProject([]), 'js']).doc.problems.join(), /migrate it first/);
+});
+
+test('a Preset that names one Agent Kit says which default Agent goes', () => {
+  const c = checkout({ 'solo.json': { description: 'x', toolchain: 'node', kits: ['claude'], addons: [] } });
+  const p = dir();
+  const r = c.h(['adopt-presets', p, 'solo']);
+  assert.deepEqual(r.doc.kits, ['claude']);
+  assert.match(r.doc.warnings.join(), /default Agent Kit codex goes/);
+  assert.equal(assembleOffline(p).code, 0);
+  const plan = c.h(['plan-remove-preset', p, 'solo']).doc;
+  assert.deepEqual(plan.kits, [{ name: 'claude', goes: false, keptBy: ['it is a default Agent Kit'] }]);
+  assert.match(plan.kitsNote, /codex comes in/);
+});
+
+test('two Presets with the same Kit give one Kit; plan-remove-preset says which Kits go, which stay and why', () => {
+  const c = checkout({
+    'web.json': { description: 'x', toolchain: 'node', kits: [kitNamed('playwright', null, { version: '1.55.1' }), 'cloudflare'], addons: [{ ...skillEntry('skills/pw'), requiresKit: 'playwright' }] },
+    'extra.json': EXTRA,
+  });
+  const p = dir();
+  assert.equal(c.h(['adopt-presets', p, 'web,extra']).code, 0);
+  const r = assembleOffline(p);
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(r.doc.kits, ['claude', 'codex', 'playwright', 'cloudflare']);
+
+  const web = c.h(['plan-remove-preset', p, 'web']);
+  assert.equal(web.code, 0, web.out);
+  assert.deepEqual(web.doc.kits, [
+    { name: 'playwright', goes: false, keptBy: ['Preset "extra"'] },
+    { name: 'cloudflare', goes: false, keptBy: ['Preset "extra"'] },
+  ]);
+  assert.deepEqual(web.doc.kitsAfter, [kitNamed('cloudflare', 'extra'), kitNamed('playwright', 'extra', { version: '1.55.1' })], 'the version in use stays');
+  assert.deepEqual(web.doc.secretsWithEntries, [], 'cloudflare stays, so its Secret does');
+
+  /** Applies the plan as references/presets.md says. */
+  const apply = (plan) => editManifest(p, { addons: manifestOf(p).addons.filter((_, i) => !plan.remove.some((x) => x.index === i)), kits: plan.kitsAfter });
+  apply(web.doc);
+  const left = h(['assemble', p]);
+  assert.equal(left.code, 0, left.out);
+  assert.deepEqual([...left.doc.kits].sort(), ['claude', 'cloudflare', 'codex', 'playwright']);
+
+  // The user adds playwright directly: removing the last Preset now drops cloudflare only.
+  editManifest(p, { kits: [...manifestOf(p).kits, kitNamed('playwright')] });
+  assert.equal(h(['assemble', p]).code, 0);
+  const extra = c.h(['plan-remove-preset', p, 'extra']).doc;
+  assert.deepEqual(extra.kits, [
+    { name: 'cloudflare', goes: true, sidecars: [], addons: ['addons[0] (mcp "cloudflare")'] },
+    { name: 'playwright', goes: false, keptBy: ['the project\'s own "kits" entry'] },
+  ]);
+  assert.deepEqual(extra.secretsWithEntries, [{ name: 'CLOUDFLARE_API_TOKEN', stillDeclaredBy: [], unsetOnHost: 'CLOUDFLARE_API_TOKEN' }]);
+  apply(extra);
+  const last = h(['assemble', p]);
+  assert.deepEqual(last.doc.kits, ['claude', 'codex', 'playwright']);
+  assert.equal(h(['validate', p]).code, 0);
+});
+
+test('a Kit that a staying add-on requires is kept without its Preset tag', () => {
+  const c = checkout({ 'extra.json': { ...EXTRA, toolchain: 'node', kits: ['playwright'] } });
+  const p = dir();
+  assert.equal(c.h(['adopt-presets', p, 'extra']).code, 0);
+  editManifest(p, { addons: [...manifestOf(p).addons, { ...skillEntry('skills/own'), requiresKit: 'playwright' }] });
+  assert.equal(assembleOffline(p).code, 0);
+  const plan = c.h(['plan-remove-preset', p, 'extra']).doc;
+  assert.deepEqual(plan.kits, [{ name: 'playwright', goes: false, keptBy: ['addons[1] (skill "acme/skills/skills/own")'] }]);
+  assert.deepEqual(plan.kitsAfter, [kitNamed('playwright')]);
+});
+
+test('kits lists every Kit with its type, description and required params', () => {
+  const kitsDir = join(root, 'kits-with-param');
+  cpSync(pinnedKits, kitsDir, { recursive: true });
+  const file = join(kitsDir, 'playwright/kit.json');
+  const kit = JSON.parse(readFileSync(file, 'utf8'));
+  delete kit.params.version.default;
+  writeFileSync(file, JSON.stringify(kit));
+  writeFileSync(join(kitsDir, 'codex/kit.json'), '{');
+  const r = h(['kits'], { env: { DEV_SETUP_KITS_DIR: kitsDir } });
+  assert.equal(r.code, 0, r.out);
+  const by = Object.fromEntries(r.doc.kits.map((k) => [k.name, k]));
+  assert.deepEqual(Object.keys(by), ['claude', 'cloudflare', 'codex', 'playwright']);
+  assert.deepEqual([by.claude.type, by.claude.default, by.cloudflare.type, by.playwright.type], ['agent', true, 'cli', 'service']);
+  assert.equal(by.playwright.description, kit.description);
+  assert.deepEqual(by.playwright.requiresToolchain, ['node']);
+  assert.deepEqual(by.playwright.requiredParams.map((x) => [x.name, x.detectFrom]), [['version', 'package.json:@playwright/test']]);
+  assert.deepEqual(by.cloudflare.requiredParams, []);
+  assert.deepEqual(by.cloudflare.secrets, ['CLOUDFLARE_API_TOKEN']);
+  assert.match(by.codex.problems.join(), /cannot parse/);
+});
+
+test('plan-remove-kit names the sidecars, egress and Secrets that go, writes nothing, and refuses a default or needed Kit', () => {
+  const kitsDir = join(root, 'kits-with-egress');
+  cpSync(pinnedKits, kitsDir, { recursive: true });
+  const file = join(kitsDir, 'playwright/kit.json');
+  const kit = JSON.parse(readFileSync(file, 'utf8'));
+  writeFileSync(file, JSON.stringify({ ...kit, egress: ['browsers.example.com', 'api.openai.com', 'shared.example.com'] }));
+  const env = { DEV_SETUP_KITS_DIR: kitsDir };
+  const p = dir({ 'package.json': JSON.stringify({ devDependencies: { '@playwright/test': '1.55.1' } }) });
+  const first = h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS, '--mcp-gateway-image', GATEWAY_IMAGE, '--kits', 'playwright,cloudflare'], { env });
+  assert.equal(first.code, 0, first.out);
+  editManifest(p, { addons: [withEgress(skillEntry('skills/own'), ['shared.example.com'])], egress: ['browsers.example.com', 'mine.example.com'], hostEnv: { CLOUDFLARE_API_TOKEN: 'MY_CF' } });
+  assert.equal(h(['assemble', p], { env }).code, 0);
+  const before = readDc(p, 'addons.json');
+
+  const pw = h(['plan-remove-kit', p, 'playwright']);
+  assert.equal(pw.code, 0, pw.out);
+  assert.deepEqual(pw.doc.sidecars, ['playwright', 'playwright-project']);
+  assert.deepEqual(pw.doc.dropsWithKit, [
+    { domain: 'browsers.example.com', stillAllowedBy: ['top-level egress'] },
+    { domain: 'api.openai.com', stillAllowedBy: ['Kit codex: top-level egress'] },
+    { domain: 'shared.example.com', stillAllowedBy: ['addons[0] (skill "acme/skills/skills/own")'] },
+  ]);
+  assert.deepEqual(pw.doc.secretsWithKit, []);
+  assert.deepEqual(pw.doc.kitsAfter, [kitNamed('cloudflare')]);
+  const cf = h(['plan-remove-kit', p, 'cloudflare']).doc;
+  assert.deepEqual(cf.addons, ['addons[0] (mcp "cloudflare")']);
+  assert.deepEqual(cf.secretsWithKit, [{ name: 'CLOUDFLARE_API_TOKEN', stillDeclaredBy: [], removeHostEnv: true, unsetOnHost: 'MY_CF' }]);
+
+  assert.match(h(['plan-remove-kit', p, 'nope']).doc.error, /no Kit "nope"/);
+  assert.match(h(['plan-remove-kit', p, 'codex']).doc.error, /default Agent Kit.*list the Agent Kit to keep \(claude\)/);
+  // Kits count for the other plans too.
+  assert.deepEqual(h(['plan-remove', p, '0']).doc.dropsWithEntry, [{ domain: 'shared.example.com', stillAllowedBy: ['Kit playwright: top-level egress'] }]);
+  const disallow = h(['plan-disallow', p, 'browsers.example.com']);
+  assert.equal(disallow.code, 1);
+  assert.deepEqual(disallow.doc.neededBy, [{ domain: 'browsers.example.com', layer: 'Kit playwright', neededBy: 'top-level egress' }]);
+  assert.equal(readDc(p, 'addons.json'), before, 'the plans write nothing');
+
+  editManifest(p, { kits: pw.doc.kitsAfter });
+  assert.equal(h(['assemble', p], { env }).code, 0);
+  assert.doesNotMatch(readDc(p, 'docker-compose.yml'), /playwright/);
+  assert.equal(h(['plan-disallow', p, 'browsers.example.com']).code, 0, 'nothing else needs it now');
+});
+
+test('an add-on whose required Kit is not selected is reported by assemble, validate and up, before a container starts', () => {
+  const needs = { ...skillEntry('skills/pw'), requiresKit: 'playwright' };
+  const why = /addons\[0\] \(skill "acme\/skills\/skills\/pw"\) needs Kit "playwright", which is not selected/;
+  const p = editedProject([needs]);
+  const generated = readDc(p, 'addons.resolved.json');
+  assert.match(h(['assemble', p]).doc.problems.join(), why);
+  assert.match(h(['validate', p]).doc.problems.join(), why);
+  const started = h(['up', p]);
+  assert.equal(started.code, 1);
+  assert.match(started.doc.problems.join(), why);
+  assert.equal(readDc(p, 'addons.resolved.json'), generated);
+
+  const fresh = dir({ '.devcontainer/addons.json': JSON.stringify({ addons: [needs] }) });
+  assert.match(assembleOffline(fresh).doc.problems.join(), why);
+  assert.deepEqual(snapshot(join(fresh, '.devcontainer')), ['addons.json']);
+
+  // Added on its own, the Kit satisfies it, and an adopted Preset would have brought it.
+  editManifest(p, { kits: [kitNamed('playwright')] });
+  assert.equal(h(['assemble', p]).code, 0);
+  assert.match(h(['plan-remove-kit', p, 'playwright']).doc.error, /skills\/pw"\) needs Kit "playwright"; remove that first/);
+});
+
+test('presets reports a Kit or Toolchain the catalog lacks, a tagged Kit, and a requirement its Kits do not meet', () => {
+  const c = checkout({
+    'ok.json': { ...EXTRA, toolchain: 'node' },
+    'kit.json': { description: 'x', kits: ['claude', 'nope'], addons: [] },
+    'toolchain.json': { description: 'x', toolchain: 'cobol', addons: [] },
+    'tagged-kit.json': { description: 'x', kits: [kitNamed('playwright', 'web')], addons: [] },
+    'unmet.json': { description: 'x', addons: [{ ...skillEntry('skills/pw'), requiresKit: 'playwright' }] },
+  });
+  const by = Object.fromEntries(c.h(['presets']).doc.presets.map((p) => [p.name, p]));
+  assert.deepEqual([by.ok.toolchain, by.ok.kits, by.ok.problems], ['node', EXTRA.kits, []]);
+  assert.match(by.kit.problems.join(), /unknown Kit "nope" \(known: claude, cloudflare, codex, playwright\)/);
+  assert.match(by.toolchain.problems.join(), /unknown Toolchain "cobol"/);
+  assert.match(by['tagged-kit'].problems.join(), /kits\[0\].*carry no "preset" tag/);
+  assert.match(by.unmet.problems.join(), /needs Kit "playwright"/);
+  assert.equal(by.kit.kits, undefined, 'an invalid Preset offers nothing to copy');
+});
+
 test('a project manifest saved as a Preset (tags and top-level egress removed, description added) passes presets', () => {
   const p = project([...tag('web-app', WEB.addons), skillEntry('skills/own')], ['cdn.example.com']);
   const mf = JSON.parse(readFileSync(join(p, '.devcontainer/addons.json'), 'utf8'));

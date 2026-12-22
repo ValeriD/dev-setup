@@ -476,6 +476,43 @@ test('SC-09: after a Preset edit, status reports drift with a per-entry diff and
   assert.deepEqual(synced.egress.domains.flatMap((x) => (x.declaredBy.some((b) => b.neededBy !== 'top-level egress') ? [x.domain] : [])), ['cdn.example.com', 'api.search.example.com']);
 });
 
+test('a Kit added to or dropped from a Preset is drift; params the project set are not; resync gives the whole kits array', () => {
+  const addons = [remote];
+  setPreset('stack', { description: 'x', toolchain: 'node', kits: ['cloudflare'], addons });
+  const p = join(root, `p${n++}`);
+  mkdirSync(p);
+  assert.equal(h(['adopt-presets', p, 'stack']).code, 0);
+  assert.equal(h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS]).code, 0);
+  const file = join(p, '.devcontainer/addons.json');
+  const edit = (more) => writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), ...more }));
+  const stack = () => {
+    const r = h(['status', p, '--skip-image-check']);
+    assert.equal(r.code, 0, r.log);
+    return r.doc.presets[0];
+  };
+  assert.equal(stack().state, 'in-sync');
+
+  setPreset('stack', { description: 'x', toolchain: 'node', kits: ['cloudflare', 'playwright'], addons });
+  const gained = stack();
+  assert.equal(gained.state, 'drifted');
+  assert.deepEqual(gained.diff, { added: [], changed: [], removed: [], kits: { added: ['playwright'], removed: [] } });
+  assert.deepEqual(gained.resync.kits, [{ name: 'cloudflare', preset: 'stack' }, { name: 'playwright', preset: 'stack' }]);
+  edit({ kits: gained.resync.kits });
+  assert.equal(stack().state, 'in-sync');
+
+  edit({ kits: [{ name: 'cloudflare', preset: 'stack' }, { name: 'playwright', preset: 'stack', params: { version: '1.55.1' } }, { name: 'codex' }, 'claude'] });
+  assert.equal(stack().state, 'in-sync', 'params aside, and the user\'s own Kits do not count');
+
+  // A Preset that no longer brings any add-on is still found by its Kits.
+  setPreset('stack', { description: 'x', toolchain: 'node', kits: ['playwright'], addons: [] });
+  const lost = stack();
+  assert.deepEqual(lost.diff.kits, { added: [], removed: ['cloudflare'] });
+  assert.deepEqual(lost.resync, { entries: [], kits: [{ name: 'playwright', preset: 'stack', params: { version: '1.55.1' } }, { name: 'codex' }, 'claude'] });
+  edit({ addons: [], kits: lost.resync.kits });
+  assert.equal(stack().state, 'in-sync');
+  assert.equal(h(['assemble', p]).code, 0);
+});
+
 test('status reads the Base and Variant layers from the pinned image without running it, and reports their coverage', () => {
   const image = layersImage();
   const p = project([withEgress(lint(sha.skills[0]), ['cdn.example.com'])], ['api.github.com', 'mine.example.com'], { BASE_TOKEN: '${localEnv:BASE_TOKEN}' });

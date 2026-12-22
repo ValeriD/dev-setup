@@ -1,6 +1,10 @@
 {
   "$schema": "https://raw.githubusercontent.com/ValeriD/dev-setup/main/skills/dev-container/scripts/addons/addons.schema.json",
   "description": "Frontend development: browser testing, architecture, design, Cloudflare and security-audit skills.",
+  "toolchain": "node",
+  "kits": [
+    "playwright"
+  ],
   "addons": [
     {
       "kind": "plugin",
@@ -33,7 +37,8 @@
         "cdn.playwright.dev",
         "playwright.download.prss.microsoft.com",
         "storage.googleapis.com"
-      ]
+      ],
+      "requiresKit": "playwright"
     },
     {
       "kind": "skill",

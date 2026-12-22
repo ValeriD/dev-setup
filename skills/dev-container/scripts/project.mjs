@@ -149,7 +149,7 @@ export function validate([dir], _, { repo }) {
       for (const p of found) problems.push(`.devcontainer/addons.json: ${p}`);
       if (!found.length) {
         entries = manifest.addons.length;
-        presetTags = countTags(manifest.addons);
+        presetTags = countTags(manifest);
         egress = manifest.egress ?? [];
         // Only once devcontainer.json is readable: otherwise its own problem is already reported.
         if (dcRead) secrets = locked ? lockedSecrets(project, manifest, remoteEnv, problems) : checkSecrets(manifest, remoteEnv, problems);

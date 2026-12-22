@@ -20,8 +20,10 @@ import { lastObject, npmView } from './inspect.mjs';
 import { PROJECT, projectLayers } from './image-layers.mjs';
 import { LOCK_FILE } from './lockfile.mjs';
 import {
-  allowing, canon, composeBuildPatEnv, composeEnvExpressionsHash, composeEnvPassed, ENV_EXPRESSIONS_LABEL, egressCoverage, egressDeclarations, extensionIdentity, listPresets, localEnvName, PAT_ENV, readProjectManifest, readRemoteEnv, secretDeclarations, secretSource,
+  allowing, canon, composeBuildPatEnv, composeEnvExpressionsHash, composeEnvPassed, countTags, ENV_EXPRESSIONS_LABEL, egressCoverage, egressDeclarations, extensionIdentity, localEnvName, PAT_ENV, readProjectManifest, readRemoteEnv, secretDeclarations, secretSource,
 } from './manifests.mjs';
+import { kitsWithout, listPresets, tagKit } from './presets.mjs';
+import { kitItem } from './project-render.mjs';
 import { validate } from './project.mjs';
 import { verifyImage } from './registry.mjs';
 
@@ -56,7 +58,7 @@ export function status([dir], { 'skip-image-check': skipImage, domain }, ctx) {
       dir: project,
       problems: validated.problems,
       image: imageStatus(validated, skipImage, ctx),
-      presets: presetStatus(ctx.repo, manifest),
+      presets: presetStatus(ctx, manifest),
       addons: addonAges(manifest.addons),
       layers: layersDoc(image),
       egress: egressStatus(image, layers, domain),
@@ -122,13 +124,13 @@ function imageStatus(validated, skip, ctx) {
 const untagged = ({ preset, ...rest }) => rest;
 
 /**
- * Per adopted Preset (by tag): whether the project's tagged entries still equal the
- * Preset file, the per-entry diff (an entry's egress is part of it), and the
- * exact tagged entries a resync writes.
+ * Per adopted Preset (by tag): whether the project's tagged entries and Kits still equal the
+ * Preset file, the per-entry diff (an entry's egress is part of it), and exactly what a
+ * resync writes. Kits compare by name: their `params` are the project's to change.
  */
-function presetStatus(repo, manifest) {
-  const presets = new Map(listPresets(repo).map((p) => [p.name, p]));
-  const names = [...new Set(manifest.addons.flatMap((e) => (e.preset ? [e.preset] : [])))];
+function presetStatus({ repo, kitsDir }, manifest) {
+  const presets = new Map(listPresets(repo, { kitsDir }).map((p) => [p.name, p]));
+  const names = Object.keys(countTags(manifest));
   return names.map((name) => {
     const tagged = manifest.addons.flatMap((e, index) => (e.preset === name ? [{ index, entry: untagged(e) }] : []));
     const p = presets.get(name);
@@ -151,18 +153,36 @@ function presetStatus(repo, manifest) {
       else added.push(want);
     }
     const removed = left.map((t) => ({ index: t.index, entry: t.entry, describe: describeEntry(t.entry, t.index) }));
-    const drifted = added.length + changed.length + removed.length > 0;
+    const kits = kitDrift(manifest, p);
+    const drifted = added.length + changed.length + removed.length > 0 || kits !== null;
     return {
       ...base,
       state: drifted ? 'drifted' : 'in-sync',
       ...(drifted ? {
-        diff: { added, changed, removed },
+        diff: { added, changed, removed, ...(kits ? { kits: kits.diff } : {}) },
         // Replace the entries at `indexes` with these, in this order. A Preset carries egress
-        // only on its entries, so this carries every egress change too.
-        resync: { entries: p.addons.map((e) => ({ ...e, preset: name })) },
+        // only on its entries, so this carries every egress change too. `kits`, when there, is
+        // the project's whole new `kits` array.
+        resync: { entries: p.addons.map((e) => ({ ...e, preset: name })), ...(kits ? { kits: kits.resync } : {}) },
       } : {}),
     };
   });
+}
+
+/** The Kits a Preset gained or lost since the project copied it: null when none. */
+function kitDrift(manifest, preset) {
+  const kits = manifest.kits ?? [];
+  const wanted = preset.kits.map((k) => kitItem(k).name);
+  const tagged = kits.flatMap((k, index) => (k.preset === preset.name ? [{ index, name: k.name }] : []));
+  const added = preset.kits.filter((k) => !tagged.some((t) => t.name === kitItem(k).name));
+  const removed = tagged.filter((t) => !wanted.includes(t.name));
+  if (!added.length && !removed.length) return null;
+  const staying = [...manifest.addons.filter((e) => e.preset !== preset.name), ...preset.addons];
+  const neededBy = (name) => staying.filter((e) => e.requiresKit === name).map(describeEntry);
+  return {
+    diff: { added: added.map((k) => kitItem(k).name), removed: removed.map((t) => t.name) },
+    resync: [...kitsWithout(kits, removed.map((t) => t.index), neededBy).kits, ...added.map((k) => tagKit(k, preset.name))],
+  };
 }
 
 // ---------- Pinned Ref ages ----------

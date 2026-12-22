@@ -1,6 +1,6 @@
 // Thin CLI router for the dev-container helper. Each subcommand returns { doc, code }
 // for the entry point to print; domain logic lives in registry.mjs, project.mjs,
-// plans.mjs, assembler.mjs, inspect.mjs, and status.mjs.
+// plans.mjs, presets.mjs, assembler.mjs, inspect.mjs, and status.mjs.
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -10,7 +10,8 @@ import { COSIGN_IMAGE, DEVCONTAINER_CLI } from './docker.mjs';
 import { bindSecrets, ENV_NAME, isSet } from './secret-provider.mjs';
 import { UsageError } from './errors.mjs';
 import { inspect } from './inspect.mjs';
-import { planDisallow, planRemove, planRemovePreset, planRemoveSecret, presets } from './plans.mjs';
+import { kits, planDisallow, planRemove, planRemoveKit, planRemovePreset, planRemoveSecret, presets } from './plans.mjs';
+import { adoptPresets } from './presets.mjs';
 import {
   defaultVscodeSettings, firstLockfile, frozenInstall, importLockfile, LOCKFILES,
   projectFacts, requireToolchain, resolveTarget, up, validate,
@@ -52,8 +53,15 @@ const USAGE = `usage: dev-container.mjs <command> [args]
                                                 "changed" lists the files whose content changed
   validate DIR                                  check .devcontainer/devcontainer.json and addons.json, and name each
                                                 generated file that is stale or edited by hand (read-only)
-  presets [--name NAME]                         list Presets (catalog/presets/*.json) with descriptions and problems
-  plan-remove-preset DIR NAME                   which entries removing a Preset drops, and their egress (read-only)
+  kits                                          list Kits (catalog/kits/) with description, type, required params and Secrets
+  presets [--name NAME]                         list Presets (catalog/presets/*.json) with their Kits, Add-ons and problems
+  adopt-presets DIR NAME[,NAME...] [--toolchain NAME]
+                                                copy Presets (Toolchain, Kits, Add-ons) into addons.json, all or none;
+                                                works before the first assemble; --toolchain when none is recorded yet
+  plan-remove-preset DIR NAME                   which entries and Kits removing a Preset drops, which Kits stay and why,
+                                                and the egress and Secrets that go (read-only)
+  plan-remove-kit DIR KIT                       the sidecars, egress and Secrets that go with a Kit, or refuse naming
+                                                what needs it (read-only)
   inspect SOURCE [--ref REF] [--path PATH] [--plugin NAME] [--kind KIND] [--agents claude,codex]
           [--name NAME] [--event EVENT] [--matcher M] [--env NAME]... [--bearer-token-env NAME] [--project DIR]
                                                 resolve a Pinned Ref, fetch read-only, list what the Agent Add-on
@@ -106,6 +114,9 @@ const COMMANDS = {
   },
   validate: { positionals: 1, options: {}, fn: validate },
   presets: { positionals: 0, options: { name: { type: 'string' } }, fn: presets },
+  kits: { positionals: 0, options: {}, fn: kits },
+  'adopt-presets': { positionals: 2, options: { toolchain: { type: 'string' } }, fn: adoptPresets },
+  'plan-remove-kit': { positionals: 2, options: {}, fn: planRemoveKit },
   'plan-remove-preset': { positionals: 2, options: {}, fn: planRemovePreset },
   inspect: {
     positionals: 1,
