@@ -47,7 +47,7 @@ A secret (Secret) is a host environment variable the container receives by name.
 
 Then tell the user, with the `hostEnv` from `validate` filled in for `NAME` (it differs from the secret's name when `hostEnv` maps it) and the value left to them:
 
-> Export `NAME` on the host before the container starts, e.g. in your shell profile: `export NAME=<your value>`. VS Code and `devcontainer up` read it from the environment they were started from. The value stays on your machine; only the reference is in the repository. While it is unset, the container start prints a warning naming it (and the MCP server that needs it, or "container-wide").
+> Export `NAME` on the host before the container starts, e.g. in your shell profile: `export NAME=<your value>`. VS Code and `devcontainer up` read it from the environment they were started from. The value stays on your machine; only the reference is in the repository. While it is unset the container still starts, with the variable empty; `H status <dir>` lists it in `env.missing`.
 
 When the project is bound to a Secret Provider (`H status <dir> --skip-image-check` shows an `env.provider.name` other than `env`), tell the user instead to add `NAME` in the secret manager, in the project and environment bound, and to apply it with `H up <dir> --recreate`: see [secret-providers.md](secret-providers.md).
 

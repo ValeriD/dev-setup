@@ -23,21 +23,29 @@ An additive, scratch-built OCI image containing a Kit's binaries and static poli
 _Avoid_: Kit overlay, overlay, layer image
 
 **Preset**:
-A named starting recipe combining a Toolchain, a set of Kits, and default Agent Add-ons for a common kind of project.
+A named starting recipe combining a Toolchain, a set of Kits, and default Agent Add-ons for a common kind of project. It is copied into a Consuming Project, never referenced.
 _Avoid_: Template, profile, starter pack
 
 **Consuming Project**:
 A project that develops inside an assembled Dev Container configured from this catalogue.
 _Avoid_: Client project, downstream repo
 
+**Project Manifest**:
+`.devcontainer/addons.json` of a Consuming Project: every choice for it (Toolchain, Kits and their params, Agent Add-ons, egress domains, Secret names). It is also the project's Add-on Manifest.
+_Avoid_: Project config, settings file
+
+**Lockfile**:
+`.devcontainer/addons.lock.json`: the image digests and the copies of the Base, Toolchain and Kit definitions that a Consuming Project is generated from. Images are resolved only on the first assemble, when something is added that it lacks (such as a Kit), on an update, and on a migration for an image the older project never pinned.
+_Avoid_: Pin file, cache
+
 ### Dev Container & Boundary
 
 **Dev Container**:
-The assembled multi-container Compose stack in a Consuming Project: the rootless development container, Egress Proxy, optional MCP Gateway, and any Service Kit sidecars.
+The assembled multi-container Compose stack in a Consuming Project: the rootless development container, Egress Proxy, optional MCP Gateway, and any Service Kit sidecars. It is generated from the Project Manifest and the Lockfile, and is not customised by hand.
 _Avoid_: Sandbox, workspace container
 
 **Internal Network**:
-The isolated container network with no direct internet route that connects the development container, Egress Proxy, MCP Gateway, and Service Kit sidecars.
+The isolated container network with no direct internet route that connects the development container, Egress Proxy, MCP Gateway, and Service Kit sidecars. A sidecar may instead share the development container's network namespace (the Playwright browser does).
 _Avoid_: Sandbox network, internal bridge, private VLAN
 
 **Egress Network**:
