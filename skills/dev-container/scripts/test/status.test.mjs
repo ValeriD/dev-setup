@@ -291,7 +291,7 @@ test('up adds the shadow warning, by name only, for a name set on the host and b
 test('status notes an unset PAT host variable by name, never its value, and only when devcontainer.json passes one', () => {
   const p = join(root, `p${n++}`);
   mkdirSync(p);
-  assert.equal(h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS, '--pat-env-var', 'MY_PAT']).code, 0);
+  assert.equal(h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS, '--pat-env-var', 'MY_PAT', '--github-repo', 'acme/web']).code, 0);
 
   const unset = h(['status', p, '--skip-image-check']);
   assert.equal(unset.code, 0, unset.log);
@@ -315,7 +315,7 @@ test('status notes an unset PAT host variable by name, never its value, and only
 test('a Kit Secret only egress-proxy receives is reported in env.secrets and env.missing, warned on when shadowed, and the PAT stays under env.pat', () => {
   const p = join(root, `p${n++}`);
   mkdirSync(p);
-  assert.equal(h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS, '--pat-env-var', 'MY_PAT']).code, 0);
+  assert.equal(h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS, '--pat-env-var', 'MY_PAT', '--github-repo', 'acme/web']).code, 0);
   const compose = join(p, '.devcontainer/docker-compose.yml');
   const patLine = readFileSync(compose, 'utf8').match(/^(\s*)DEV_SETUP_GITHUB_PAT:.*$/m);
   writeFileSync(compose, readFileSync(compose, 'utf8').replace(patLine[0], `${patLine[0]}\n${patLine[1]}KIT_API_TOKEN: \${KIT_API_TOKEN:-}`));

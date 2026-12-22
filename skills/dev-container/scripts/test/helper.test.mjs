@@ -4,7 +4,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -102,11 +102,12 @@ test('resolve-target: URL goes under the projects root, new names too, local fol
 
 test('assemble writes a .devcontainer that validate accepts', () => {
   const p = dir({ 'package.json': '{}' });
-  const r = h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS, '--pat-env-var', 'MY_PAT']);
+  const r = h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS, '--pat-env-var', 'MY_PAT', '--github-repo', 'acme/web']);
   assert.equal(r.code, 0, r.err);
   assert.deepEqual(r.doc.files.sort(), [
     '.devcontainer/Dockerfile',
     '.devcontainer/addons.json',
+    '.devcontainer/addons.lock.json',
     '.devcontainer/addons.resolved.json',
     '.devcontainer/devcontainer.json',
     '.devcontainer/docker-compose.yml',
@@ -123,6 +124,23 @@ test('assemble writes a .devcontainer that validate accepts', () => {
   assert.deepEqual(v.doc.problems, []);
   assert.equal(v.doc.image, IMAGE);
   assert.equal(v.doc.toolchain, 'node', 'the Toolchain is read from the image repository');
+});
+
+test('assemble DIR regenerates from the manifest and lockfile, reading the origin without ever running git', () => {
+  const p = dir({ 'package.json': '{}', '.git/config': '[remote "origin"]\n\turl = git@github.com:acme/web.git\n' });
+  const bin = dir({ git: '#!/bin/sh\ntouch "$0.ran"\n' });
+  chmodSync(join(bin, 'git'), 0o755);
+  const env = { PATH: `${bin}:${process.env.PATH}` };
+  const first = h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS], { env });
+  assert.equal(first.code, 0, first.out);
+  const read = () => snapshot(join(p, '.devcontainer')).map((f) => [f, readFileSync(join(p, '.devcontainer', f), 'utf8')]);
+  const before = read();
+  const again = h(['assemble', p], { env });
+  assert.equal(again.code, 0, again.out);
+  assert.equal(again.doc.githubRepo, 'acme/web');
+  assert.deepEqual(read(), before);
+  assert.ok(!existsSync(join(bin, 'git.ran')), 'git was never run');
+  assert.equal(h(['validate', p]).code, 0);
 });
 
 test('assemble refuses a tag-only image, unknown options and unknown toolchain, writing nothing', () => {
@@ -150,6 +168,7 @@ test('assemble --replace swaps an existing .devcontainer/ and lists what it remo
   assert.deepEqual(snapshot(join(p, '.devcontainer')), [
     'Dockerfile',
     'addons.json',
+    'addons.lock.json',
     'addons.resolved.json',
     'devcontainer.json',
     'docker-compose.yml',

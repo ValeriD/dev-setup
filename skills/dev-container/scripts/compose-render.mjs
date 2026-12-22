@@ -166,8 +166,9 @@ export function renderDevcontainerJson(plan) {
     remoteUser: plan.toolchainUser,
     shutdownAction: 'stopCompose',
     initializeCommand: 'test -d .git || git init -q; mkdir -p .git/hooks .vscode .devcontainer; touch .git/config',
-    // Git identity and Secrets pass through compose `environment`; project Secrets add their own lines here.
-    remoteEnv: {},
+    // Git identity and proxy-injected Secrets pass through compose `environment`; declared project Secrets are
+    // `${localEnv:NAME}` references here, never values.
+    remoteEnv: plan.remoteEnv ?? {},
   };
   return `${JSON.stringify(dc, null, 2)}\n`;
 }

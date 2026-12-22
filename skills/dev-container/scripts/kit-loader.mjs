@@ -426,7 +426,7 @@ function packageJsonFiles(projectDir) {
  * Detect a parameter value from the project (currently `package.json:<pkg>`,
  * read from the root and pnpm workspace package.json files).
  */
-function detectParamFromProject(detectFrom, projectDir) {
+export function detectParamFromProject(detectFrom, projectDir) {
   const sep = detectFrom.indexOf(':');
   if (sep <= 0) return null;
   const sourceFile = detectFrom.slice(0, sep);
@@ -447,12 +447,12 @@ function detectParamFromProject(detectFrom, projectDir) {
     const version = raw.trim().replace(/^[~^=v]+/, '');
     if (!EXACT_VERSION_RE.test(version)) {
       throw new ManifestError([
-        `cannot auto-detect pinned version for "${targetKey}" from ${file}: "${raw}" is not a pinned semver (pass --param explicitly)`,
+        `cannot auto-detect pinned version for "${targetKey}" from ${file}: "${raw}" is not a pinned semver (set the Kit's param explicitly: kits[].params in addons.json, or --param)`,
       ]);
     }
     if (found && found.version !== version) {
       throw new ManifestError([
-        `conflicting versions of "${targetKey}": ${found.file} has ${found.version}, ${file} has ${version} (pass --param explicitly)`,
+        `conflicting versions of "${targetKey}": ${found.file} has ${found.version}, ${file} has ${version} (set the Kit's param explicitly: kits[].params in addons.json, or --param)`,
       ]);
     }
     found ??= { version, file };

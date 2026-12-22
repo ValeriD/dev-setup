@@ -1,0 +1,159 @@
+// Pure rendering of a Consuming Project's generated `.devcontainer/` files from its manifest,
+// its lockfile and the inputs detected from the project. Reads nothing from the project or the
+// catalogue and writes nothing, so the same arguments always give the same text.
+import {
+  DEFAULT_MCP_GATEWAY_URL,
+  ManifestError,
+  renderMcpGatewayConfig,
+  secretDeclarers,
+} from './addons/index.mjs';
+import { renderComposeYaml, renderDevcontainerJson } from './compose-render.mjs';
+import { renderDevDockerfile, renderSidecarDockerfiles } from './dockerfile-render.mjs';
+import { DEFAULT_AGENT_KITS, mergeAssembly, resolveKitParams } from './kit-loader.mjs';
+import { inputHash } from './lockfile.mjs';
+import { PAT_ENV } from './manifests.mjs';
+
+const json = (doc) => `${JSON.stringify(doc, null, 2)}\n`;
+
+/** A `kits[]` item as an object: a string is an untagged Kit. */
+export const kitItem = (item) => (typeof item === 'string' ? { name: item } : item);
+
+/** The names of the Kits to assemble, in assembly order: the default Agent Kits when no Agent Kit is listed, then `kits[]`. */
+export function kitNames(manifest) {
+  const listed = (manifest.kits ?? []).map((i) => kitItem(i).name);
+  const hasAgent = listed.some((name) => DEFAULT_AGENT_KITS.includes(name));
+  return [...new Set([...(hasAgent ? [] : DEFAULT_AGENT_KITS), ...listed])];
+}
+
+/**
+ * The Kits to assemble: the manifest's `kits[]` collapsed by name (one Kit may be listed once
+ * per Preset tag and once untagged).
+ * @returns {Map<string, Record<string, string>>} name -> its `params`, in assembly order
+ */
+export function selectKits(manifest) {
+  const items = (manifest.kits ?? []).map(kitItem);
+  const selected = new Map(kitNames(manifest).map((name) => [name, {}]));
+  const problems = [];
+  for (const { name, params = {} } of items) {
+    const merged = selected.get(name);
+    for (const [key, value] of Object.entries(params)) {
+      if (key in merged && merged[key] !== value) {
+        problems.push(`kit "${name}": conflicting params "${key}" (${JSON.stringify(merged[key])} vs ${JSON.stringify(value)}); give every kits[] entry of this Kit the same value`);
+      }
+      merged[key] = value;
+    }
+  }
+  if (problems.length) throw new ManifestError(problems);
+  return selected;
+}
+
+/**
+ * `remoteEnv`: one `${localEnv:HOST}` reference per declared Secret that no compose service
+ * already handles. A Secret the Egress Proxy injects stays out of `dev` (INV-3).
+ */
+function remoteEnvFor(plan, declared, hostEnv) {
+  const proxyHostVars = new Set([PAT_ENV, plan.patEnvVar]);
+  for (const name of Object.keys(plan.egressProxyEnv)) {
+    if (name !== PAT_ENV) proxyHostVars.add(hostEnv[name] ?? name);
+  }
+  const problems = [];
+  const lines = [];
+  for (const name of [...declared].sort()) {
+    if (name in plan.devEnv || name in plan.egressProxyEnv) continue;
+    const host = hostEnv[name] ?? name;
+    if (proxyHostVars.has(host)) {
+      problems.push(`INV-3 violation: Secret ${name} would pass the host variable ${host} into dev, but that variable belongs to the Egress Proxy`);
+    }
+    lines.push([name, `\${localEnv:${host}}`]);
+  }
+  if (problems.length) throw new ManifestError(problems);
+  return Object.fromEntries(lines);
+}
+
+/**
+ * The assembly plan of a manifest, its lockfile's definitions and the detected inputs.
+ * `plan.mcpGatewayImage` is undefined when the lockfile has no pin for it.
+ */
+export function planProject({ manifest, lock, detected }) {
+  if (manifest.toolchain !== lock.toolchain.name) {
+    throw new ManifestError([`the lockfile is for Toolchain "${lock.toolchain.name}", not "${manifest.toolchain}"`]);
+  }
+  const hostEnv = manifest.hostEnv ?? {};
+  if (PAT_ENV in hostEnv) throw new ManifestError([`hostEnv: set "patEnvVar" to rename the host variable of ${PAT_ENV}`]);
+
+  const params = {};
+  const kits = [...selectKits(manifest)].map(([name, chosen]) => {
+    const definition = lock.kits[name];
+    if (!definition) throw new ManifestError([`the lockfile has no definition of kit "${name}"`]);
+    const unknown = Object.keys(chosen).filter((key) => !Object.hasOwn(definition.params ?? {}, key));
+    if (unknown.length) throw new ManifestError(unknown.map((key) => `kit "${name}" has no parameter "${key}"`));
+    const { kit, resolvedParams } = resolveKitParams(definition, {
+      explicitParams: { ...detected.params?.[name], ...chosen },
+    });
+    if (Object.keys(resolvedParams).length) params[name] = resolvedParams;
+    return kit;
+  });
+
+  const githubRepo = manifest.githubRepo ?? detected.githubRepo ?? null;
+  const plan = mergeAssembly({
+    toolchain: lock.toolchain.name,
+    toolchainUser: lock.toolchain.remoteUser,
+    devImage: lock.images.toolchain,
+    egressProxyImage: lock.images.egressProxy,
+    mcpGatewayImage: lock.images.mcpGateway,
+    addonBuilderImage: lock.images.addonBuilder,
+    githubRepo,
+    patEnvVar: manifest.patEnvVar ?? PAT_ENV,
+    baseManifest: lock.base,
+    toolchainManifest: lock.toolchain.manifest,
+    kits,
+    projectManifest: manifest,
+    activeAgents: kits.filter((k) => k.type === 'agent').map((k) => k.name),
+  });
+
+  const declared = [...secretDeclarers(plan.mergedAddons.addons, plan.mergedAddons.secrets).keys()];
+  plan.remoteEnv = remoteEnvFor(plan, declared, hostEnv);
+  for (const name of Object.keys(plan.egressProxyEnv)) {
+    if (name !== PAT_ENV && hostEnv[name]) plan.egressProxyEnv[name] = `\${${hostEnv[name]}:-}`;
+  }
+  const unusedHostEnv = Object.keys(hostEnv).filter((n) => !declared.includes(n) && !(n in plan.egressProxyEnv));
+  return { plan, params, githubRepo, secrets: declared, unusedHostEnv };
+}
+
+/**
+ * Render every generated file.
+ * @param {object} args
+ * @param {object} args.manifest parsed, valid `addons.json`
+ * @param {object} args.lock `addons.lock.json` data (its `inputHash` is not read)
+ * @param {{githubRepo: string|null, params: object}} args.detected from `detectInputs`
+ * @returns {{files: Record<string, string|null>, inputHash: string, plan: object, params: object,
+ *   githubRepo: string|null, secrets: string[], unusedHostEnv: string[], gatewayServers: string[]}}
+ *   `files` maps a project-relative path to its text, or null when the file must not exist
+ */
+export function renderProject({ manifest, lock, detected }) {
+  const planned = planProject({ manifest, lock, detected });
+  const { plan } = planned;
+  if (plan.hasGateway && !plan.mcpGatewayImage) {
+    throw new ManifestError(['the lockfile has no MCP Gateway image, which the stdio MCP servers need']);
+  }
+  const gateway = plan.hasGateway ? renderMcpGatewayConfig(plan.mergedAddons.addons) : null;
+  const files = {
+    '.devcontainer/addons.resolved.json': json({
+      agents: plan.activeAgents,
+      gatewayUrl: lock.gatewayUrl ?? DEFAULT_MCP_GATEWAY_URL,
+      addons: plan.mergedAddons.addons.map(({ layer: _layer, ...entry }) => entry),
+    }),
+    '.devcontainer/egress-proxy.json': json({ allowDomains: plan.allowDomains, injectRoutes: plan.injectRoutes }),
+    '.devcontainer/mcp-gateway.json': gateway && json(gateway),
+    '.devcontainer/Dockerfile': renderDevDockerfile(plan),
+    '.devcontainer/docker-compose.yml': renderComposeYaml(plan),
+    '.devcontainer/devcontainer.json': renderDevcontainerJson(plan),
+    ...Object.fromEntries(Object.entries(renderSidecarDockerfiles(plan)).map(([name, text]) => [`.devcontainer/${name}`, text])),
+  };
+  return {
+    ...planned,
+    files,
+    inputHash: inputHash(manifest, detected),
+    gatewayServers: gateway ? gateway.servers.map((s) => s.name).sort() : [],
+  };
+}

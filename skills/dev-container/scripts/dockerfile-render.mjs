@@ -70,6 +70,7 @@ export function renderDevDockerfile(plan) {
 export const SIDECAR_PNPM_VERSION = '11.0.0';
 
 export const sidecarDockerfileName = (service) => `sidecar-${service}.Dockerfile`;
+export const SIDECAR_DOCKERFILE_RE = /^sidecar-[a-z0-9_-]+\.Dockerfile$/;
 
 /**
  * Pure: `{ <file name>: <Dockerfile> }` for every sidecar of an assembly plan that is

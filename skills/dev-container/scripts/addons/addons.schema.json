@@ -11,12 +11,43 @@
     "description": { "type": "string", "minLength": 1, "description": "One line saying what the set is for. Required in a Preset file (presets/<name>.json); ignored by addon-builder." },
     "notes": { "type": "array", "items": { "type": "string" }, "description": "Free-form notes; ignored by addon-builder." },
     "toolchain": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "description": "Optional default Toolchain in a Preset recipe (e.g. 'node')." },
-    "kits": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" }, "description": "Optional default Kits in a Preset recipe (e.g. ['claude', 'cloudflare'])." },
+    "kits": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/definitions/kit" }, "description": "The Kits of a project or Preset recipe: a name, or { name, preset?, params? }. One Kit may be listed once per preset tag and once untagged." },
+    "githubRepo": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", "not": { "type": "string", "pattern": "(gh[pousr]_|github_pat_)[A-Za-z0-9]" }, "description": "owner/repo the GitHub route is scoped to. Only needed when the project's origin remote is absent or wrong." },
+    "patEnvVar": { "$ref": "#/definitions/hostVarName", "description": "Name of the host variable holding the repository PAT, when not DEV_SETUP_GITHUB_PAT. Never the value." },
+    "hostEnv": { "type": "object", "propertyNames": { "pattern": "^[A-Z_][A-Z0-9_]*$" }, "additionalProperties": { "$ref": "#/definitions/hostVarName" }, "description": "Secret name -> name of the host variable holding it, when the two differ. Names only, never values." },
     "addons": { "type": "array", "items": { "$ref": "#/definitions/entry" } },
     "egress": { "$ref": "#/definitions/domains", "description": "Domains the layer itself needs, independent of any entry. Removing an Add-on never removes one of these; a domain an Add-on needs goes on that entry's own egress." },
     "secrets": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^[A-Z_][A-Z0-9_]*$" }, "description": "Declared host Secret env var names (names only, never values)." }
   },
   "definitions": {
+    "kitName": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+    "hostVarName": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[A-Z_][A-Z0-9_]*$",
+      "not": { "type": "string", "pattern": "^(AKIA|ASIA)[A-Z0-9]{16}$" },
+      "description": "An upper-case environment variable name. A token or key does not match."
+    },
+    "paramValue": {
+      "type": "string",
+      "maxLength": 128,
+      "not": { "type": "string", "pattern": "^(gh[pousr]_|github_pat_|glpat-|sk-|xox[abprs]-|npm_|eyJ|AKIA|ASIA)" }
+    },
+    "kit": {
+      "anyOf": [
+        { "$ref": "#/definitions/kitName" },
+        {
+          "type": "object",
+          "required": ["name"],
+          "additionalProperties": false,
+          "properties": {
+            "name": { "$ref": "#/definitions/kitName" },
+            "preset": { "$ref": "#/definitions/presetName" },
+            "params": { "type": "object", "propertyNames": { "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*$" }, "additionalProperties": { "$ref": "#/definitions/paramValue" } }
+          }
+        }
+      ]
+    },
     "domain": {
       "type": "string",
       "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$",

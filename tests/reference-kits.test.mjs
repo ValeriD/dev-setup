@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assembleProject, loadKit } from '../skills/dev-container/scripts/assembler.mjs';
+import { assembleProject, loadKit, renderFromDisk } from '../skills/dev-container/scripts/assembler.mjs';
 import { run as runSkill } from '../skills/dev-container/scripts/commands.mjs';
 import { validateConfig as validateGatewayConfig } from '../core/mcp-gateway/config.mjs';
 import { addMcpFixtureKit, makePinnedKitsDir } from './kit-fixtures.mjs';
@@ -174,6 +174,9 @@ test('playwright: another major.minor adds a second server for project tests, an
     assert.doesNotMatch(read('sidecar-playwright.Dockerfile'), /1\.62\.1/);
 
     write('package.json', {});
+    const { files, inputHash, lockedHash } = renderFromDisk(proj);
+    assert.equal(files['.devcontainer/sidecar-playwright-project.Dockerfile'], null, 'a leftover sidecar file is reported');
+    assert.notEqual(inputHash, lockedHash);
     assert.deepEqual(assemble().sidecars, ['playwright']);
     assert.ok(!existsSync(join(proj, '.devcontainer/sidecar-playwright-project.Dockerfile')));
     assemble({ kits: [] });
@@ -197,12 +200,13 @@ test('playwright: the version comes from the root and pnpm workspace package.jso
 
     write('package.json', usesPlaywright('1.63.0'));
     assert.throws(() => assemble(), /conflicting versions of "@playwright\/test": package\.json has 1\.63\.0, apps\/web\/package\.json has 1\.62\.1/);
-    // An explicit value settles a conflict.
-    assert.deepEqual(assemble({ params: { 'playwright.version': '1.63.0' } }).params, { playwright: { version: '1.63.0' } });
-
     write('package.json', {});
     write('tools/e2e/nested/package.json', usesPlaywright('latest'));
     assert.throws(() => assemble(), /from tools\/e2e\/nested\/package\.json: "latest" is not a pinned semver/);
+
+    // An explicit value settles it, and is saved for the next run.
+    assert.deepEqual(assemble({ params: { 'playwright.version': '1.63.0' } }).params, { playwright: { version: '1.63.0' } });
+    assert.deepEqual(assemble().params, { playwright: { version: '1.63.0' } });
   });
 });
 
