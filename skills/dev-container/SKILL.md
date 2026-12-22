@@ -1,6 +1,6 @@
 ---
 name: dev-container
-description: Wire a project to a hardened dev-setups Dev Container from the host. Use when the user wants to onboard a project (a local folder, a GitHub URL, or a new repo) onto a Dev Container, migrate an existing project (its own dev container, npm or yarn lockfile) onto one, update its Toolchain image, allow or disallow an egress domain, add or remove a Secret (by host environment variable name) for an MCP server or the whole container, add or remove an Agent Add-on (skill, plugin, hook, MCP server) after reviewing it, adopt, remove, save, edit or resync a Preset, or show a project's Dev Container status (image, Presets, Pinned Ref ages, egress, missing host variables, pending recreate).
+description: Wire a project to a hardened dev-setups Dev Container from the host. Use when the user wants to onboard a project (a local folder, a GitHub URL, or a new repo) onto a Dev Container, migrate an existing project (its own dev container, npm or yarn lockfile) onto one, update its Toolchain image, allow or disallow an egress domain, add or remove a Secret (by host environment variable name) for an MCP server or the whole container, add or remove an Agent Add-on (skill, plugin, hook, MCP server) after reviewing it, list, add or remove a Kit (a browser, a CLI, a companion service), adopt, remove, save, edit or resync a Preset, or show a project's Dev Container status (image, Presets, Pinned Ref ages, egress, missing host variables, pending recreate).
 ---
 
 # dev-container
@@ -50,6 +50,9 @@ An edit to `addons.json` reaches the container only through the files generated 
 - **Migrate** a project that has its own `.devcontainer/` or an npm or yarn lockfile: read [references/migrate.md](references/migrate.md) and follow it.
 - **Update** the image ("update my dev container", a newer image, new Agent versions): read [references/update.md](references/update.md) and follow it.
 - **Egress and secrets**: allow or disallow a domain, or add or remove a Secret by name (for an MCP server or container-wide): read [references/egress-and-secrets.md](references/egress-and-secrets.md) and follow the matching section.
-- **Presets**: adopt one in a project, remove one from a project, save a project's Agent Add-ons as a Preset, or edit a Preset: read [references/presets.md](references/presets.md) and follow the matching section.
+- **Kits**: list them, or add or remove one in a project: read [references/kits.md](references/kits.md) and follow the matching section.
+- **Presets**: adopt one in a project, remove one from a project, save a project's Kits and Agent Add-ons as a Preset, or edit a Preset: read [references/presets.md](references/presets.md) and follow the matching section.
 - **Add or remove one Agent Add-on** (a skill, plugin, hook or MCP server, by name, repository, package or URL): read [references/addons.md](references/addons.md) and follow the matching section.
 - **Status** ("what am I running", "is anything out of date") or **resync a Preset** in a project: read [references/status.md](references/status.md) and follow the matching section.
+
+"Add this to my setup" changes the project. A Preset is the recipe for future projects, and changing it is a separate operation: do it when the user names the Preset. Ask which of the two they mean only when the request fits both.

@@ -35,7 +35,7 @@ Then, in Claude Code on your host, run `/dev-container`. It can:
 - set up a local folder, a GitHub URL or a new repository;
 - migrate a project that has its own dev container or an npm or yarn lockfile;
 - update the image;
-- add or remove egress domains, Secret names, Agent Add-ons, and Presets;
+- add or remove Presets, Kits, Agent Add-ons, egress domains, and Secret names;
 - show the project's status.
 
 It never commits. The skill finds this repository through the symlink, so if you move the checkout, run `ln -sfn` again.

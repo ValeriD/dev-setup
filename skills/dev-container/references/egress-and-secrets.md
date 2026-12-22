@@ -20,10 +20,10 @@ Only the project's own domains, the top-level `egress` of `.devcontainer/addons.
 
 1. Run `H plan-disallow <dir> <domain>`. It is read-only, and reads the Base and Toolchain layers from the image the project pins.
    - `ok: true`: show the plan: `remove` takes the domain out of the top-level `egress`. Name each `subdomainsStayAllowed` domain with its `layer` and `neededBy`: it stays reachable on its own. If `coveredBy` is present, the line is redundant: say the domain stays reachable through each covering `domain` (`coveredNote`), so removing it changes nothing reachable. If `note` is present, say Base and Toolchain coverage couldn't be checked, so one of those layers may still allow the domain.
-   - `ok: false` with `neededBy`: refuse, and write nothing. Name each needer with its `domain`, `layer` and `neededBy`, and say what would disallow it instead: a Base or Toolchain domain can't be removed from a project; a domain on an entry goes when that entry is removed ([addons.md](addons.md)); a parent domain on an entry or in a layer (a different `domain`) keeps all its subdomains allowed, so disallowing it means disallowing that parent.
+   - `ok: false` with `neededBy`: refuse, and write nothing. Name each needer with its `domain`, `layer` and `neededBy`, and say what would disallow it instead: a Base or Toolchain domain can't be removed from a project; a Kit's domain (`layer: "Kit <name>"`) goes when that Kit is removed ([kits.md](kits.md)); a domain on an entry goes when that entry is removed ([addons.md](addons.md)); a parent domain on an entry or in a layer (a different `domain`) keeps all its subdomains allowed, so disallowing it means disallowing that parent.
    - `ok: false` with `allowedBy`: the domain isn't in the top-level `egress`. Say who allows it, as above, and write nothing.
 2. Ask once to apply the plan. On yes, delete the domain from the top-level `egress` array (drop the array if it is now empty). Leave every entry's `egress` alone.
-3. Run `H assemble <dir>` and show the diff ([Apply](../SKILL.md#apply)): the domain leaves `egress-proxy.json`, unless a remaining declaration, such as a Kit's, still lists it. Say so when it stays.
+3. Run `H assemble <dir>` and show the diff ([Apply](../SKILL.md#apply)): the domain leaves `egress-proxy.json`, unless a layer the plan could not check still lists it. Say so when it stays.
 
 **Done when `H validate <dir>` returns `ok: true` and its `egress` no longer lists the domain, or the plan was refused or declined.**
 

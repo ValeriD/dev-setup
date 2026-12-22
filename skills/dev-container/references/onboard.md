@@ -21,28 +21,33 @@ After a clone or `git init`, run `H resolve-target <path>` again: the facts from
 Run `H toolchains --dir <path>`.
 
 - `ambiguous` false: propose `proposal`, naming the files in `matches[].signals` that point to it. Continue unless the user picks another.
-- `ambiguous` true: no or several Toolchains match. Show every Toolchain with its `description` and ask which one.
+- `ambiguous` true: no or several Toolchains match. When onboarding, leave it open: a Preset chosen in step 2a may name it. Otherwise, or when it is still open after that choice, show every Toolchain with its `description` and ask which one.
 
-**Done when one Toolchain name is chosen.**
+**Done when one Toolchain name is chosen, or left open for step 2a.**
+
+## 2a. Choose Presets and Kits
+
+1. Run `H presets` and `H kits`, and ask one question: which Presets, and which Kits besides (any number, or none). Show each Preset without `problems` with its `description` and the `kits` it brings, and each Kit that is not `default` with its `description`, `secrets` and `requiredParams`. Leave out what does not support the Toolchain from step 2. If the user needs something no Kit provides, **Add** in [kits.md](kits.md) says what to do.
+2. If they chose Presets, follow **Adopt** in [presets.md](presets.md), passing the Toolchain from step 2. It writes `.devcontainer/addons.json` before anything is assembled. The `toolchain` it returns is the one to use from here on.
+3. Kits chosen on their own: after adopting a Preset, append `{ "name": "<kit>" }` for each to `kits` in `addons.json` ([kits.md](kits.md) says what listing an Agent Kit does). Without a Preset that file does not exist yet, so pass them to step 3 as `--kits <kit>,<kit>`.
+
+**Done when the Toolchain is known and every chosen Preset and Kit is in `addons.json` or noted for `--kits`.**
 
 ## 3. Assemble `.devcontainer/`
 
-1. `H verify-image <toolchain>` resolves the Toolchain's published image to a digest and verifies its signature and provenance. On `ok: false`, report `failed`, `error` and `detail`, and stop: nothing is written without a verified image. On success, `image` is the reference to use.
-2. `H assemble <toolchain> <path> --image <image>`. Add `--pat-env-var <NAME>` only if the user names a different host variable for their repository PAT, `--addons-pat-env-var <NAME>` likewise for the add-ons PAT, and `--kits <list>` if they pick specific Kits.
+1. `H verify-image <toolchain>` resolves the Toolchain's published image to a digest and verifies its signature and provenance. On `ok: false`, report `failed`, `error` and `detail`, and stop: nothing is assembled without a verified image. On success, `image` is the reference to use.
+2. `H assemble <toolchain> <path> --image <image>`. It keeps the Kits and Agent Add-ons already in `addons.json`. Add only what applies:
+   - `--kits <list>`: Kits chosen without any Preset. It names the project's whole set, so leave it out once a Preset was adopted.
+   - `--param <kit>.<param>=<value>`: a param `assemble` reports as missing or conflicting; ask the user for the value.
+   - `--pat-env-var <NAME>` / `--addons-pat-env-var <NAME>`: the user names a different host variable for that token.
+3. On `ok: false` nothing was generated: show `problems`, settle them with the user, and run it again.
+4. Show the user what was set up, as step 2 of [Apply](../SKILL.md#apply) says: Agents, Kits, `sidecars`, `egress`, `secrets`, and every `warnings` line.
 
 This records the choices in `.devcontainer/addons.json`, pins what they resolve to in `addons.lock.json`, and generates the other files in `.devcontainer/` from the two.
 
 **Done when `H validate <path>` returns `ok: true`.** If it reports problems, show them and stop.
 
-## 3a. Adopt Presets
-
-Read [presets.md](presets.md) and follow its **Adopt** section for this project. After adding entries, run `H assemble <path>`, which generates the files that carry them.
-
-A project with private add-ons needs a second token, the add-ons PAT: `DEV_SETUP_ADDONS_GITHUB_PAT`, read-only Contents on those add-on repositories only, apart from the repository PAT (Contents on this project's repository only). Tell the user both, as [The two GitHub tokens](addons.md#the-two-github-tokens) describes them, before step 5.
-
-**Done when the user picked Presets (or none) and `H validate <path>` returns `ok: true`.**
-
-## 3b. Bind the Secret Provider
+## 3a. Bind the Secret Provider
 
 Read `${XDG_CONFIG_HOME:-~/.config}/dev-setups/secrets.json` if it exists. Take this step when its `default.provider` is set and is not `env`, or when the user names a Secret Provider; otherwise skip to step 4. [secret-providers.md](secret-providers.md) has the rules and every result this step reads.
 
@@ -63,7 +68,7 @@ On yes, edit the file at `path` yourself: add or change only the keys in `missin
 
 ## 5. Start the container and the first lockfile
 
-Ask once: "Start the dev container now? Starting (or later recreating) it ends any agent sessions running inside." On no, skip to step 6 and say in the summary how to start it later (VS Code "Reopen in Container", or `H up <path>` with a Secret Provider bound in step 3b); the first lockfile then still needs creating, so mention that too.
+Ask once: "Start the dev container now? Starting (or later recreating) it ends any agent sessions running inside." On no, skip to step 6 and say in the summary how to start it later (VS Code "Reopen in Container", or `H up <path>` with a Secret Provider bound in step 3a); the first lockfile then still needs creating, so mention that too.
 
 On yes, run `H up <path>`. With a Secret Provider, an `ok: false` with a `hint` is the provider failing closed: show the hint and stop this step ([secret-providers.md](secret-providers.md)). An `ok: false` with `missingHostEnv` is the add-ons PAT: show `error` and `hint`, and start again once the user has set it. Then branch on the `lockfiles` from step 1:
 
@@ -79,7 +84,7 @@ Print:
 
 - the project path, the Toolchain, and the verified image digest with its `revision`;
 - every file created or changed (including `package.json` and `pnpm-lock.yaml` from step 5), all uncommitted, for the user to review and commit;
-- the Presets adopted, with their entry counts;
+- the Presets adopted, and the Kits;
 - the GitHub repository created, if any;
 - the Secret Provider binding (`key` and the provider), with the names still to add in the secret manager; the binding is in the host's `secrets.json`, outside the project;
 - anything declined or still missing (VS Code settings, provider check, container not started, lockfile conversion).

@@ -1,6 +1,6 @@
 # Add or remove an Agent Add-on
 
-An Agent Add-on is added to a project only after the user has seen what it contains at the commit it will be pinned to. `H inspect` resolves that commit, fetches the content into a temp directory, reads it without running anything, and proposes the manifest entry. You write the entry; `H` never edits the manifest.
+An Agent Add-on is added to a project only after the user has seen what it contains at the commit it will be pinned to. `H inspect` resolves that commit, fetches the content into a temp directory, reads it without running anything, and proposes the manifest entry. You write the entry; `inspect` changes nothing.
 
 ## The two GitHub tokens
 
@@ -48,7 +48,7 @@ The add-ons PAT is needed when an entry of any layer has `"private": true`, and 
 1. Read `.devcontainer/addons.json` and find the entry's index in `addons`. If several entries match what the user said, ask which.
 2. Run `H plan-remove <dir> <index>`. It is read-only and says:
    - `remove`: the entry. With `presetNote`, the entry came from a Preset: say that the project will differ from that Preset, and offer removing the whole Preset instead ([presets.md](presets.md));
-   - `dropsWithEntry`: the entry's own egress domains, which go with it. Each has `stillAllowedBy`: a staying entry's egress, the top-level `egress` (what the project itself needs), or `Base: …` / `Toolchain: …` (a Base or Toolchain layer that also allows it) that keeps it allowed; empty means the domain stops being reachable;
+   - `dropsWithEntry`: the entry's own egress domains, which go with it. Each has `stillAllowedBy`: a staying entry's egress, the top-level `egress` (what the project itself needs), or `Base: …` / `Toolchain: …` / `Kit <name>: …` (a layer or Kit that also allows it) that keeps it allowed; empty means the domain stops being reachable;
    - `secretsWithEntry`: the Secrets the entry declares, which go with it. Each has `stillDeclaredBy` (a staying MCP entry, `container-wide` for the top-level `secrets`, or `Base: …`, `Toolchain: …` or `Kit <name>: …`); empty means the container stops receiving it. `removeHostEnv: true`: its `hostEnv` mapping goes too. `unsetOnHost`: the host variable nothing in the project needs any more.
    - `note`, when `layers.known` is false (the pinned image is not local; nothing is pulled): say the Base and Toolchain layers couldn't be checked, so one of them may still allow a dropped domain or declare a dropped secret, which the container then still receives. The plan is still valid.
 3. Show the plan and ask once to apply it.
