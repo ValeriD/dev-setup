@@ -3,16 +3,17 @@
 // Fetched content is data. It is fetched by the installer's fetchBySha into a fresh
 // mkdtemp directory, read with fs calls, and deleted. Nothing here spawns a program
 // from, or with its working directory in, a fetched tree: the only programs run are
-// `git ls-remote` (resolving a ref) and `npm view` (package metadata, nothing fetched).
+// `git ls-remote` (resolving a ref, and reading it without credentials) and `npm view` (package metadata, nothing fetched).
 import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, posix, resolve } from 'node:path';
+import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, posix, resolve } from 'node:path';
 import {
   CAPABILITIES, DEFAULT_GIT_BASE, describeEntry, externalSource, fetchBySha, pathInCheckout, repoUrl, schema, validateManifest,
 } from './addons/index.mjs';
 import { UsageError } from './errors.mjs';
 import { projectLayers } from './image-layers.mjs';
-import { covers, egressDeclarations, extensionIdentity, manifestProblems, readJson, readProjectManifest } from './manifests.mjs';
+import { ADDONS_PAT_ENV, covers, egressDeclarations, extensionIdentity, manifestProblems, readJson, readProjectManifest } from './manifests.mjs';
 
 const SHA = /^[0-9a-f]{40}$/;
 const DOMAIN = new RegExp(schema.definitions.domain.pattern);
@@ -54,11 +55,45 @@ function parseSource(source) {
   throw new UsageError(`${source} is not owner/repo, https://github.com/owner/repo, npm:PACKAGE[@RANGE] or an https MCP URL`);
 }
 
+/** git's words for "this needs a credential" (GitHub answers 404 for a private repository). */
+const NEEDS_AUTH = /could not read (Username|Password)|Authentication failed|terminal prompts disabled|Repository not found|returned error: 40[14]\b/i;
+/** Host settings a credential-free read keeps: finding git, and reaching the server. */
+const NETWORK_ENV = ['PATH', 'TMPDIR', 'http_proxy', 'https_proxy', 'HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'all_proxy', 'no_proxy', 'NO_PROXY', 'GIT_SSL_CAINFO', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'CURL_CA_BUNDLE'];
+const NO_PROMPT = { GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '', GCM_INTERACTIVE: 'never' };
+
+/**
+ * Whether a repository the host can read is also readable with no credential at all. The read
+ * gets an empty HOME and no git config, so no helper, `.netrc`, header or URL rewrite applies.
+ * @returns {{visibility: 'public'|'private'|'unknown', reason?: string}}
+ */
+function anonymousRead(url) {
+  const empty = mkdtempSync(join(tmpdir(), 'dev-setup-anonymous-'));
+  try {
+    const env = {
+      ...Object.fromEntries(NETWORK_ENV.filter((n) => process.env[n] !== undefined).map((n) => [n, process.env[n]])),
+      ...NO_PROMPT,
+      HOME: empty, XDG_CONFIG_HOME: empty, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_CEILING_DIRECTORIES: dirname(empty), LC_ALL: 'C',
+    };
+    const r = spawnSync('git', ['-C', empty, '-c', 'credential.helper=', 'ls-remote', '--', url, 'HEAD'], { env, encoding: 'utf8', timeout: 30_000 });
+    if (r.status === 0) return { visibility: 'public' };
+    const reason = lastLine(r.stderr || r.error?.message);
+    return NEEDS_AUTH.test(r.stderr ?? '') ? { visibility: 'private' } : { visibility: 'unknown', reason };
+  } finally {
+    rmSync(empty, { recursive: true, force: true });
+  }
+}
+
+/** One answer for every repository an entry is fetched from: private if any is, else unknown if any is. */
+const combinedAccess = (reads) => ['private', 'unknown', 'public'].map((v) => reads.find((r) => r.visibility === v)).find(Boolean);
+
 /** Resolve a branch, tag or HEAD to the SHA it names now: { sha, refName } or { error }. */
 export function resolveRef(url, ref = 'HEAD') {
   if (SHA.test(ref)) return { sha: ref, refName: null };
-  const r = spawnSync('git', ['ls-remote', '--', url, ref, `${ref}^{}`], { encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
-  if (r.status !== 0) return { error: `cannot reach ${url}: ${lastLine(r.stderr || r.error?.message)}` };
+  const r = spawnSync('git', ['ls-remote', '--', url, ref, `${ref}^{}`], { encoding: 'utf8', env: { ...process.env, ...NO_PROMPT } });
+  if (r.status !== 0) {
+    const hint = NEEDS_AUTH.test(r.stderr ?? '') ? ' (if the repository is private, the host\'s git needs read access to it, without a prompt)' : '';
+    return { error: `cannot reach ${url}: ${lastLine(r.stderr || r.error?.message)}${hint}` };
+  }
   const refs = new Map(r.stdout.split('\n').filter(Boolean).map((l) => l.split('\t').reverse()));
   const names = ref === 'HEAD' || ref.startsWith('refs/') ? [ref] : [`refs/tags/${ref}`, `refs/heads/${ref}`];
   const hits = names.flatMap((n) => {
@@ -241,16 +276,23 @@ function definiteHosts(inv) {
  * Fetch the content a git-sourced entry installs. Returns { root, cleanup, pin } or { error }.
  * The marketplace form reuses the installer's rule for external plugin sources (they must carry a SHA).
  */
-function fetchContent(source) {
+function fetchContent(source, reads) {
   const cleanups = [];
+  // Host credentials only for a repository that could not be read without them.
+  const open = (ownerRepo, sha) => {
+    const url = repoUrl(ownerRepo, gitBase());
+    const read = anonymousRead(url);
+    reads.push(read);
+    return fetchBySha(url, sha, { hostCredentials: read.visibility !== 'public' });
+  };
   const cleanup = () => cleanups.splice(0).forEach((c) => c());
   try {
     if (source.github) {
-      const co = fetchBySha(repoUrl(source.github, gitBase()), source.sha);
+      const co = open(source.github, source.sha);
       cleanups.push(co.cleanup);
       return { root: pathInCheckout(co.dir, source.path), checkout: co.dir, cleanup };
     }
-    const mk = fetchBySha(repoUrl(source.marketplace, gitBase()), source.sha);
+    const mk = open(source.marketplace, source.sha);
     cleanups.push(mk.cleanup);
     const catalog = readJson(join(mk.dir, '.claude-plugin/marketplace.json'));
     if (catalog.error) throw new Error(`${source.marketplace}@${source.sha} has no readable .claude-plugin/marketplace.json (${catalog.error})`);
@@ -264,7 +306,7 @@ function fetchContent(source) {
       cleanup();
       return { error: err.message, unpinnable: true };
     }
-    const co = fetchBySha(repoUrl(ext.repo, gitBase()), ext.sha);
+    const co = open(ext.repo, ext.sha);
     cleanups.push(co.cleanup);
     return { root: pathInCheckout(co.dir, ext.path), cleanup, pin: { github: ext.repo, path: ext.path, sha: ext.sha } };
   } catch (err) {
@@ -369,6 +411,7 @@ export function inspect([source], opts) {
     kind: r.entry.kind,
     resolved: r.resolved,
     entry: r.entry,
+    ...(r.access ? { access: r.access } : {}),
     inventory: r.inventory,
     egress,
     warnings: r.warnings ?? [],
@@ -391,7 +434,8 @@ function inspectGit(src, opts) {
     : { github: src.repo, path: opts.path ?? '.', sha: resolved.sha };
   const resolvedDoc = { ref, refName: resolved.refName, sha: resolved.sha };
 
-  const fetched = fetchContent(source);
+  const reads = [];
+  const fetched = fetchContent(source, reads);
   if (fetched.error) {
     if (fetched.unpinnable) return { resolved: resolvedDoc, entry: { kind: 'plugin', agents: parseAgents('plugin', opts.agents), source }, reasons: [`cannot pin this plugin: ${fetched.error}`] };
     return { resolved: resolvedDoc, error: fetched.error };
@@ -424,7 +468,14 @@ function inspectGit(src, opts) {
     const warnings = [...inv.problems];
     if (inv.shellInjection.length) warnings.push('skill shell injection is disabled in the container by managed settings (disableSkillShellExecution); the lines are listed so you know what the author intended');
     if (inv.mcpServers.length) warnings.push('a plugin\'s own MCP servers are not managed by the Extension Manifest; once any layer declares an MCP server, Claude\'s managed-mcp.json takes exclusive control (ADR 0004)');
-    return { resolved: resolvedDoc, entry, inventory: inv, neededHosts: definiteHosts(inv), reasons, warnings };
+    const access = combinedAccess(reads);
+    if (access.visibility === 'private') {
+      entry.private = true;
+      warnings.push(`readable only with credentials: proposed "private": true. The image build fetches it with the read-only token in ${ADDONS_PAT_ENV} (or "addonsPatEnvVar"), which needs Contents access to this repository`);
+    } else if (access.visibility === 'unknown') {
+      warnings.push(`could not tell whether ${src.repo} is readable without credentials (${access.reason}), so "private" is not set; set "private": true on the entry if the repository is private`);
+    }
+    return { resolved: resolvedDoc, entry, access, inventory: inv, neededHosts: definiteHosts(inv), reasons, warnings };
   } finally {
     fetched.cleanup();
   }

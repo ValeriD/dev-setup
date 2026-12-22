@@ -7,6 +7,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -416,4 +417,105 @@ test('MIN_RELEASE_AGE_DAYS matches the image pnpm policy', async () => {
 test('runs last: no fetched file was executed by any inspect or plan-remove above', () => {
   assert.equal(existsSync(MARKER), false);
   assert.deepEqual(readdirSync(TMP).filter((f) => f.startsWith('dev-setup-fetch-')), [], 'every fetch directory was removed');
+});
+
+// ---------- Private sources (one-command-setup 03) ----------
+
+const HOST_TOKEN = 'ghp_HOST_CREDENTIAL_0123456789abcdef';
+const AUTHORIZATION = `Basic ${Buffer.from(`x-access-token:${HOST_TOKEN}`).toString('base64')}`;
+
+/**
+ * Smart HTTP over `gitBase`. A request with the host's credential is served; one without gets
+ * `anonymous` (a status), or is served too when that is null. Records each Authorization header.
+ */
+async function gitServer(anonymous) {
+  const seen = [];
+  const server = createHttpServer((req, res) => {
+    seen.push(req.headers.authorization ?? null);
+    if (anonymous && req.headers.authorization !== AUTHORIZATION) return void res.writeHead(anonymous, anonymous === 401 ? { 'WWW-Authenticate': 'Basic realm="git"' } : {}).end();
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const child = spawn('git', ['http-backend'], {
+      env: {
+        ...process.env, GIT_PROJECT_ROOT: gitBase, GIT_HTTP_EXPORT_ALL: '1', PATH_INFO: url.pathname, QUERY_STRING: url.search.slice(1),
+        REQUEST_METHOD: req.method, CONTENT_TYPE: req.headers['content-type'] ?? '', HTTP_CONTENT_ENCODING: req.headers['content-encoding'] ?? '',
+        HTTP_GIT_PROTOCOL: req.headers['git-protocol'] ?? '',
+      },
+    });
+    req.pipe(child.stdin);
+    const chunks = [];
+    child.stdout.on('data', (c) => chunks.push(c));
+    child.stdout.on('end', () => {
+      const out = Buffer.concat(chunks);
+      const at = out.indexOf('\r\n\r\n');
+      const headers = Object.fromEntries(out.subarray(0, at).toString().split('\r\n').map((l) => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 1).trim()]));
+      const status = Number.parseInt(headers.Status ?? '200', 10);
+      delete headers.Status;
+      res.writeHead(status, headers).end(out.subarray(at + 4));
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  return { seen, base: `http://127.0.0.1:${server.address().port}/`, close: () => new Promise((r) => server.close(r)) };
+}
+
+/** A host HOME whose git holds a credential for every HTTP server, as `files` set it up. */
+function hostHome(files) {
+  const dir = join(root, `home${n++}`);
+  mkdirSync(dir);
+  write(dir, files);
+  return dir;
+}
+const helperHome = () => hostHome({ '.gitconfig': `[credential]\n\thelper = "!f() { echo username=x-access-token; echo password=${HOST_TOKEN}; }; f"\n` });
+
+/** Like `h`, without blocking the server this process runs. */
+function inspectOver(server, HOME, ...args) {
+  const child = spawn('node', [HELPER, 'inspect', ...args], { env: { ...process.env, HOME, XDG_CONFIG_HOME: '', CLAUDE_CONFIG_DIR: '', DEV_SETUP_GIT_BASE: server.base, TMPDIR: TMP } });
+  let out = '';
+  child.stdout.on('data', (c) => { out += c; });
+  child.stderr.on('data', (c) => { out += c; });
+  return new Promise((done) => child.on('close', (code) => done({ code, out, doc: JSON.parse(out) })));
+}
+
+test('inspect proposes private: true for a source only the host\'s credentials can read, without using them anonymously', async () => {
+  for (const home of [helperHome(), hostHome({ '.netrc': `machine 127.0.0.1\nlogin x-access-token\npassword ${HOST_TOKEN}\n` })]) {
+    const server = await gitServer(401);
+    try {
+      const r = await inspectOver(server, home, 'acme/plugins', '--path', 'skills/plain');
+      assert.equal(r.code, 0, r.out);
+      assert.equal(r.doc.entry.private, true);
+      assert.equal(r.doc.access.visibility, 'private');
+      assert.match(r.doc.warnings.join(), /DEV_SETUP_ADDONS_GITHUB_PAT/);
+      assert.equal(r.doc.inventory.skills.length, 1, 'the content is fetched for review');
+      assert.ok(!r.out.includes(HOST_TOKEN) && !r.out.includes(AUTHORIZATION.slice(6)), 'no credential in the output');
+    } finally {
+      await server.close();
+    }
+  }
+});
+
+test('inspect leaves a publicly readable source unmarked and sends it no credential', async () => {
+  const server = await gitServer(null);
+  try {
+    const r = await inspectOver(server, helperHome(), 'acme/plugins', '--path', 'skills/plain');
+    assert.equal(r.code, 0, r.out);
+    assert.equal(r.doc.entry.private, undefined);
+    assert.deepEqual(r.doc.access, { visibility: 'public' });
+    assert.deepEqual([...new Set(server.seen)], [null]);
+  } finally {
+    await server.close();
+  }
+});
+
+test('inspect says when it cannot tell whether a source is public, and does not guess', async () => {
+  const server = await gitServer(429);
+  try {
+    const home = hostHome({ '.gitconfig': `[http]\n\textraHeader = Authorization: ${AUTHORIZATION}\n` });
+    const r = await inspectOver(server, home, 'acme/plugins', '--path', 'skills/plain');
+    assert.equal(r.code, 0, r.out);
+    assert.equal(r.doc.entry.private, undefined);
+    assert.equal(r.doc.access.visibility, 'unknown');
+    assert.match(r.doc.access.reason, /429/);
+    assert.match(r.doc.warnings.join(), /could not tell/);
+  } finally {
+    await server.close();
+  }
 });
