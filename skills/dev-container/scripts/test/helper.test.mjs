@@ -35,7 +35,7 @@ after(() => {
 function h(args, { via = HELPER, env = {} } = {}) {
   const r = spawnSync('node', [via, ...args], {
     encoding: 'utf8',
-    env: { ...process.env, HOME: home, CLAUDE_CONFIG_DIR: '', DEV_SETUP_KITS_DIR: pinnedKits, ...env },
+    env: { ...process.env, HOME: home, CLAUDE_CONFIG_DIR: '', DEV_SETUP_KITS_DIR: pinnedKits, DEV_SETUP_ADDONS_GITHUB_PAT: '', ...env },
   });
   let doc;
   try {
@@ -658,9 +658,10 @@ echo "$@" >> "${rec}/docker.args"
 [ "$1" = ps ] && [ -n "$FAKE_CONTAINER" ] && echo "$FAKE_CONTAINER" && exit 0
 exit 1
 `, { mode: 0o755 });
-  const run = (...args) => h(args, { env: { ...env, FAKE_SECRET_MARKER: 'from-host', FAKE_CONTAINER: container ?? '' } });
+  const runWith = (extra, ...args) => h(args, { env: { ...env, FAKE_SECRET_MARKER: 'from-host', FAKE_CONTAINER: container ?? '', ...extra } });
+  const run = (...args) => runWith({}, ...args);
   const read = (f) => (existsSync(join(rec, f)) ? readFileSync(join(rec, f), 'utf8') : '');
-  return { run, read, xdg };
+  return { run, runWith, read, xdg };
 }
 
 test('with a fake infisical, every devcontainer call site runs wrapped and no provider output reaches H', () => {
@@ -1029,4 +1030,83 @@ test('bind-secrets returns a failed check() with its hint, after writing the bin
   assert.match(r.doc.error, /not usable/);
   assert.doesNotMatch(r.out + r.err, /PROVIDER-OUTPUT-LEAK/);
   assert.equal(readSecrets(rig.xdg).projects[p].projectId, 'proj-4');
+});
+
+// ---------- The add-ons token `up` needs (one-command-setup 03) ----------
+
+const PRIVATE = { ...skillEntry('skills/corp'), private: true };
+const TOKEN = 'ghp_ADDONS_TOKEN_VALUE_0123456789';
+const up = (rig, p, env = {}, ...more) => rig.runWith(env, 'up', p, ...more);
+
+/** `up` stopped for the token: named, with how to set it, and nothing touched or started. */
+function assertStopped(r, rig, p, before, name = 'DEV_SETUP_ADDONS_GITHUB_PAT') {
+  assert.equal(r.doc.ok, false, r.out);
+  assert.equal(r.code, 1);
+  assert.ok(r.doc.error.includes(name), r.doc.error);
+  assert.ok(r.doc.hint.includes(name), r.doc.hint);
+  assert.deepEqual(r.doc.missingHostEnv, [name]);
+  assert.equal(rig.read('npx.args'), '', 'no devcontainer call');
+  assert.deepEqual(tree(p), before, 'every file untouched');
+}
+
+test('up stops before building when private add-ons have no token, whether or not they are assembled yet', () => {
+  for (const make of [editedProject, project]) {
+    const p = make([PRIVATE]);
+    const before = tree(p);
+    for (const env of [{}, { DEV_SETUP_ADDONS_GITHUB_PAT: '', DEV_SETUP_GITHUB_PAT: TOKEN }]) {
+      for (const more of [[], ['--recreate']]) {
+        const rig = noProvider({ container: 'x' });
+        const r = up(rig, p, env, ...more);
+        assertStopped(r, rig, p, before);
+        assert.match(r.doc.hint, /export DEV_SETUP_ADDONS_GITHUB_PAT=/);
+        assert.match(r.doc.hint, /read-only/);
+        assert.doesNotMatch(r.out + r.err, new RegExp(TOKEN), 'no fallback to the repository PAT, no value printed');
+      }
+    }
+  }
+});
+
+test('up starts with the add-ons token set, under its default or renamed variable, and never prints it', () => {
+  const p = project([PRIVATE]);
+  const r = up(noProvider(), p, { DEV_SETUP_ADDONS_GITHUB_PAT: TOKEN });
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.doesNotMatch(r.out + r.err, new RegExp(TOKEN));
+
+  editManifest(p, { addonsPatEnvVar: 'MY_ADDONS_PAT' });
+  const before = tree(p);
+  const rig = noProvider();
+  assertStopped(up(rig, p, { DEV_SETUP_ADDONS_GITHUB_PAT: TOKEN }), rig, p, before, 'MY_ADDONS_PAT');
+  const ok = up(noProvider(), p, { MY_ADDONS_PAT: TOKEN });
+  assert.equal(ok.code, 0, ok.out + ok.err);
+});
+
+test('up asks a Secret Provider for the add-ons token by name', () => {
+  const p = project([PRIVATE]);
+  const before = tree(p);
+  const rig = providerRig({});
+  const r = up(rig, p);
+  assertStopped(r, rig, p, before);
+  assert.match(r.doc.hint, /infisical/);
+  const held = providerRig({ set: ['DEV_SETUP_ADDONS_GITHUB_PAT'], secretValue: TOKEN });
+  const ok = up(held, p);
+  assert.equal(ok.code, 0, ok.out + ok.err);
+  assert.doesNotMatch(ok.out + ok.err, new RegExp(TOKEN));
+});
+
+test('up asks for no add-ons token without private add-ons, without a lockfile, or once the private entry is gone', () => {
+  const locked = project([skillEntry('skills/lint')]);
+  assert.equal(up(noProvider(), locked).code, 0);
+  assert.doesNotMatch(readDc(locked, 'docker-compose.yml'), /git_pat/);
+  assert.equal(up(noProvider(), unlockedProject([PRIVATE])).code, 0);
+  const dropped = project([PRIVATE]);
+  editManifest(dropped, { addons: [] });
+  assert.equal(up(noProvider(), dropped).code, 0);
+});
+
+test('the engineering-workflow Preset marks all its ValeriD/skills entries private', () => {
+  const r = h(['presets', '--name', 'engineering-workflow']);
+  assert.equal(r.code, 0, r.out);
+  const own = r.doc.preset.addons.filter((e) => e.source.github === 'ValeriD/skills');
+  assert.equal(own.length, 14);
+  assert.ok(own.every((e) => e.private === true));
 });

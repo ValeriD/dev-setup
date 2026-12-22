@@ -816,6 +816,7 @@ test('renderDevDockerfile and compose-render emit conditional git_pat secrets an
     egressProxyImage: PROXY_IMAGE,
     addonBuilderImage: extBuilderImg,
     patEnvVar: 'CUSTOM_PAT',
+    addonsPatEnvVar: 'CUSTOM_ADDONS_PAT',
     activeAgents: ['claude'],
     kitImages: [
       { name: 'claude', type: 'agent', image: claudeOverlay, policyPath: '/etc/dev-setup/kits/claude/managed-settings.json' },
@@ -849,9 +850,10 @@ test('renderDevDockerfile and compose-render emit conditional git_pat secrets an
   const privateCompose = renderComposeYaml(privatePlan);
   assert.match(privateDf, /--mount=type=secret,id=git_pat,required=false/);
   assert.match(privateDf, /--git-pat-file \/run\/secrets\/git_pat/);
+  assert.match(privateDf, /test -s \/run\/secrets\/git_pat \|\| echo '[^'\n]*CUSTOM_ADDONS_PAT[^'\n]*' >&2/, 'an empty token names its variable in the build log');
   assert.doesNotMatch(privateDf, /mkdir -p/, 'empty loginVolumes omits mkdir/chown RUN line');
   assert.match(privateCompose, /secrets:\s*\n\s+- git_pat/);
-  assert.match(privateCompose, /\nsecrets:\s*\n\s+git_pat:\s*\n\s+environment: CUSTOM_PAT/);
+  assert.match(privateCompose, /\nsecrets:\s*\n\s+git_pat:\s*\n\s+environment: CUSTOM_ADDONS_PAT/);
 
   // assembleProject cleans legacy generated/ and features/ and never invokes host git even for unreachable repos
   const proj = mkdtempSync(join(root, 'private-nogit-'));
@@ -916,7 +918,9 @@ test('renderDevDockerfile and compose-render emit conditional git_pat secrets an
     assert.ok(!existsSync(join(proj, '.devcontainer/generated')), 'legacy generated/ must be removed');
     assert.ok(!existsSync(join(proj, '.devcontainer/features')), 'legacy features/ must be removed');
     assert.match(readFileSync(join(proj, '.devcontainer/Dockerfile'), 'utf8'), /--mount=type=secret,id=git_pat,required=false/);
-    assert.match(readFileSync(join(proj, '.devcontainer/docker-compose.yml'), 'utf8'), /environment: MY_GH_PAT/);
+    const compose = readFileSync(join(proj, '.devcontainer/docker-compose.yml'), 'utf8');
+    assert.match(compose, /git_pat:\s*\n\s+environment: DEV_SETUP_ADDONS_GITHUB_PAT\n/);
+    assert.doesNotMatch(compose, /environment: MY_GH_PAT/, 'the image build never receives the repository PAT');
   } finally {
     rmSync(pinnedKits, { recursive: true, force: true });
   }
@@ -1255,4 +1259,64 @@ test('without a lockfile `assemble DIR` fails clearly; it takes no options; a ba
   const tampered = snapshotTree(proj);
   assert.throws(() => regenerate(proj), /kits\.playwright: sidecar\.volumes must never mount docker\.sock \(INV-6\)/);
   assert.deepEqual(snapshotTree(proj), tampered);
+});
+
+// ---------- The separate add-ons PAT (one-command-setup 03) ----------
+
+const PRIVATE_SKILL = { kind: 'skill', agents: ['claude'], private: true, source: { github: 'acme/private-skills', path: 'skills/corp', sha: 'a'.repeat(40) } };
+/** An assembled project with a GitHub route, one private add-on and `edit` applied on top. */
+function privateProject(edit = () => {}) {
+  const proj = makeProject({ '.git/config': originConfig(GITHUB_ORIGIN) });
+  firstRun(proj);
+  editManifest(proj, (m) => { m.addons = [PRIVATE_SKILL]; edit(m); });
+  return proj;
+}
+
+test('with private add-ons only the image build gets the add-ons variable and only the Egress Proxy the repository one', () => {
+  const proj = privateProject();
+  regenerate(proj);
+  const compose = readDc(proj, 'docker-compose.yml');
+  assert.match(compose, /\nsecrets:\n  git_pat:\n    environment: DEV_SETUP_ADDONS_GITHUB_PAT\n/);
+  assert.match(compose, /DEV_SETUP_GITHUB_PAT: \$\{DEV_SETUP_GITHUB_PAT:-\}/);
+  assert.equal(compose.match(/DEV_SETUP_ADDONS_GITHUB_PAT/g).length, 1, 'no service environment names the add-ons token');
+  assert.doesNotMatch(readDc(proj, 'devcontainer.json') + readDc(proj, 'egress-proxy.json'), /ADDONS/);
+});
+
+test('--addons-pat-env-var is saved like --pat-env-var, and the default is not written', async () => {
+  const proj = makeProject();
+  const assembleWith = (name) => run([
+    'assemble', 'node', proj, '--image', DEV_IMAGE, '--egress-proxy-image', PROXY_IMAGE,
+    '--addon-builder-image', `ghcr.io/valerid/dev-setup/addon-builder@sha256:${'d'.repeat(64)}`, '--addons-pat-env-var', name,
+  ], { repo: REPO, kitsDir: customKitsDir });
+  assert.equal((await assembleWith('MY_ADDONS_PAT')).code, 0);
+  assert.equal(readJsonDc(proj, 'addons.json').addonsPatEnvVar, 'MY_ADDONS_PAT');
+  editManifest(proj, (m) => { m.addons = [PRIVATE_SKILL]; });
+  regenerate(proj);
+  assert.match(readDc(proj, 'docker-compose.yml'), /git_pat:\n    environment: MY_ADDONS_PAT\n/);
+  assert.equal((await assembleWith('DEV_SETUP_ADDONS_GITHUB_PAT')).code, 0);
+  assert.equal(readJsonDc(proj, 'addons.json').addonsPatEnvVar, undefined);
+
+  const bad = await assembleWith('ghp_0123456789abcdefghij');
+  assert.equal(bad.code, 1);
+  assert.match(bad.doc.problems.join(), /addonsPatEnvVar/);
+});
+
+test('a manifest that would hand the add-ons token to dev or the Egress Proxy, or use one variable for both, is refused', () => {
+  const ADDONS = 'DEV_SETUP_ADDONS_GITHUB_PAT';
+  const cases = {
+    'one variable for both': [(m) => { m.addonsPatEnvVar = 'DEV_SETUP_GITHUB_PAT'; }, /must differ/],
+    'repository PAT renamed onto the add-ons one': [(m) => { m.patEnvVar = ADDONS; }, /must differ/],
+    'hostEnv into dev': [(m) => { m.secrets = ['API_TOKEN']; m.hostEnv = { API_TOKEN: ADDONS }; }, /INV-3.*dev/],
+    'a Secret of that name into dev': [(m) => { m.secrets = [ADDONS]; }, /INV-3.*dev/],
+    'a renamed add-ons variable into dev': [(m) => { m.addonsPatEnvVar = 'MY_ADDONS'; m.secrets = ['API_TOKEN']; m.hostEnv = { API_TOKEN: 'MY_ADDONS' }; }, /INV-3.*MY_ADDONS/],
+    'hostEnv into the Egress Proxy': [(m) => { m.kits = ['cloudflare']; m.hostEnv = { CLOUDFLARE_API_TOKEN: ADDONS }; }, /INV-3.*egress-proxy/],
+    'git identity variable': [(m) => { m.addonsPatEnvVar = 'GIT_AUTHOR_NAME'; }, /INV-3.*dev/],
+  };
+  for (const [name, [edit, message]] of Object.entries(cases)) {
+    const proj = privateProject();
+    editManifest(proj, edit);
+    const before = snapshotTree(join(proj, '.devcontainer'));
+    assert.throws(() => regenerate(proj), message, name);
+    assert.deepEqual(snapshotTree(join(proj, '.devcontainer')), before, name);
+  }
 });

@@ -4,7 +4,7 @@ import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync 
 import { homedir } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
 import { CONTAINER_WIDE, ManifestError } from './addons/index.mjs';
-import { assembleProject, renderFromDisk } from './assembler.mjs';
+import { addonsPatVarNeeded, assembleProject, renderFromDisk } from './assembler.mjs';
 import { devcontainer, docker, providerBlock, tail } from './docker.mjs';
 import { UsageError } from './errors.mjs';
 import { LOCK_FILE } from './lockfile.mjs';
@@ -13,6 +13,7 @@ import {
   resolveDevcontainerImage, secretsNeededBy, secretSource,
 } from './manifests.mjs';
 import { DIGEST_REF, repositoryOf, verifySignedImage } from './registry.mjs';
+import { envPresence } from './secret-provider.mjs';
 
 export const LOCKFILES = ['pnpm-lock.yaml', 'package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock'];
 /** Host VS Code user settings that ADR 0003's mitigations rely on. */
@@ -291,11 +292,39 @@ function containerIds(project) {
   return r.code === 0 ? r.out.split('\n').filter(Boolean) : [];
 }
 
-/** Order matters: an unusable Secret Provider or a failed regeneration stops before anything changes. */
+/**
+ * The result that stops `up` when the project has private add-ons and no add-ons PAT, else null.
+ * Asked on every `up`, a plain start included: whether the devcontainer CLI will build is its
+ * own decision (a pruned image builds again), and a build without the token fails.
+ */
+function addonsPatBlock(project, { repo, kitsDir }) {
+  const name = addonsPatVarNeeded({ repo, kitsDir, projectDir: project });
+  if (!name) return null;
+  const { provider, set } = envPresence(project, [name]);
+  if (set[name]) return null;
+  const token = 'a fine-grained GitHub token with read-only Contents access to the private add-on repositories only';
+  const how = provider.name === 'env'
+    ? `export ${name}=<${token}> on the host`
+    : `add ${name} (${token}) in ${provider.name}, in the project and environment bound`;
+  return {
+    error: set[name] === null
+      ? `cannot tell whether ${name}, which private Agent Add-ons need, is set; the container was not started`
+      : `private Agent Add-ons need a token in ${name}, which is unset or empty; the container was not started and no file was changed`,
+    hint: set[name] === null ? `${provider.hint}; ${name} has to be readable through ${provider.name}` : `${how}, then run "up ${project}" again`,
+    missingHostEnv: [name],
+  };
+}
+
+/**
+ * Order matters: an unusable Secret Provider, a missing add-ons PAT or a failed regeneration
+ * stops before anything changes.
+ */
 export function up([dir], { recreate }, ctx) {
   const project = resolve(dir);
   const unusable = providerBlock(project);
   if (unusable) return blockedResult(project, unusable);
+  const noToken = addonsPatBlock(project, ctx);
+  if (noToken) return blockedResult(project, noToken);
   const synced = syncGenerated(project, ctx);
   if (synced.ok === false) return { doc: { ok: false, dir: project, ...synced } };
   const existing = synced.regenerated && !recreate ? containerIds(project) : [];

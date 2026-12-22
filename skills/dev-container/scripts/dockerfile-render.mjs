@@ -9,6 +9,8 @@
 //      `/out/` from `addon-builder`, ensures login volume mount points exist
 //      with Toolchain-user ownership, and drops back to `USER <toolchainUser>`.
 
+import { ADDONS_PAT_ENV } from './manifests.mjs';
+
 /** Render deterministic `.devcontainer/Dockerfile` from an assembly plan. */
 export function renderDevDockerfile(plan) {
   const addonBuilderImage = plan.addonBuilderImage;
@@ -33,9 +35,18 @@ export function renderDevDockerfile(plan) {
 
   lines.push('COPY addons.resolved.json /in/addons.resolved.json');
 
+  // The builder knows no variable names, so the build log gets this one when the token is absent.
+  // A warning only: an add-on already in the BuildKit git cache needs no token.
+  const noToken = `dev-setups: ${plan.addonsPatEnvVar ?? ADDONS_PAT_ENV} is empty or not set on the host, so private Agent Add-ons cannot be fetched`;
+
   const runLines = [
     'RUN --mount=type=cache,target=/root/.cache/dev-setup-git \\',
-    ...(hasPrivate ? ['    --mount=type=secret,id=git_pat,required=false \\'] : []),
+    ...(hasPrivate
+      ? [
+          '    --mount=type=secret,id=git_pat,required=false \\',
+          `    { test -s /run/secrets/git_pat || echo '${noToken}' >&2; } && \\`,
+        ]
+      : []),
     '    node /opt/addon-builder/cli.mjs \\',
     '      --input /in/addons.resolved.json \\',
     '      --kits-etc /etc/dev-setup/kits \\',

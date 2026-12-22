@@ -1,7 +1,7 @@
 // Deterministic docker-compose.yml and devcontainer.json rendering for assembled
 // Dev Containers (ADR-0006, ADR-0007, ADR-0008, ADR-0009).
 import { sidecarDockerfileName } from './dockerfile-render.mjs';
-import { ENV_EXPRESSIONS_LABEL, envExpressionsHash, PAT_ENV } from './manifests.mjs';
+import { ADDONS_PAT_ENV, ENV_EXPRESSIONS_LABEL, envExpressionsHash } from './manifests.mjs';
 
 function yamlScalar(value) {
   if (typeof value === 'boolean' || typeof value === 'number') return String(value);
@@ -140,7 +140,7 @@ export function renderComposeYaml(plan) {
       ? {
           secrets: {
             git_pat: {
-              environment: plan.patEnvVar ?? PAT_ENV,
+              environment: plan.addonsPatEnvVar ?? ADDONS_PAT_ENV,
             },
           },
         }

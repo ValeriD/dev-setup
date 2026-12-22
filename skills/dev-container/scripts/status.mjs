@@ -14,11 +14,13 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DEFAULT_GIT_BASE, describeEntry, fetchBySha, repoUrl } from './addons/index.mjs';
 import { copyFileFromContainer, docker } from './docker.mjs';
+import { addonsPatVarNeeded } from './assembler.mjs';
 import { envPresence, shadowWarnings } from './secret-provider.mjs';
 import { lastObject, npmView } from './inspect.mjs';
 import { PROJECT, projectLayers } from './image-layers.mjs';
+import { LOCK_FILE } from './lockfile.mjs';
 import {
-  allowing, canon, composeEnvExpressionsHash, composeEnvPassed, ENV_EXPRESSIONS_LABEL, egressCoverage, egressDeclarations, extensionIdentity, listPresets, localEnvName, PAT_ENV, readProjectManifest, readRemoteEnv, secretDeclarations, secretSource,
+  allowing, canon, composeBuildPatEnv, composeEnvExpressionsHash, composeEnvPassed, ENV_EXPRESSIONS_LABEL, egressCoverage, egressDeclarations, extensionIdentity, listPresets, localEnvName, PAT_ENV, readProjectManifest, readRemoteEnv, secretDeclarations, secretSource,
 } from './manifests.mjs';
 import { validate } from './project.mjs';
 import { verifyImage } from './registry.mjs';
@@ -58,7 +60,7 @@ export function status([dir], { 'skip-image-check': skipImage, domain }, ctx) {
       addons: addonAges(manifest.addons),
       layers: layersDoc(image),
       egress: egressStatus(image, layers, domain),
-      env: hostEnv(project, validated.secrets ?? [], image, remoteEnv),
+      env: hostEnv(project, validated.secrets ?? [], image, remoteEnv, buildPat(project, ctx)),
       container: containerStatus(project, validated.image, remoteEnv),
     },
   };
@@ -222,8 +224,8 @@ function addonAges(addons) {
  * Named Secrets of the Base and Variant layers (from the image) and of the project, then
  * git identity. Names only: a value is never read into the output.
  */
-function hostEnv(project, projectSecrets, image, remoteEnv) {
-  const vars = projectHostVars(project, remoteEnv);
+function hostEnv(project, projectSecrets, image, remoteEnv, addonsPat) {
+  const vars = { ...projectHostVars(project, remoteEnv), addonsPatVar: addonsPat?.hostEnv ?? null };
   const layerSecrets = (image.known ? secretDeclarations(image.layers) : []).map((s) => ({ ...s, source: secretSource(project, remoteEnv, s.name) }));
   // Every host variable this status looks at, asked of the Secret Provider once.
   const presence = envPresence(project, hostNames(remoteEnv, [], [...layerSecrets.map((s) => s.source), ...projectSecrets], vars));
@@ -244,11 +246,12 @@ function hostEnv(project, projectSecrets, image, remoteEnv) {
     return { name, hostEnv: hostVar, set: hostVar ? isSet(hostVar) : false, ...(hostVar ? {} : { note: `the dev service's compose environment has no ${name}: \${${name}:-}` }) };
   });
   // Unknown (null) is not reported as missing: the provider could not be asked.
-  const missing = [...new Set([...secretDocs, ...gitDocs].filter((d) => d.set === false).map((d) => d.hostEnv ?? d.name))];
+  const addonsDoc = addonsPatStatus(addonsPat, isSet);
+  const missing = [...new Set([...secretDocs, ...gitDocs, ...(addonsDoc ? [addonsDoc] : [])].filter((d) => d.set === false).map((d) => d.hostEnv ?? d.name))];
   const { shadowed } = presence;
   return {
     provider: presence.provider,
-    secrets: secretDocs, gitIdentity: gitDocs, missing, pat: patStatus(vars.patVar, isSet),
+    secrets: secretDocs, gitIdentity: gitDocs, missing, pat: patStatus(vars.patVar, isSet), addonsPat: addonsDoc,
     ...(shadowed.length ? { warnings: shadowWarnings(presence.provider.name, shadowed) } : {}),
   };
 }
@@ -276,6 +279,7 @@ const hostNames = (remoteEnv, remoteNames, sources, vars) => [...new Set([
   ...sources.map((s) => s.hostEnv),
   ...vars.kitSecrets.map((s) => s.hostEnv),
   vars.patVar,
+  vars.addonsPatVar,
 ].filter(Boolean))];
 
 /**
@@ -288,10 +292,34 @@ function patStatus(hostVar, isSet) {
   return { name: PAT_ENV, hostEnv: hostVar, set, ...(set === false ? { note: `${hostVar} unset: \`git push\` from the container will fail` } : {}) };
 }
 
+/**
+ * The host variable the image build takes the add-ons PAT from, or null without private add-ons.
+ * With a lockfile it is what `up` asks for; without one, what the compose file passes, which in
+ * files from before the separate PAT is the repository PAT's (`shared`).
+ */
+function buildPat(project, { repo, kitsDir }) {
+  if (existsSync(join(project, LOCK_FILE))) {
+    const hostEnv = addonsPatVarNeeded({ repo, kitsDir, projectDir: project });
+    return hostEnv ? { hostEnv } : null;
+  }
+  const hostEnv = composeBuildPatEnv(project);
+  return hostEnv ? { hostEnv, shared: hostEnv === PAT_ENV } : null;
+}
+
+/** The add-ons PAT host variable, by name only. */
+function addonsPatStatus(pat, isSet) {
+  if (!pat) return null;
+  const set = isSet(pat.hostEnv);
+  const note = pat.shared
+    ? 'these files still use the repository PAT for private add-ons; only a project with a lockfile has a separate one'
+    : set === false ? `${pat.hostEnv} unset: \`up\` stops, because private add-ons cannot be fetched` : null;
+  return { hostEnv: pat.hostEnv, set, ...(note ? { note } : {}) };
+}
+
 /** Shadow warnings for `H up`: names behind the project's remoteEnv `${localEnv:…}` lines, git identity, Kit Secrets and the PAT, set both on the host and by the provider. */
 export function shadowWarningsFor(project) {
   const remoteEnv = readRemoteEnv(project);
-  const vars = projectHostVars(project, remoteEnv);
+  const vars = { ...projectHostVars(project, remoteEnv), addonsPatVar: composeBuildPatEnv(project) };
   const { provider, shadowed } = envPresence(project, hostNames(remoteEnv, Object.keys(remoteEnv ?? {}), [], vars));
   return shadowWarnings(provider.name, shadowed);
 }

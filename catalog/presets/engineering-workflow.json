@@ -8,6 +8,7 @@
         "claude",
         "codex"
       ],
+      "private": true,
       "source": {
         "github": "ValeriD/skills",
         "path": "skills/engineering/grill-with-docs",
@@ -20,6 +21,7 @@
         "claude",
         "codex"
       ],
+      "private": true,
       "source": {
         "github": "ValeriD/skills",
         "path": "skills/engineering/to-spec",
@@ -32,6 +34,7 @@
         "claude",
         "codex"
       ],
+      "private": true,
       "source": {
         "github": "ValeriD/skills",
         "path": "skills/engineering/to-design",
@@ -44,6 +47,7 @@
         "claude",
         "codex"
       ],
+      "private": true,
       "source": {
         "github": "ValeriD/skills",
         "path": "skills/engineering/to-tickets",
@@ -56,6 +60,7 @@
         "claude",
         "codex"
       ],
+      "private": true,
       "source": {
         "github": "ValeriD/skills",
         "path": "skills/engineering/implement",
@@ -68,6 +73,7 @@
         "claude",
         "codex"
       ],
+      "private": true,
       "source": {
         "github": "ValeriD/skills",
         "path": "skills/productivity/grilling",
@@ -80,6 +86,7 @@
         "claude",
         "codex"
       ],
+      "private": true,
       "source": {
         "github": "ValeriD/skills",
         "path": "skills/engineering/domain-modeling",
@@ -92,6 +99,7 @@
         "claude",
         "codex"
       ],
+      "private": true,
       "source": {
         "github": "ValeriD/skills",
         "path": "skills/engineering/codebase-design",
@@ -104,6 +112,7 @@
         "claude",
         "codex"
       ],
+      "private": true,
       "source": {
         "github": "ValeriD/skills",
         "path": "skills/engineering/tdd",
@@ -116,6 +125,7 @@
         "claude",
         "codex"
       ],
+      "private": true,
       "source": {
         "github": "ValeriD/skills",
         "path": "skills/engineering/code-review",
@@ -128,6 +138,7 @@
         "claude",
         "codex"
       ],
+      "private": true,
       "source": {
         "github": "ValeriD/skills",
         "path": "skills/engineering/setup-matt-pocock-skills",
@@ -140,6 +151,7 @@
         "claude",
         "codex"
       ],
+      "private": true,
       "source": {
         "github": "ValeriD/skills",
         "path": "skills/engineering/triage",
@@ -152,6 +164,7 @@
         "claude",
         "codex"
       ],
+      "private": true,
       "source": {
         "github": "ValeriD/skills",
         "path": "skills/productivity/writing-for-agents",
@@ -164,6 +177,7 @@
         "claude",
         "codex"
       ],
+      "private": true,
       "source": {
         "github": "ValeriD/skills",
         "path": "skills/engineering/improve-codebase-architecture",

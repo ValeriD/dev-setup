@@ -24,6 +24,8 @@ export function readJsonc(file) {
 
 /** Default host env var carrying the repo-scoped GitHub PAT (injected by egress-proxy, never dev). */
 export const PAT_ENV = 'DEV_SETUP_GITHUB_PAT';
+/** Default host env var carrying the read-only PAT for private Agent Add-ons (image build only). */
+export const ADDONS_PAT_ENV = 'DEV_SETUP_ADDONS_GITHUB_PAT';
 
 /** A remoteEnv `${localEnv:NAME}` with no default: a default would be a value committed to the repository. */
 export const LOCAL_ENV_REF = /^\$\{localEnv:([A-Za-z_][A-Za-z0-9_]*)\}$/;
@@ -193,6 +195,17 @@ export function composeEnvPassed(project, service) {
     const ref = typeof val === 'string' ? val.match(COMPOSE_ENV_REF) : null;
     return ref ? [{ name, hostEnv: ref[1] }] : [];
   });
+}
+
+/** The host variable the project's compose files give the image build as the `git_pat` secret, or null. */
+export function composeBuildPatEnv(project) {
+  const dcFile = join(project, '.devcontainer/devcontainer.json');
+  if (!existsSync(dcFile)) return null;
+  const { value, errors } = readJsonc(dcFile);
+  if (errors.length) return null;
+  return composeFiles(value).map((rel) => join(project, '.devcontainer', rel)).filter((f) => existsSync(f))
+    .map((f) => readFileSync(f, 'utf8').match(/^secrets:\n(?: {2,}.*\n)*? {2}git_pat:\n {4}environment: ([A-Za-z0-9_]+)$/m)?.[1])
+    .reduce((found, name) => name ?? found, null);
 }
 
 /** The compose label the `dev` service carries: a hash of the env expressions it and `egress-proxy` were created from. */

@@ -10,7 +10,7 @@ import {
   mergeLayers,
   validateManifest,
 } from './addons/index.mjs';
-import { PAT_ENV } from './manifests.mjs';
+import { ADDONS_PAT_ENV, PAT_ENV } from './manifests.mjs';
 import { DIGEST_REF } from './registry.mjs';
 
 let cachedKitSchema = null;
@@ -625,6 +625,7 @@ export function mergeAssembly({
   addonBuilderImage,
   githubRepo,
   patEnvVar = PAT_ENV,
+  addonsPatEnvVar = ADDONS_PAT_ENV,
   baseManifest = { addons: [], egress: [] },
   toolchainManifest = { addons: [], egress: [] },
   baseEgress,
@@ -869,6 +870,7 @@ export function mergeAssembly({
     mcpGatewayImage,
     addonBuilderImage,
     patEnvVar,
+    addonsPatEnvVar,
     activeAgents: [...activeAgents],
     kitImages,
     sidecars,

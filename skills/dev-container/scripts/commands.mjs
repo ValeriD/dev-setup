@@ -43,7 +43,8 @@ const USAGE = `usage: dev-container.mjs <command> [args]
                                                 --current, the version and git-log changes since that image
   assemble TOOLCHAIN DIR --image REF@sha256:... [--kits LIST] [--param KEY=VALUE]...
            [--egress-proxy-image REF] [--mcp-gateway-image REF] [--addon-builder-image REF]
-           [--github-repo OWNER/REPO] [--pat-env-var NAME] [--gateway-url URL] [--replace]
+           [--github-repo OWNER/REPO] [--pat-env-var NAME] [--addons-pat-env-var NAME]
+           [--gateway-url URL] [--replace]
                                                 compose Toolchain + Kits + project addons.json into .devcontainer/
                                                 and record the choices in addons.json and addons.lock.json
                                                 (--replace deletes an existing .devcontainer/ first for migrate)
@@ -97,6 +98,7 @@ const COMMANDS = {
       'addon-builder-image': { type: 'string' },
       'github-repo': { type: 'string' },
       'pat-env-var': { type: 'string' },
+      'addons-pat-env-var': { type: 'string' },
       'gateway-url': { type: 'string' },
       replace: { type: 'boolean' },
     },
@@ -209,6 +211,7 @@ function assemble(positionals, opts, { repo, kitsDir, resolveImage = verifySigne
       addonBuilderImage: opts['addon-builder-image'],
       githubRepo: opts['github-repo'],
       patEnvVar: opts['pat-env-var'],
+      addonsPatEnvVar: opts['addons-pat-env-var'],
       gatewayUrl: opts['gateway-url'],
       replace: opts.replace,
       resolveImage,

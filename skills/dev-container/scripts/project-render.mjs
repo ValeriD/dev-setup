@@ -11,7 +11,7 @@ import { renderComposeYaml, renderDevcontainerJson } from './compose-render.mjs'
 import { renderDevDockerfile, renderSidecarDockerfiles } from './dockerfile-render.mjs';
 import { DEFAULT_AGENT_KITS, mergeAssembly, resolveKitParams } from './kit-loader.mjs';
 import { inputHash } from './lockfile.mjs';
-import { PAT_ENV } from './manifests.mjs';
+import { ADDONS_PAT_ENV, PAT_ENV } from './manifests.mjs';
 
 const json = (doc) => `${JSON.stringify(doc, null, 2)}\n`;
 
@@ -71,6 +71,27 @@ function remoteEnvFor(plan, declared, hostEnv) {
 }
 
 /**
+ * The add-ons PAT reaches the image build only: its host variable is not the repository PAT's,
+ * and no generated line passes it into dev, the Egress Proxy or a sidecar (INV-3).
+ */
+function addonsPatProblems(plan) {
+  const name = plan.addonsPatEnvVar;
+  if (name === plan.patEnvVar) {
+    return [`"addonsPatEnvVar" and "patEnvVar" both name ${name}: the add-ons PAT and the repository PAT must differ`];
+  }
+  const reference = new RegExp(`\\$\\{(localEnv:)?${name}(?![A-Za-z0-9_])`);
+  const targets = {
+    dev: [plan.devEnv, plan.remoteEnv],
+    'egress-proxy': [plan.egressProxyEnv],
+    'mcp-gateway': [plan.gatewayEnv],
+  };
+  return Object.entries(targets).flatMap(([target, envs]) => envs
+    .flatMap((env) => Object.entries(env ?? {}))
+    .filter(([, value]) => reference.test(value))
+    .map(([variable]) => `INV-3 violation: ${variable} would pass the host variable ${name} into ${target}, but it holds the add-ons PAT, which only the image build receives`));
+}
+
+/**
  * The assembly plan of a manifest, its lockfile's definitions and the detected inputs.
  * `plan.mcpGatewayImage` is undefined when the lockfile has no pin for it.
  */
@@ -104,6 +125,7 @@ export function planProject({ manifest, lock, detected }) {
     addonBuilderImage: lock.images.addonBuilder,
     githubRepo,
     patEnvVar: manifest.patEnvVar ?? PAT_ENV,
+    addonsPatEnvVar: manifest.addonsPatEnvVar ?? ADDONS_PAT_ENV,
     baseManifest: lock.base,
     toolchainManifest: lock.toolchain.manifest,
     kits,
@@ -116,6 +138,8 @@ export function planProject({ manifest, lock, detected }) {
   for (const name of Object.keys(plan.egressProxyEnv)) {
     if (name !== PAT_ENV && hostEnv[name]) plan.egressProxyEnv[name] = `\${${hostEnv[name]}:-}`;
   }
+  const problems = addonsPatProblems(plan);
+  if (problems.length) throw new ManifestError(problems);
   const unusedHostEnv = Object.keys(hostEnv).filter((n) => !declared.includes(n) && !(n in plan.egressProxyEnv));
   return { plan, params, githubRepo, secrets: declared, unusedHostEnv };
 }

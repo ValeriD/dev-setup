@@ -100,7 +100,7 @@ function h(args, env = {}, via = c) {
     encoding: 'utf8',
     env: {
       ...process.env, HOME: home, CLAUDE_CONFIG_DIR: '', DEV_SETUP_GIT_BASE: gitBase, DEV_SETUP_KITS_DIR: pinnedKits, GIT_AUTHOR_NAME: '', GIT_AUTHOR_EMAIL: '',
-      DEV_SETUP_GITHUB_PAT: '', MY_PAT: '',
+      DEV_SETUP_GITHUB_PAT: '', DEV_SETUP_ADDONS_GITHUB_PAT: '', MY_PAT: '',
       npm_config_registry: registry, npm_config_cache: join(root, 'npm-cache'), npm_config_update_notifier: 'false', ...env,
     },
   });
@@ -714,4 +714,51 @@ test('a failed image check is reported as unknown, never as "no newer image"', (
   assert.equal(r.doc.image.latest.ok, false);
   assert.equal(r.doc.image.latest.failed, 'resolve');
   assert.equal(r.doc.image.newerVerified, null);
+});
+
+test('status reports the add-ons token by name only when private add-ons exist, assembled or not', () => {
+  const p = join(root, `p${n++}`);
+  mkdirSync(p);
+  assert.equal(h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS]).code, 0);
+  const status = (env) => {
+    const r = h(['status', p, '--skip-image-check'], env);
+    assert.equal(r.code, 0, r.log);
+    assert.doesNotMatch(r.out, new RegExp(SECRET_VALUE));
+    return r.doc.env;
+  };
+  assert.equal(status().addonsPat, null);
+
+  const file = join(p, '.devcontainer/addons.json');
+  const manifest = JSON.parse(readFileSync(file, 'utf8'));
+  writeFileSync(file, JSON.stringify({ ...manifest, addons: [{ ...lint('a'.repeat(40)), private: true }] }));
+  const unset = status();
+  assert.deepEqual([unset.addonsPat.hostEnv, unset.addonsPat.set], ['DEV_SETUP_ADDONS_GITHUB_PAT', false]);
+  assert.match(unset.addonsPat.note, /DEV_SETUP_ADDONS_GITHUB_PAT unset/);
+  assert.ok(unset.missing.includes('DEV_SETUP_ADDONS_GITHUB_PAT'), 'H up stops without it');
+  assert.deepEqual(status({ DEV_SETUP_ADDONS_GITHUB_PAT: SECRET_VALUE }).addonsPat, { hostEnv: 'DEV_SETUP_ADDONS_GITHUB_PAT', set: true });
+  assert.equal(status(providerEnv({ set: ['DEV_SETUP_ADDONS_GITHUB_PAT'] })).addonsPat.set, true);
+  assert.equal(status(providerEnv({ failDry: true })).addonsPat.set, null);
+
+  // Without a lockfile, the compose file says what the build receives.
+  rmSync(join(p, '.devcontainer/addons.lock.json'));
+  assert.equal(status().addonsPat, null);
+  const compose = join(p, '.devcontainer/docker-compose.yml');
+  writeFileSync(compose, `${readFileSync(compose, 'utf8')}secrets:\n  git_pat:\n    environment: DEV_SETUP_GITHUB_PAT\n`);
+  const old = status().addonsPat;
+  assert.equal(old.hostEnv, 'DEV_SETUP_GITHUB_PAT');
+  assert.match(old.note, /repository PAT/);
+});
+
+test('a Preset entry that became private drifts a project that adopted it earlier, and resync carries the flag', () => {
+  const p = join(root, `p${n++}`);
+  mkdirSync(join(p, '.devcontainer'), { recursive: true });
+  const before = lint('a'.repeat(40));
+  writeFileSync(join(p, '.devcontainer/addons.json'), JSON.stringify({ addons: tag('flagged', [before]) }));
+  setPreset('flagged', { description: 'x', addons: [{ ...before, private: true }] });
+  const r = h(['status', p, '--skip-image-check']);
+  assert.equal(r.code, 0, r.log);
+  const preset = r.doc.presets.find((x) => x.name === 'flagged');
+  assert.equal(preset.state, 'drifted');
+  assert.deepEqual(preset.diff.changed.map((c) => [c.from.private, c.to.private]), [[undefined, true]]);
+  assert.deepEqual(preset.resync.entries, tag('flagged', [{ ...before, private: true }]));
 });

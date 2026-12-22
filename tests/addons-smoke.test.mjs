@@ -41,6 +41,7 @@ function compose(args) {
     env: {
       ...process.env,
       DEV_SETUP_GITHUB_PAT: SMOKE_PAT,
+      DEV_SETUP_ADDONS_GITHUB_PAT: SMOKE_PAT,
       GIT_AUTHOR_NAME: 'Smoke Tester',
       GIT_AUTHOR_EMAIL: 'smoke@example.com',
     },

@@ -30,7 +30,7 @@ import {
   validateKit,
 } from './kit-loader.mjs';
 import { inputHash, isPinned, LOCK_FILE, readLock, serializeLock } from './lockfile.mjs';
-import { PAT_ENV, readJson } from './manifests.mjs';
+import { ADDONS_PAT_ENV, PAT_ENV, readJson } from './manifests.mjs';
 import { kitItem, kitNames, planProject, renderProject, selectKits } from './project-render.mjs';
 import { DIGEST_REF } from './registry.mjs';
 
@@ -159,6 +159,38 @@ export function renderFromDisk(projectDir) {
   return { ...rendered, files, lockedHash: lock.inputHash, differing: differingFiles(project, files) };
 }
 
+/**
+ * The host variable `up` needs a token in before it may build, for a project with a lockfile: the
+ * add-ons PAT's when an entry of the Base, Toolchain, Kit or project layer is private. It reads
+ * the manifest as it is now, so an edit not yet assembled counts; a Kit or Toolchain the lockfile
+ * lacks is read from this checkout. Writes and resolves nothing.
+ * @returns {string|null} null also when the project cannot be read or gives both PATs one
+ *   variable, which assembling reports
+ */
+export function addonsPatVarNeeded({ repo, kitsDir, projectDir }) {
+  const project = resolve(projectDir);
+  try {
+    const lock = readLock(project);
+    const manifest = lock && readManifest(project);
+    if (!manifest) return null;
+    const toolchain = manifest.toolchain === lock.toolchain.name
+      ? lock.toolchain
+      : toolchainDefinition(repo, manifest.toolchain).definition;
+    const layers = [
+      lock.base,
+      toolchain.manifest,
+      ...kitNames(manifest).map((name) => lock.kits[name] ?? loadKit(repo, name, { kitsDir })),
+      manifest,
+    ];
+    if (!layers.some((layer) => layer.addons?.some((e) => e.private === true))) return null;
+    const name = manifest.addonsPatEnvVar ?? ADDONS_PAT_ENV;
+    return name === (manifest.patEnvVar ?? PAT_ENV) ? null : name;
+  } catch (err) {
+    if (err instanceof ManifestError) return null;
+    throw err;
+  }
+}
+
 /** `--kits`: exactly these Kits, keeping the existing entries (tags, params) of those that stay. */
 function chooseKits(manifest, names) {
   const wanted = [...new Set(names)];
@@ -239,6 +271,7 @@ export function assembleProject({
   addonBuilderImage,
   githubRepo,
   patEnvVar,
+  addonsPatEnvVar,
   kits,
   params = {},
   gatewayUrl,
@@ -276,6 +309,10 @@ export function assembleProject({
   if (patEnvVar !== undefined) {
     if (patEnvVar === PAT_ENV) delete manifest.patEnvVar;
     else manifest.patEnvVar = patEnvVar;
+  }
+  if (addonsPatEnvVar !== undefined) {
+    if (addonsPatEnvVar === ADDONS_PAT_ENV) delete manifest.addonsPatEnvVar;
+    else manifest.addonsPatEnvVar = addonsPatEnvVar;
   }
 
   // 2. What they resolve to.
