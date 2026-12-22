@@ -12,14 +12,17 @@ Every `kit.json` requires `"name"`, `"type"`, `"version"` (exact semver), and `"
 |---|---|---|---|
 | `agent` | `image`, `loginVolume`, `policyPath` | `devEnv`, `egress`, `secrets`, `addons`, `notes` | AI Agent CLI + wrapper + default policy + OAuth login volume (e.g. `claude`, `codex`) |
 | `cli` | `image` | `requiresToolchain`, `devEnv`, `egress`, `secrets`, `addons`, `notes` | Standalone or Toolchain-scoped CLI tool Kit Image (e.g. `cloudflare`, `terraform`, `gh`) |
-| `service` | `sidecar` | `image`, `requiresToolchain`, `params`, `devEnv`, `egress`, `secrets`, `addons`, `notes` | Isolated Compose sidecar on `internal-net` (e.g. `playwright`, `postgres`, `redis`) |
+| `service` | `sidecar` | `versionSidecar`, `image`, `requiresToolchain`, `params`, `devEnv`, `egress`, `secrets`, `addons`, `notes` | Isolated Compose sidecar reachable only inside the Dev Container (e.g. `playwright`, `postgres`, `redis`) |
 
 Field highlights:
 - **`image`**: Published OCI Kit Image ref `ghcr.io/valerid/dev-setup/kits/<name>:<version>` (resolved and `cosign`-verified to `@sha256:<64 hex>` when assembling a Consuming Project).
 - **`loginVolume`**: `{ "name": "<vol>", "target": ".<dir>" }` — mounted at `/home/<toolchainUser>/<target>`.
 - **`policyPath`**: Absolute path strictly under `/etc/dev-setup/kits/<name>/`.
 - **`requiresToolchain`**: Non-empty array of compatible Toolchain names (e.g. `["node"]` for JS-only CLIs). Assembly fails closed on mismatch.
-- **`sidecar`**: Must attach exclusively to `internal-net` (`INV-1`), drop `ALL` capabilities, set `no-new-privileges:true`, never mount `docker.sock` (`INV-6`), and pin its image by digest or concrete non-`:latest` tag.
+- **`sidecar`**: Must stay off every network but `internal-net` (`INV-1`), drop `ALL` capabilities, set `no-new-privileges:true`, never mount `docker.sock` (`INV-6`), and either pin its `image` by digest or concrete non-`:latest` tag, or declare a `build`.
+  - **`network_mode: "service:dev"`** (the only value allowed) shares `dev`'s network namespace instead of joining `internal-net` itself. The assembler adds `depends_on: dev` with `restart: true`, and leaves the service out of `NO_PROXY`: `dev` reaches it on localhost. Ports it listens on are taken inside `dev`.
+  - **`build`**: a locally built image from `base` (digest-pinned), `npm` (exact versions, installed under `/opt/sidecar` with the ADR-0001 `pnpm` policy), optional `setup` (bins of those packages, run at build time) and a non-root `user`. The assembler generates `.devcontainer/sidecar-<service>.Dockerfile`; a Kit cannot supply Dockerfile lines.
+- **`versionSidecar`**: `{ param, unlessMinorOf, sidecar, devEnv? }`. Adds a second sidecar, whose `devEnv` overrides the Kit's, only when that param's major.minor differs. See [`playwright/`](./playwright/README.md).
 
 ## Unified Secret Wiring (`secrets[]`)
 
@@ -52,7 +55,7 @@ Rules:
 
 ## `FROM scratch` OCI Kit Image Contract
 
-Every `agent` and `cli` Kit (and any `service` Kit with `image`) ships a multi-stage `Dockerfile` ending in `FROM scratch` with **additive-only** files strictly under three reserved prefixes:
+Every `agent` and `cli` Kit (and any `service` Kit with `image`, such as `playwright`'s `playwright-cli`) ships a multi-stage `Dockerfile` ending in `FROM scratch` with **additive-only** files strictly under three reserved prefixes:
 
 - `/usr/local/bin/<tool>` — executable binary or POSIX wrapper (`0755`, root-owned)
 - `/opt/dev-setup/kits/<name>/` — Kit-private libraries/bundles (`0755`/`0644`, root-owned)
