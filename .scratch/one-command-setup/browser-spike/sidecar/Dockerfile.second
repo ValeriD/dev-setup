@@ -1,0 +1,5 @@
+FROM browser-spike-a7-playwright
+USER root
+RUN mkdir /opt/pw167 && cd /opt/pw167 && npm install --ignore-scripts --no-audit --no-fund --save-exact playwright@1.67.0-alpha-2026-12-17 \
+ && node node_modules/playwright/cli.js install chromium && chmod -R a+rX /ms-playwright
+USER pwuser

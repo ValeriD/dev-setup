@@ -1,0 +1,10 @@
+services:
+  playwright167:
+    image: browser-spike-a7-second
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    init: true
+    shm_size: 1gb
+    network_mode: "service:dev"
+    entrypoint: ["node", "/opt/pw167/node_modules/playwright/cli.js"]
+    command: ["run-server", "--port", "3334", "--host", "127.0.0.1"]
