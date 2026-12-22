@@ -1,6 +1,6 @@
 # 03: Separate read-only PAT for private add-ons
 
-**Status:** ready-for-agent
+**Status:** resolved
 **Model:** Sonnet
 
 ## What to build
@@ -11,14 +11,14 @@ The private entries in the catalog are marked as private, so projects that adopt
 
 ## Acceptance criteria
 
-- [ ] With private add-ons, Compose `secrets.git_pat.environment` names the add-ons variable; the Egress Proxy never receives it, and the image build never receives the repository PAT.
-- [ ] Without private add-ons, no `git_pat` secret is written and the add-ons token is not asked for.
-- [ ] With private add-ons and no add-ons token, `H up` stops before building, names the variable and how to set it, and does not fall back to the repository PAT.
-- [ ] The presence check works for host variables and for a Secret Provider, and never prints a value.
-- [ ] `H status` reports by name whether the add-ons token is set when private add-ons exist.
-- [ ] All 14 `ValeriD/skills` entries in `engineering-workflow.json` have `"private": true`, and `H presets --name engineering-workflow` returns `ok: true`.
-- [ ] `H inspect` proposes `private: true` when a GitHub source is readable only with credentials. When it cannot tell, it says so.
-- [ ] Onboarding, add-on and secret-provider docs explain both tokens and the minimum scope of each.
+- [x] With private add-ons, Compose `secrets.git_pat.environment` names the add-ons variable; the Egress Proxy never receives it, and the image build never receives the repository PAT.
+- [x] Without private add-ons, no `git_pat` secret is written and the add-ons token is not asked for.
+- [x] With private add-ons and no add-ons token, `H up` stops before building, names the variable and how to set it, and does not fall back to the repository PAT.
+- [x] The presence check works for host variables and for a Secret Provider, and never prints a value.
+- [x] `H status` reports by name whether the add-ons token is set when private add-ons exist.
+- [x] All 14 `ValeriD/skills` entries in `engineering-workflow.json` have `"private": true`, and `H presets --name engineering-workflow` returns `ok: true`.
+- [x] `H inspect` proposes `private: true` when a GitHub source is readable only with credentials. When it cannot tell, it says so.
+- [x] Onboarding, add-on and secret-provider docs explain both tokens and the minimum scope of each.
 
 ## Technical context
 
@@ -35,3 +35,7 @@ The private entries in the catalog are marked as private, so projects that adopt
 ## Blocked by
 
 - 02: `H up` regenerates, `H validate` detects drift
+
+## Comments
+
+Built in 7ce735e, 6282539 and 03a824f. Reviewed. Every `up` of a project with private add-ons asks for the token, including a plain start, because `H` cannot know whether the devcontainer CLI will build. `inspect` first reads a repository without credentials and uses the host's only when that fails. Open: `status` cannot read Pinned Ref ages of private add-ons.
