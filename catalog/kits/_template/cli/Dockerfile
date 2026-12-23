@@ -9,7 +9,8 @@ ARG TARGETARCH
 #   /rootfs/usr/local/bin/
 #   /rootfs/opt/dev-setup/kits/my-cli/
 #   /rootfs/etc/dev-setup/kits/my-cli/
-# For JS/pnpm CLIs, install with --config.node-linker=hoisted into /rootfs/opt/dev-setup/kits/my-cli/
+# For JS/pnpm CLIs, commit package.json and pnpm-lock.yaml and `pnpm install --frozen-lockfile
+# --config.node-linker=hoisted` them in /rootfs/opt/dev-setup/kits/my-cli/ (see catalog/kits/cloudflare/),
 # and add a small POSIX wrapper script at /rootfs/usr/local/bin/my-cli:
 #   #!/bin/sh
 #   exec node /opt/dev-setup/kits/my-cli/node_modules/.bin/my-cli "$@"

@@ -3,14 +3,14 @@
   "name": "cloudflare",
   "type": "cli",
   "version": "4.171.0",
-  "description": "Pinned Cloudflare wrangler CLI Kit Image + proxy-injected CLOUDFLARE_API_TOKEN + Cloudflare MCP server",
+  "description": "Pinned Cloudflare wrangler CLI Kit Image + proxy-injected CLOUDFLARE_API_TOKEN",
   "image": "ghcr.io/valerid/dev-setup/kits/cloudflare:4.171.0",
   "requiresToolchain": [
     "node"
   ],
   "notes": [
     "Real CLOUDFLARE_API_TOKEN lives exclusively in egress-proxy and is injected only on https://api.cloudflare.com/client/v4/* (ADR-0006, ADR-0009, INV-3).",
-    "dev and mcp-gateway receive CLOUDFLARE_API_TOKEN=proxy-managed and CLOUDFLARE_API_BASE_URL=http://egress-proxy:8080/cloudflare; api.cloudflare.com is not added to allowDomains."
+    "dev receives CLOUDFLARE_API_TOKEN=proxy-managed and CLOUDFLARE_API_BASE_URL=http://egress-proxy:8080/cloudflare; api.cloudflare.com is not added to allowDomains."
   ],
   "egress": [],
   "secrets": [
@@ -23,24 +23,6 @@
       },
       "baseUrlEnv": "CLOUDFLARE_API_BASE_URL",
       "allowedPathRegex": "^/client/v4/.*"
-    }
-  ],
-  "addons": [
-    {
-      "kind": "mcp",
-      "name": "cloudflare",
-      "agents": [
-        "claude",
-        "codex"
-      ],
-      "source": {
-        "npm": "@cloudflare/mcp-server-cloudflare",
-        "version": "0.2.0"
-      },
-      "env": [
-        "CLOUDFLARE_API_TOKEN",
-        "CLOUDFLARE_API_BASE_URL"
-      ]
     }
   ]
 }
