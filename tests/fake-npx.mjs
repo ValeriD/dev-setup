@@ -14,12 +14,18 @@ const SELF = fileURLToPath(import.meta.url);
 export function fakeLock(deps, depVersion = '1.0.0') {
   const checksum = (id) => createHash('sha512').update(id).digest('base64');
   const entries = Object.entries(deps);
-  const ids = entries.flatMap(([name, version]) => [`${name}@${version}`, `dep-of-${name.replace(/^@|\//g, '')}@${depVersion}`]);
+  const dependency = (name) => `dep-of-${name.replace(/^@|\//g, '')}`;
+  const ids = entries.flatMap(([name, version]) => [`${name}@${version}`, `${dependency(name)}@${depVersion}`]);
   return [
-    "lockfileVersion: '9.0'", '', 'importers:', '', '  .:', '    dependencies:',
+    "lockfileVersion: '9.0'", '', 'settings:', '  autoInstallPeers: true', '  excludeLinksFromLockfile: false', '',
+    'importers:', '', '  .:', '    dependencies:',
     ...entries.flatMap(([name, version]) => [`      '${name}':`, `        specifier: ${version}`, `        version: ${version}`]),
     '', 'packages:', '',
     ...ids.flatMap((id) => [`  '${id}':`, `    resolution: {integrity: sha512-${checksum(id)}}`, '']),
+    'snapshots:', '',
+    ...entries.flatMap(([name, version]) => [
+      `  '${name}@${version}':`, '    dependencies:', `      ${dependency(name)}: ${depVersion}`, '', `  '${dependency(name)}@${depVersion}': {}`, '',
+    ]),
   ].join('\n');
 }
 

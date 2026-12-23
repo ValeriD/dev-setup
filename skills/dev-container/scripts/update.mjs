@@ -1,6 +1,7 @@
-// `update`: the newest verified images, this checkout's Base, Toolchain and Kit definitions and newly
-// resolved dependency locks for a project with a lockfile. Also what `update` and `migrate` share: describing the difference
-// between two assemblies, and applying exactly the one that was previewed.
+// `update`: the newest verified images, this checkout's Base, Toolchain and Kit definitions and
+// newly resolved dependency locks for a project with a lockfile. Also what `update` and `migrate`
+// share: describing the difference between two assemblies, and applying exactly the one that was
+// previewed.
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';

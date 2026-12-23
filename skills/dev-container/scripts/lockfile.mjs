@@ -1,6 +1,7 @@
 // `.devcontainer/addons.lock.json`: what the choices in `addons.json` resolved to (image
-// digests, copies of the Base, Toolchain and Kit definitions, and the dependency locks of the
-// npm packages the containers install), plus a hash of the inputs the files were generated from. Reading, checking, hashing and serialising; no writing.
+// digests, copies of the Base, Toolchain and Kit definitions, and the dependency locks of the npm
+// packages the containers install), plus a hash of the inputs the files were generated from.
+// Reading, checking, hashing and serialising; no writing.
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
