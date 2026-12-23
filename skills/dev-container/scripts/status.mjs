@@ -5,7 +5,7 @@
 // Live state only, no cache: the project's files, the Presets in this checkout,
 // committer dates of Pinned Refs (fetched with the installer's fetchBySha into a
 // fresh temp directory and only read), npm publish times, the registry (through
-// verify-image), the Base and Variant layers in the pinned image (image-layers.mjs:
+// verify-image), the Base and Toolchain layers in the pinned image (image-layers.mjs:
 // copied out of a never-started container, never pulled), and the running container
 // (found by its devcontainer label).
 import { spawnSync } from 'node:child_process';
@@ -141,7 +141,7 @@ function presetStatus({ repo, kitsDir }, manifest) {
       const i = left.findIndex(pred);
       return i < 0 ? null : left.splice(i, 1)[0];
     };
-    // Exact copies first, then the same extension at another Pinned Ref or with other fields.
+    // Exact copies first, then the same add-on at another Pinned Ref or with other fields.
     const pending = p.addons.filter((want) => !take((t) => canon(t.entry) === canon(want)));
     const added = [];
     const changed = [];
@@ -239,7 +239,7 @@ function addonAges(addons) {
 
 /**
  * Which host variables the container expects and whether each is set on this host: the
- * Named Secrets of the Base and Variant layers (from the image) and of the project, then
+ * Secrets of the Base and Toolchain layers (from the image) and of the project, then
  * git identity. Names only: a value is never read into the output.
  */
 function hostEnv(project, projectSecrets, image, remoteEnv, addonsPat) {

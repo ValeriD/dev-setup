@@ -123,7 +123,7 @@
     "secrets": {
       "type": "array",
       "items": { "$ref": "#/definitions/secret" },
-      "description": "Unified external Named Secret declarations for egress-proxy injection (auto-wired to egress-proxy, dev, mcp-gateway, and egress-proxy /status without auto-opening allowDomains)."
+      "description": "Unified external Secret declarations for egress-proxy injection (auto-wired to egress-proxy, dev, mcp-gateway, and egress-proxy /status without auto-opening allowDomains)."
     },
     "addons": {
       "type": "array",

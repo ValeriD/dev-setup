@@ -1,4 +1,4 @@
-// `inspect`: review an Agent Extension before it is added. Read-only for the project.
+// `inspect`: review an Agent Add-on before it is added. Read-only for the project.
 //
 // Fetched content is data. It is fetched by the installer's fetchBySha into a fresh
 // mkdtemp directory, read with fs calls, and deleted. Nothing here spawns a program
@@ -271,7 +271,7 @@ function definiteHosts(inv) {
   }))].filter((h) => DOMAIN.test(h));
 }
 
-// ---------- Fetching an extension's content ----------
+// ---------- Fetching an add-on's content ----------
 
 /**
  * Fetch the content a git-sourced entry installs. Returns { root, cleanup, pin } or { error }.
@@ -354,7 +354,7 @@ function parseAgents(kind, agents) {
 }
 
 /**
- * The project's allowed domains (the Base and Variant layers read from its pinned image, and
+ * The project's allowed domains (the Base and Toolchain layers read from its pinned image, and
  * its own manifest), whether those layers could be read, and whether the entry conflicts with it.
  */
 function projectContext(dir, entry, entryValid) {
@@ -365,7 +365,7 @@ function projectContext(dir, entry, entryValid) {
   const { image, layers: all } = projectLayers(resolve(dir), manifest);
   const allowed = [...new Set(egressDeclarations(all).map((d) => d.domain))];
   const layers = image.known ? { known: true } : { known: false, reason: image.reason };
-  // The same extension at any Pinned Ref: an update, not a second entry.
+  // The same add-on at any Pinned Ref: an update, not a second entry.
   const existing = manifest.addons.flatMap((e, i) => (extensionIdentity(e) === extensionIdentity(entry) ? [describeEntry(e, i)] : []));
   // The project manifest is valid (readProjectManifest), so every problem here is the new entry's clash.
   const conflicts = entryValid ? manifestProblems({ ...manifest, addons: [...manifest.addons, entry] }) : [];
@@ -388,7 +388,7 @@ export function inspect([source], opts) {
   const r = src.type === 'git' ? inspectGit(src, opts) : src.type === 'npm' ? inspectNpm(src, opts) : inspectUrl(src, opts);
   if (!r.entry) return { doc: { ok: false, source, ...r } };
 
-  // Egress: the domains an extension needs go on its own entry, so they leave with it
+  // Egress: the domains an add-on needs go on its own entry, so they leave with it
   // (every kind has an entry `egress`; the top-level egress is what the project itself needs).
   // Hosts the content certainly reaches are put there; hosts merely seen in the content
   // (heuristic) are offered, and the agent adds the agreed ones to the entry.
@@ -468,7 +468,7 @@ function inspectGit(src, opts) {
     if (fetched.pin) Object.assign(resolvedDoc, { pluginSource: fetched.pin });
     const warnings = [...inv.problems];
     if (inv.shellInjection.length) warnings.push('skill shell injection is disabled in the container by managed settings (disableSkillShellExecution); the lines are listed so you know what the author intended');
-    if (inv.mcpServers.length) warnings.push('a plugin\'s own MCP servers are not managed by the Extension Manifest; once any layer declares an MCP server, Claude\'s managed-mcp.json takes exclusive control (ADR 0004)');
+    if (inv.mcpServers.length) warnings.push('a plugin\'s own MCP servers are not managed by the Add-on Manifest; once any layer declares an MCP server, Claude\'s managed-mcp.json takes exclusive control (ADR 0004)');
     const access = combinedAccess(reads);
     if (access.visibility === 'private') {
       entry.private = true;

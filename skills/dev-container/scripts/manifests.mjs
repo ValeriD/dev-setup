@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse as parseJsonc, printParseErrorCode } from 'jsonc-parser';
 import { describeEntry, ManifestError, mergeLayers, secretDeclarers, validateManifest } from './addons/index.mjs';
+import { unquote, yamlList, yamlMap, yamlNodes, yamlValue } from './yaml-lines.mjs';
 
 /** Strict JSON (Add-on Manifests and Presets are plain JSON): { value } or { error }. */
 export function readJson(file) {
@@ -34,40 +35,10 @@ const LAYER = 'layer';
 /** Who needs a domain in a layer's top-level `egress`: the layer itself. */
 export const TOP_LEVEL_EGRESS = 'top-level egress';
 
-/** Extract `services.<service>.image` from a docker-compose YAML file without adding a YAML dependency. */
-export function readComposeServiceImage(file, service) {
-  if (!existsSync(file)) return undefined;
-  const lines = readFileSync(file, 'utf8').split(/\r?\n/);
-  let inServices = false;
-  let inTarget = false;
-  let serviceIndent = -1;
-  for (const raw of lines) {
-    const line = raw.replace(/\s+#.*$/, '');
-    if (!line.trim()) continue;
-    const indent = line.match(/^(\s*)/)[1].length;
-    if (indent === 0) {
-      inServices = /^services:\s*$/.test(line);
-      inTarget = false;
-      continue;
-    }
-    if (!inServices) continue;
-    if (!inTarget) {
-      const m = line.match(/^(\s+)([A-Za-z0-9_.-]+):\s*$/);
-      if (m && m[2] === service) {
-        inTarget = true;
-        serviceIndent = m[1].length;
-      }
-      continue;
-    }
-    if (indent <= serviceIndent) {
-      inTarget = false;
-      continue;
-    }
-    const img = line.match(/^\s+image:\s*['"]?(\S+?)['"]?\s*$/);
-    if (img) return img[1];
-  }
-  return undefined;
-}
+const composeNodes = (file) => (existsSync(file) ? yamlNodes(readFileSync(file, 'utf8')) : []);
+
+/** `services.<service>.image` of a compose file, or undefined. */
+export const readComposeServiceImage = (file, service) => yamlValue(composeNodes(file), 'services', service, 'image') || undefined;
 
 /** Return the compose file paths declared in devcontainer.json (`dockerComposeFile`). */
 export function composeFiles(dcValue) {
@@ -105,66 +76,17 @@ export function resolveDevcontainerImage(project, dcValue) {
 /** A compose env substitution `${VAR}` or `${VAR:-}` with no literal default value. */
 export const COMPOSE_ENV_REF = /^\$\{([A-Za-z_][A-Za-z0-9_]*)(?::?-)?\}$/;
 
-/** Extract `services.<service>.environment` key/value pairs from a docker-compose YAML file. */
+/** `services.<service>.environment` of a compose file as { NAME: value }, written as a mapping or a list; null when empty. */
 export function readComposeServiceEnv(file, service) {
-  if (!existsSync(file)) return null;
-  const lines = readFileSync(file, 'utf8').split(/\r?\n/);
-  let inServices = false;
-  let inTarget = false;
-  let serviceIndent = -1;
-  let inEnv = false;
-  let envIndent = -1;
-  // Services are the keys at this depth: a deeper "dev:" is a `depends_on` of another service.
-  let childIndent = null;
-  const env = {};
-  for (const raw of lines) {
-    const line = raw.replace(/\s+#.*$/, '');
-    if (!line.trim()) continue;
-    const indent = line.match(/^(\s*)/)[1].length;
-    if (indent === 0) {
-      inServices = /^services:\s*$/.test(line);
-      inTarget = false;
-      inEnv = false;
-      childIndent = null;
-      continue;
-    }
-    if (!inServices) continue;
-    childIndent ??= indent;
-    if (!inTarget) {
-      const m = line.match(/^(\s+)([A-Za-z0-9_.-]+):\s*$/);
-      if (m && m[2] === service && indent === childIndent) {
-        inTarget = true;
-        serviceIndent = m[1].length;
-      }
-      continue;
-    }
-    if (indent <= serviceIndent) {
-      inTarget = false;
-      inEnv = false;
-      continue;
-    }
-    if (!inEnv) {
-      const m = line.match(/^(\s+)environment:\s*$/);
-      if (m) {
-        inEnv = true;
-        envIndent = m[1].length;
-      }
-      continue;
-    }
-    if (indent <= envIndent) {
-      inEnv = false;
-      continue;
-    }
-    const listItem = line.match(/^\s+-\s+([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
-    if (listItem) {
-      env[listItem[1]] = listItem[2].trim().replace(/^['"]|['"]$/g, '');
-      continue;
-    }
-    const kv = line.match(/^\s+([A-Za-z_][A-Za-z0-9_]*):\s*(.*?)\s*$/);
-    if (kv) {
-      env[kv[1]] = kv[2].replace(/^['"]|['"]$/g, '');
-    }
-  }
+  const nodes = composeNodes(file);
+  const at = ['services', service, 'environment'];
+  const env = {
+    ...yamlMap(nodes, ...at),
+    ...Object.fromEntries(yamlList(nodes, ...at).flatMap((item) => {
+      const pair = item.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
+      return pair ? [[pair[1], unquote(pair[2])]] : [];
+    })),
+  };
   return Object.keys(env).length ? env : null;
 }
 
@@ -206,9 +128,8 @@ export function composeBuildPatEnv(project) {
   if (!existsSync(dcFile)) return null;
   const { value, errors } = readJsonc(dcFile);
   if (errors.length) return null;
-  return composeFiles(value).map((rel) => join(project, '.devcontainer', rel)).filter((f) => existsSync(f))
-    .map((f) => readFileSync(f, 'utf8').match(/^secrets:\n(?: {2,}.*\n)*? {2}git_pat:\n {4}environment: ([A-Za-z0-9_]+)$/m)?.[1])
-    .reduce((found, name) => name ?? found, null);
+  return composeFiles(value).map((rel) => yamlValue(composeNodes(join(project, '.devcontainer', rel)), 'secrets', 'git_pat', 'environment'))
+    .reduce((found, name) => name || found, null);
 }
 
 /**
@@ -306,14 +227,14 @@ export function manifestProblems(manifest) {
   return [];
 }
 
-/** A project's valid Extension Manifest: { file, manifest } or { error, problems? }. */
+/** A project's valid Add-on Manifest: { file, manifest } or { error, problems? }. */
 export function readProjectManifest(project) {
   const file = join(project, '.devcontainer/addons.json');
-  if (!existsSync(file)) return { error: `${file} (Extension Manifest) is missing` };
+  if (!existsSync(file)) return { error: `${file} (Add-on Manifest) is missing` };
   const { value: manifest, error } = readJson(file);
   if (error) return { error: `${file}: ${error}` };
   const problems = manifestProblems(manifest);
-  if (problems.length) return { error: 'the Extension Manifest is invalid; fix it first', problems };
+  if (problems.length) return { error: 'the Add-on Manifest is invalid; fix it first', problems };
   return { file, manifest };
 }
 
@@ -338,7 +259,7 @@ export function egressNeededBy(entries) {
 }
 
 /**
- * Who declares each Named Secret of a manifest: its MCP entries (stdio `env`, remote
+ * Who declares each Secret of a manifest: its MCP entries (stdio `env`, remote
  * `bearerTokenEnv`) and its top-level `secrets` ("container-wide"). A name may have both.
  * @returns {Map<string, string[]>} name -> declarers, in first-seen order
  */
@@ -378,16 +299,16 @@ export function egressCoverage(declarations) {
 }
 
 /**
- * Every Named Secret of the given layers, one row per layer that declares it.
+ * Every Secret of the given layers, one row per layer that declares it.
  * @returns {{name: string, layer: string, neededBy: string[]}[]}
  */
 export const secretDeclarations = (layers) =>
   layers.flatMap(({ layer, manifest }) => [...secretsNeededBy({ addons: [], ...manifest })].map(([name, neededBy]) => ({ name, layer, neededBy })));
 
 /**
- * The Named Secrets that go with removing the entries at `indexes`: each removed MCP entry's
+ * The Secrets that go with removing the entries at `indexes`: each removed MCP entry's
  * names, once, with what still declares each in the project manifest (a staying MCP entry, or
- * "container-wide" for the top-level `secrets`), then each Base or Variant layer in `imageLayers`
+ * "container-wide" for the top-level `secrets`), then each Base or Toolchain layer in `imageLayers`
  * that declares it too, as "<layer>: <declarer>". `alsoGoing`: names that go for another
  * reason (a removed Kit's). Pure.
  * @param {{layer: string, manifest: object}[]} [imageLayers]
@@ -412,7 +333,7 @@ export function canon(v) {
   return JSON.stringify(v);
 }
 
-/** Canonical identity of an extension across Pinned Refs (same extension at any SHA/version). */
+/** Canonical identity of an add-on across Pinned Refs (same add-on at any SHA/version). */
 export function extensionIdentity(e) {
   const { sha, version, ...where } = e?.source ?? {};
   return canon([e?.kind ?? null, where, e?.url ?? null]);

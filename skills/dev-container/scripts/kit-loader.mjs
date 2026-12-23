@@ -11,6 +11,7 @@ import {
   validateManifest,
 } from './addons/index.mjs';
 import { ADDONS_PAT_ENV, PAT_ENV } from './manifests.mjs';
+import { yamlList, yamlNodes, yamlValue } from './yaml-lines.mjs';
 import { DIGEST_REF } from './registry.mjs';
 
 let cachedKitSchema = null;
@@ -198,7 +199,7 @@ function formatAjvError(e) {
  * Validate a Kit manifest object against catalog/kits/kit.schema.json plus security
  * invariants (overlay digest pinning, policyPath prefix, INV-1, INV-6,
  * reserved service names, reserved routeIds, forbidden auth headers,
- * param declarations, and Pinned Ref validation on extensions).
+ * param declarations, and Pinned Ref validation on add-ons).
  * Returns an array of problem strings (empty when valid).
  */
 export function validateKit(kit, label = '', { allowLocalImage = false } = {}) {
@@ -362,48 +363,18 @@ export function loadKit(repo, name, { kitsDir, allowLocalImage = false } = {}) {
   return parsed;
 }
 
-/** The `packages:` globs of a pnpm-workspace.yaml (block or inline list). */
-function pnpmWorkspacePatterns(projectDir) {
+/** The nodes of the project's pnpm-workspace.yaml; none without one. */
+function workspaceNodes(projectDir) {
   const file = join(projectDir, 'pnpm-workspace.yaml');
-  if (!existsSync(file)) return [];
-  const patterns = [];
-  let inPackages = false;
-  const add = (raw) => {
-    const value = raw.trim().replace(/^(['"])(.*)\1$/, '$2').replace(/^\.\//, '').replace(/\/+$/, '');
-    if (value) patterns.push(value);
-  };
-  for (const raw of readFileSync(file, 'utf8').split(/\r?\n/)) {
-    const line = raw.replace(/(^|\s)#.*$/, '');
-    if (!line.trim()) continue;
-    const key = line.match(/^packages\s*:\s*(.*)$/);
-    if (key) {
-      const inline = key[1].match(/^\[(.*)\]\s*$/);
-      if (inline) inline[1].split(',').forEach(add);
-      inPackages = !inline;
-      continue;
-    }
-    const item = line.match(/^\s*-\s+(.*)$/);
-    if (inPackages && item) add(item[1]);
-    else inPackages = false;
-  }
-  return patterns;
+  return existsSync(file) ? yamlNodes(readFileSync(file, 'utf8')) : [];
 }
+
+const pnpmWorkspacePatterns = (projectDir) => yamlList(workspaceNodes(projectDir), 'packages').map((p) => p.replace(/^\.\//, '').replace(/\/+$/, ''));
 
 /** The version pnpm-workspace.yaml gives `pkg` in its `catalog:` or a named one of `catalogs:`, or null. */
 function pnpmCatalogVersion(projectDir, catalog, pkg) {
-  const file = join(projectDir, 'pnpm-workspace.yaml');
-  if (!existsSync(file)) return null;
-  const keys = [];
-  for (const raw of readFileSync(file, 'utf8').split(/\r?\n/)) {
-    const m = raw.replace(/(^|\s)#.*$/, '').match(/^( *)(?:"([^"]+)"|'([^']+)'|([^\s:'"-][^:\s]*))\s*:\s*(.*)$/);
-    if (!m) continue;
-    while (keys.length && keys.at(-1).indent >= m[1].length) keys.pop();
-    keys.push({ indent: m[1].length, key: m[2] ?? m[3] ?? m[4] });
-    const path = keys.map((k) => k.key);
-    const inCatalog = path.length === 2 ? path[0] === 'catalog' && catalog === 'default' : path.length === 3 && path[0] === 'catalogs' && path[1] === catalog;
-    if (inCatalog && path.at(-1) === pkg) return m[5].trim().replace(/^(['"])(.*)\1$/, '$2') || null;
-  }
-  return null;
+  const nodes = workspaceNodes(projectDir);
+  return (catalog === 'default' ? yamlValue(nodes, 'catalog', pkg) : null) || yamlValue(nodes, 'catalogs', catalog, pkg) || null;
 }
 
 /** Whether a directory matching `glob` can lie below `dir`, so that only those are walked. */
@@ -644,7 +615,7 @@ export function expandKitSecrets(kit) {
 }
 
 /**
- * Merge Base + Variant + resolved Kits + project Extension Manifest into a
+ * Merge Base + Toolchain + resolved Kits + project Add-on Manifest into a
  * normalized Compose/devcontainer assembly plan.
  * Fails closed on any collision (duplicate kit, incompatible requiresVariant,
  * sidecar service, injectRoute ID, conflicting devEnv key, loginVolume,

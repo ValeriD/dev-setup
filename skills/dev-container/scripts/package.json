@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Deterministic helper for the dev-container skill, including the host-side Agent Extension library.",
+  "description": "Deterministic helper for the dev-container skill, including the host-side Agent Add-on library.",
   "bin": { "dev-container": "dev-container.mjs" },
   "scripts": { "test": "node --test test/*.test.mjs" },
   "dependencies": {

@@ -1,4 +1,4 @@
-// Consuming Project operations: Variant discovery, target resolution, validation,
+// Consuming Project operations: Toolchain discovery, target resolution, validation,
 // host VS Code settings check, container lifecycle, and in-container pnpm lockfile commands.
 import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -141,7 +141,7 @@ export function validate([dir], _, { repo }) {
 
   const locked = existsSync(join(project, LOCK_FILE));
   let entries, presetTags, secrets, egress, drift;
-  if (!existsSync(mfFile)) problems.push(`${relative(project, mfFile)} (Extension Manifest) is missing`);
+  if (!existsSync(mfFile)) problems.push(`${relative(project, mfFile)} (Add-on Manifest) is missing`);
   else {
     const { value: manifest, error } = readJson(mfFile);
     if (error) problems.push(`.devcontainer/addons.json: ${error}`);
@@ -209,7 +209,7 @@ const literalSecret = (name) => `.devcontainer/devcontainer.json: remoteEnv ${na
 
 /**
  * For a project without a lockfile, whose `remoteEnv` nothing generates.
- * Every Named Secret the project manifest declares, on an MCP entry (stdio `env`, remote
+ * Every Secret the project manifest declares, on an MCP entry (stdio `env`, remote
  * `bearerTokenEnv`) or container-wide (top-level `secrets`), must reach the container through a
  * `remoteEnv` entry that references a host variable. Pushes problems (names only, never a value)
  * and returns [{ name, neededBy, hostEnv }], one per name.

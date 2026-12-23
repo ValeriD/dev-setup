@@ -1,5 +1,5 @@
 // Validation, Pinned Ref, kind x Agent, layer merge, skill rendering, and
-// Named Secrets unit tests against local bare-git fixtures. No network, no Docker.
+// Secrets unit tests against local bare-git fixtures. No network, no Docker.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -259,7 +259,7 @@ test('the library entry point exports the core functions and schema', () => {
   assert.equal(s.$id, lib.schema.$id);
 });
 
-// ---------- Container-wide Named Secrets ----------
+// ---------- Container-wide Secrets ----------
 
 const remote = (name, token) => ({ kind: 'mcp-remote', agents: ['claude', 'codex'], name, url: `https://${name}.example.com/mcp`, egress: [`${name}.example.com`], bearerTokenEnv: token });
 

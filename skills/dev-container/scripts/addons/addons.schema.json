@@ -56,7 +56,7 @@
       "description": "A plain lower-case hostname. It also covers its subdomains."
     },
     "domains": { "type": "array", "items": { "$ref": "#/definitions/domain" }, "description": "Extra domains for the Egress Allowlist." },
-    "entryEgress": { "$ref": "#/definitions/domains", "description": "Domains this extension needs. They reach the Egress Allowlist and go with the entry when it is removed." },
+    "entryEgress": { "$ref": "#/definitions/domains", "description": "Domains this Add-on needs. They reach the Egress Allowlist and go with the entry when it is removed." },
     "sha": { "type": "string", "pattern": "^[0-9a-f]{40}$", "description": "Pinned Ref: a full 40-character commit SHA. Branches and tags are not allowed." },
     "exactVersion": {
       "type": "string",
@@ -102,7 +102,7 @@
               "preset": {},
               "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$", "description": "Skill directory name. Defaults to the last segment of source.path." },
               "source": { "$ref": "#/definitions/githubSource" },
-              "private": { "type": "boolean", "description": "Set true when fetching this git-backed extension requires BuildKit git_pat authentication." },
+              "private": { "type": "boolean", "description": "Set true when fetching this git-backed Add-on requires BuildKit git_pat authentication." },
               "requiresKit": { "$ref": "#/definitions/requiresKit" },
               "egress": { "$ref": "#/definitions/entryEgress" }
             }
@@ -132,7 +132,7 @@
                   }
                 ]
               },
-              "private": { "type": "boolean", "description": "Set true when fetching this git-backed extension requires BuildKit git_pat authentication." },
+              "private": { "type": "boolean", "description": "Set true when fetching this git-backed Add-on requires BuildKit git_pat authentication." },
               "requiresKit": { "$ref": "#/definitions/requiresKit" },
               "egress": { "$ref": "#/definitions/entryEgress" }
             }
@@ -190,7 +190,7 @@
               "event": { "type": "string", "minLength": 1 },
               "matcher": { "type": "string" },
               "source": { "$ref": "#/definitions/githubSource" },
-              "private": { "type": "boolean", "description": "Set true when fetching this git-backed extension requires BuildKit git_pat authentication." },
+              "private": { "type": "boolean", "description": "Set true when fetching this git-backed Add-on requires BuildKit git_pat authentication." },
               "requiresKit": { "$ref": "#/definitions/requiresKit" },
               "egress": { "$ref": "#/definitions/entryEgress" }
             }
