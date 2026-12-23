@@ -8,6 +8,8 @@ Kit versions and definitions come from the checkout, so it has to be current: ru
 
 Run `H update <dir>` with a command timeout of 10 minutes, here and in step 3: it verifies the signature and provenance of every image, about 20 seconds each. It writes nothing.
 
+An update also resolves the npm dependencies of every sidecar and stdio MCP server again. It is how to leave a lockfile whose definitions today's rules refuse: `up`, `assemble` and `validate` name this command for one.
+
 - `ok: false`: show `problems`, or `error` with `failed` (`resolve`, `cosign`, `signature`, `provenance` or `labels`) and `detail`. Say that nothing was changed, and stop: a failed check is the result of the update. When a problem names a command to run first, such as `assemble` or `migrate`, offer that.
 - `upToDate: true`: say so, show any `warnings`, and stop.
 
@@ -17,9 +19,10 @@ Run `H update <dir>` with a command timeout of 10 minutes, here and in step 3: i
 
 - **Images**: each `changes.images` item, by `version` where it has one, else by shortened digest. For the Toolchain also `toolchain.versions` and `toolchain.log` (one line per commit), or its `note`. A version that goes down means the checkout is behind: say so.
 - **Egress and Secrets**: every domain and Secret name in `changes.egress` and `changes.secrets`, added and removed.
+- **npm dependencies**: every `name@version` in `changes.packages`, added and removed.
 - **Sidecars, Agent Add-ons and Kit params** from `changes`: what comes, goes, or changes from what to what.
 - **`changes.definitions`**: the definitions that differ and in which fields. Name those the points above do not already explain.
-- Every `warnings` line: a Kit that left the catalog and stays as locked, and files edited by hand that the update overwrites.
+- Every `warnings` line: a Kit that left the catalog and stays as locked, files edited by hand that the update overwrites, and parts that could not be compared. When the preview has no `changes.egress`, say that egress, Secrets, sidecars and add-ons are unknown, not unchanged.
 
 Then ask once: "Apply this update?"
 

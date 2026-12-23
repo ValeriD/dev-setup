@@ -21,7 +21,7 @@ Field highlights:
 - **`requiresToolchain`**: Non-empty array of compatible Toolchain names (e.g. `["node"]` for JS-only CLIs). Assembly fails closed on mismatch.
 - **`sidecar`**: Must stay off every network but `internal-net` (`INV-1`), drop `ALL` capabilities, set `no-new-privileges:true`, never mount `docker.sock` (`INV-6`), and either pin its `image` by digest or concrete non-`:latest` tag, or declare a `build`.
   - **`network_mode: "service:dev"`** (the only value allowed) shares `dev`'s network namespace instead of joining `internal-net` itself. The assembler adds `depends_on: dev` with `restart: true`, and leaves the service out of `NO_PROXY`: `dev` reaches it on localhost. Ports it listens on are taken inside `dev`.
-  - **`build`**: a locally built image from `base` (digest-pinned), `npm` (exact versions, installed under `/opt/sidecar` with the ADR-0001 `pnpm` policy), optional `setup` (bins of those packages, run at build time) and a non-root `user`. The assembler generates `.devcontainer/sidecar-<service>.Dockerfile`; a Kit cannot supply Dockerfile lines.
+  - **`build`**: a locally built image from `base` (digest-pinned), `npm` (exact versions, installed under `/opt/sidecar` with the ADR-0001 `pnpm` policy), optional `setup` (bins of those packages, run at build time) and a non-root `user`. The assembler generates `.devcontainer/sidecar-<service>.Dockerfile` and, next to it, the `sidecar-<service>.pnpm-lock.yaml` of the packages, which the build installs frozen; a Kit cannot supply Dockerfile lines.
 - **`versionSidecar`**: `{ param, unlessMinorOf, sidecar, devEnv? }`. Adds a second sidecar, whose `devEnv` overrides the Kit's, only when that param's major.minor differs. See [`playwright/`](./playwright/README.md).
 
 ## Unified Secret Wiring (`secrets[]`)
@@ -65,7 +65,7 @@ Requirements:
 - **Zero setuid/setgid bits:** normalize permissions and strip setuid/setgid (`chmod -R u=rwX,go=rX /rootfs && find /rootfs -type f \( -perm -4000 -o -perm -2000 \) -exec chmod a-s {} +`).
 - **Never overwrite OS files** (`/etc/passwd`, `/etc/profile`, shared system libs) and never ship absolute symlinks pointing outside the three allowed prefixes.
 - **Multi-arch & ABI:** publish multi-arch OCI manifests (`linux/amd64`, `linux/arm64`) with a glibc/Debian Bookworm+ (or static) ABI contract. `agent` Kits should prefer standalone native binaries so they run on non-Node Toolchains (`python`, `go`, `rust`).
-- **Self-contained JS/pnpm Kit Images:** JS-only `cli` Kits (e.g. `wrangler`) declare `"requiresToolchain": ["node"]`, install with ADR-0001 `pnpm` policy and `--config.node-linker=hoisted` under `/opt/dev-setup/kits/<name>/` (no dangling store/absolute symlinks), and expose a tiny POSIX wrapper at `/usr/local/bin/<tool>`:
+- **Self-contained JS/pnpm Kit Images:** JS-only `cli` Kits (e.g. `wrangler`) declare `"requiresToolchain": ["node"]`, commit a `package.json` and `pnpm-lock.yaml` and install them with `--frozen-lockfile`, the ADR-0001 `pnpm` policy and `--config.node-linker=hoisted` under `/opt/dev-setup/kits/<name>/` (no dangling store/absolute symlinks), and expose a tiny POSIX wrapper at `/usr/local/bin/<tool>`:
   ```sh
   #!/bin/sh
   exec node /opt/dev-setup/kits/<name>/node_modules/.bin/<tool> "$@"

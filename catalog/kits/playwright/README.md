@@ -36,3 +36,5 @@ The sidecar lives in `dev`'s network namespace. `up` and `H up --recreate` keep 
 ## Supply chain
 
 `@playwright/cli` is held by `trustPolicy: no-downgrade` (ADR-0001) like every other package. A release published without the usual provenance, such as 0.1.19, does not install; pick another release of the same Playwright major.minor.
+
+The packages of both servers install frozen from a lockfile. The browsers the second server downloads at build time (`playwright install`) are in no lockfile, and Playwright checks their length, not a checksum. The first server's browsers come with its digest-pinned base image.

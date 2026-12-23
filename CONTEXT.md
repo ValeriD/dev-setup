@@ -35,7 +35,7 @@ _Avoid_: Client project, downstream repo
 _Avoid_: Project config, settings file
 
 **Lockfile**:
-`.devcontainer/addons.lock.json`: the image digests and the copies of the Base, Toolchain and Kit definitions that a Consuming Project is generated from. Images are resolved only on the first assemble, when something is added that it lacks (such as a Kit), on an update, and on a migration for an image the older project never pinned.
+`.devcontainer/addons.lock.json`: the image digests, the copies of the Base, Toolchain and Kit definitions and the npm dependency locks of the sidecars and stdio MCP servers that a Consuming Project is generated from. Images are resolved only on the first assemble, when something is added that it lacks (such as a Kit), on an update, and on a migration for the MCP Gateway and any image the older project never pinned.
 _Avoid_: Pin file, cache
 
 ### Dev Container & Boundary

@@ -10,7 +10,7 @@ Work through the section's steps in order; each ends on the condition in **bold*
 
 # Upgrade an older dev-setups project
 
-`H migrate` reads the project's choices back from its generated files, records them in `addons.json`, and creates the lockfile. The images stay the ones the project runs; only the definitions come from the current checkout.
+`H migrate` reads the project's choices back from its generated files, records them in `addons.json`, and creates the lockfile. The images stay the ones the project runs, except the MCP Gateway, which is resolved again because an older one cannot read the dependency locks; the definitions come from the current checkout.
 
 ## 1. Check the way back
 
@@ -30,7 +30,7 @@ Show, in this order:
 - **What is not carried over**: every `notCarriedOver` item, by `file`, `at`, `name`, `line` and `why`. `added` and `changed` are edits that go. `removed` is something the old file lacks, taken out by hand or newer than the project, and it comes back. For what the user still needs, name the supported way: a domain or a Secret ([egress-and-secrets.md](egress-and-secrets.md)), a service or a CLI as a Kit ([kits.md](kits.md)), VS Code settings in the project's `.vscode/`. With no supported way, say that it is lost. Point to the file and line, and leave the values there unread.
 - **What was read back**: `addonsJson` without its `addons`, which stay as they are, and `githubRepo`.
 - **`undeclaredSecrets`**: variables the container received that nothing declared. They stay, as Secrets for the whole container, in the top-level `secrets`. Ask whether each is still needed; one that is not is removed after step 3 (**Remove a secret** in [egress-and-secrets.md](egress-and-secrets.md)).
-- **`images`**: those with `kept: false` had no usable digest and were resolved and verified now.
+- **`images`**: those with `kept: false` were resolved and verified now: the MCP Gateway, and any that had no usable digest.
 - **`changes`**: what today's definitions change, as in step 2 of [update.md](update.md).
 - Every `warnings` line, and `deletes`. `addonsPatEnvVar` names a new token the user has to create before the next start: the old files used one token for two purposes ([The two GitHub tokens](addons.md#the-two-github-tokens)).
 

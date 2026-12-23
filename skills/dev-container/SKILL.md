@@ -32,7 +32,7 @@ These hold in every operation:
 
 An edit to `addons.json` reaches the container only through the files generated from it. An operation that edits it first checks that `.devcontainer/addons.lock.json` exists: a project without one was set up before lockfiles and cannot be regenerated. Leave it unedited, say so, and offer the migration ([references/migrate.md](references/migrate.md)); its preview, `H migrate <dir>`, writes nothing.
 
-1. Run `H assemble <dir>`. On `ok: false` no file was regenerated: show `problems`, then correct the edit or undo it, and run it again.
+1. Run `H assemble <dir>`. On `ok: false` no file was regenerated: show `problems`, then correct the edit or undo it, and run it again. A problem that names `update` means the lockfile predates today's rules: undo the edit and follow [references/update.md](references/update.md).
 2. Show the user the resulting diff in plain words: what `git -C <dir> diff -- .devcontainer` shows for the files in `changed` (read the files themselves when they are untracked). Name the domains, Secrets, sidecars, images and Agent Add-ons that come or go, and every `warnings` line.
 3. After all the user's changes, offer to start the container with them. The question and the command are in the operation's **Finish**.
 

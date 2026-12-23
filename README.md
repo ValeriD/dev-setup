@@ -52,7 +52,7 @@ $H up /path/to/project --recreate   # applies changes to an existing container
 
 ### What is in `.devcontainer/`
 
-`addons.json` holds every choice for the project. `H` generates every other file there from it and `addons.lock.json`; commit them all. Images are resolved and verified only on the first assemble, when something is added that the lockfile lacks (such as a Kit), on `H update`, and on `H migrate` for an image an older project never pinned. Hand edits of generated files are unsupported: `H validate` reports them and the next regeneration overwrites them. There is no override file; something a project needs is added as a Kit ([ADR 0011](docs/adr/0011-generated-dev-container-from-manifest-and-lockfile.md)).
+`addons.json` holds every choice for the project. `H` generates every other file there from it and `addons.lock.json`; commit them all. Images are resolved and verified only on the first assemble, when something is added that the lockfile lacks (such as a Kit), on `H update`, and on `H migrate` for the MCP Gateway and any image an older project never pinned. Hand edits of generated files are unsupported: `H validate` reports them and the next regeneration overwrites them. There is no override file; something a project needs is added as a Kit ([ADR 0011](docs/adr/0011-generated-dev-container-from-manifest-and-lockfile.md)).
 
 The skill finds this repository through the symlink, so if you move the checkout, run `ln -sfn` again.
 

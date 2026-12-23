@@ -7,12 +7,14 @@ extends: ADR-0009
 
 `assemble` took the Toolchain, images, Kits and params as flags and saved none of them, resolved `:latest` and read this checkout's definitions on every run, and wrote over lines the skill had added by hand. Running it again could change a project's versions, egress and Secrets without anyone asking, so nobody could run it again.
 
-`.devcontainer/addons.json` now holds every choice for a project, and every other file in `.devcontainer/` is generated from it and `.devcontainer/addons.lock.json`. The lockfile holds the image digests, **copies** of the Base, Toolchain and Kit definitions, and a hash of the inputs. All of them are committed.
+`.devcontainer/addons.json` now holds every choice for a project, and every other file in `.devcontainer/` is generated from it and `.devcontainer/addons.lock.json`. The lockfile holds the image digests, **copies** of the Base, Toolchain and Kit definitions, a `pnpm-lock.yaml` for each npm package installed outside an image build of this repository (sidecar packages and stdio MCP servers), and a hash of the inputs. All of them are committed.
 
 - **`H up` regenerates only when the inputs changed** (`addons.json`, the GitHub repository read from `.git/config`, detected Kit params). Otherwise it starts the files as they are: no registry or cosign call, no diff.
-- **Images are resolved and verified in four cases only:** the first `assemble`; something the lockfile lacks, such as an added Kit, the MCP Gateway for the first stdio MCP server, or another Toolchain; `H update`; and `H migrate` for an image the older project never pinned. `update` and `migrate` preview first and write only the previewed result.
+- **Images are resolved and verified in four cases only:** the first `assemble`; something the lockfile lacks, such as an added Kit, the MCP Gateway for the first stdio MCP server, or another Toolchain; `H update`; and `H migrate` for the MCP Gateway (an older image cannot read dependency locks) and any image the older project never pinned. `update` and `migrate` preview first and write only the previewed result.
 - **Generated files are not customised by hand, and there is no override file.** Something a project needs, such as a database, is added as a Kit, so it gets the same hardening.
 - **Two GitHub tokens.** The repository PAT reaches only the Egress Proxy. Private Agent Add-ons are fetched with a second, read-only PAT that reaches only the image build. There is no fallback from one to the other.
+
+A lockfile written under older rules must not lock a project out. `up`, `assemble` and `validate` refuse a definition that today's rules refuse and name `H update`, which checks only the lockfile's version, structure and digest pins before replacing the definitions; what it writes passes every check.
 
 ## Considered Options
 
