@@ -9,10 +9,11 @@ import {
   secretDeclarers,
 } from './addons/index.mjs';
 import { renderComposeYaml, renderDevcontainerJson } from './compose-render.mjs';
-import { renderDevDockerfile, renderSidecarDockerfiles } from './dockerfile-render.mjs';
+import { renderDevDockerfile, renderSidecarFiles } from './dockerfile-render.mjs';
 import { DEFAULT_AGENT_KITS, mergeAssembly, resolveKitParams } from './kit-loader.mjs';
 import { inputHash } from './lockfile.mjs';
 import { ADDONS_PAT_ENV, createdFromHash, PAT_ENV, sha256 } from './manifests.mjs';
+import { neededLocks } from './npm-lock.mjs';
 
 const json = (doc) => `${JSON.stringify(doc, null, 2)}\n`;
 
@@ -176,7 +177,9 @@ export function renderProject({ manifest, lock, detected }) {
   if (plan.hasGateway && !plan.mcpGatewayImage) {
     throw new ManifestError(['the lockfile has no MCP Gateway image, which the stdio MCP servers need']);
   }
-  const gateway = plan.hasGateway ? renderMcpGatewayConfig(plan.mergedAddons.addons) : null;
+  const unlocked = Object.keys(neededLocks(plan)).filter((key) => typeof lock.packages?.[key] !== 'string');
+  if (unlocked.length) throw new ManifestError(unlocked.map((key) => `the lockfile has no dependency lock of ${key}`));
+  const gateway = plan.hasGateway ? renderMcpGatewayConfig(plan.mergedAddons.addons, lock.packages) : null;
   const egressProxyText = json({ allowDomains: plan.allowDomains, injectRoutes: plan.injectRoutes });
   const gatewayText = gateway && json(gateway);
   plan.configHashes = { 'egress-proxy': sha256(egressProxyText), ...(gatewayText ? { 'mcp-gateway': sha256(gatewayText) } : {}) };
@@ -192,8 +195,9 @@ export function renderProject({ manifest, lock, detected }) {
     '.devcontainer/Dockerfile': renderDevDockerfile(plan),
     '.devcontainer/docker-compose.yml': renderComposeYaml(plan),
     '.devcontainer/devcontainer.json': renderDevcontainerJson(plan),
-    ...Object.fromEntries(Object.entries(renderSidecarDockerfiles(plan)).map(([name, text]) => [`.devcontainer/${name}`, text])),
+    ...Object.fromEntries(Object.entries(renderSidecarFiles(plan, lock.packages)).map(([name, text]) => [`.devcontainer/${name}`, text])),
   };
+  // The compose file carries the hash of the files, itself included, so it is rendered again with it.
   plan.createdFrom = createdFromHash(manifest, files);
   files['.devcontainer/docker-compose.yml'] = renderComposeYaml(plan);
   return {

@@ -1,193 +1,70 @@
 // `migrate`: gives a project assembled before the lockfile existed (up to 257bdf6) its
 // `addons.json` choices and its lockfile. It reads them back from the generated files, keeps the
-// image digests, and lists by name and place whatever those files hold that the choices do not
+// image digests (but the MCP Gateway's: an older gateway refuses the dependency locks), and lists by name and place whatever those files hold that the choices do not
 // explain. It never prints a value, never runs `git`, and writes only with `--apply`.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { visit } from 'jsonc-parser';
 import { DEFAULT_MCP_GATEWAY_URL, describeEntry, ManifestError, renderMcpGatewayConfig, schema } from './addons/index.mjs';
 import { draftLock, detectInputs, isOlderProject, lockfileHint, MANIFEST_FILE, prepareAssembly, readManifest } from './assembler.mjs';
+import { compareDockerfile, compareNodes, itemName, jsonNodes, withoutHashLabels } from './compare-files.mjs';
 import { renderComposeYaml } from './compose-render.mjs';
 import { renderDevDockerfile } from './dockerfile-render.mjs';
 import { detectGithubRepo } from './git-origin.mjs';
 import { DEFAULT_AGENT_KITS, detectParamFromProject, listKits, loadKit } from './kit-loader.mjs';
 import { isPinned, readLock } from './lockfile.mjs';
 import {
-  ADDONS_PAT_ENV, canon, COMPOSE_ENV_REF, composeBuildPatEnv, CONFIG_HASH_LABEL, CREATED_FROM_LABEL, ENV_EXPRESSIONS_LABEL, extensionIdentity, LOCAL_ENV_REF, PAT_ENV,
+  ADDONS_PAT_ENV, canon, COMPOSE_ENV_REF, composeBuildPatEnv, extensionIdentity, LOCAL_ENV_REF, PAT_ENV,
   readDockerfileFinalFrom, readJson, readJsonc,
 } from './manifests.mjs';
+import { neededLocks } from './npm-lock.mjs';
 import { listPresets } from './presets.mjs';
 import { kitItem, planProject, renderProject } from './project-render.mjs';
 import { toolchainOfImage } from './project.mjs';
 import { repositoryOf, verifySignedImage } from './registry.mjs';
 import { assemblyChanges, lockedImages, orProblems, previewOrApply, tagOf } from './update.mjs';
+import { yamlMap, yamlNodes, yamlValue } from './yaml-lines.mjs';
 
 const HOST_VAR = new RegExp(schema.definitions.hostVarName.pattern);
 /** What the old assembler wrote as the repository when it was not given one. */
 const PLACEHOLDER_REPO = 'owner/repo';
 
-/** Kits whose definition changed shape since 257bdf6: what the old files were generated from. */
-const OLD_KITS = {
-  playwright: {
-    name: 'playwright',
-    type: 'service',
-    version: '1.0.0',
-    params: { version: { type: 'string', detectFrom: 'package.json:@playwright/test' } },
-    sidecar: {
-      service: 'playwright',
-      image: 'mcr.microsoft.com/playwright:v${param:version}-noble',
-      command: ['npx', '-y', 'playwright@${param:version}', 'run-server', '--port', '3000', '--host', '0.0.0.0'],
-      networks: ['internal-net'],
-      cap_drop: ['ALL'],
-      security_opt: ['no-new-privileges:true'],
-      init: true,
-      shm_size: '1gb',
-    },
-    devEnv: { PW_TEST_CONNECT_WS_ENDPOINT: 'ws://playwright:3000/' },
-    egress: [],
-    addons: [{ kind: 'mcp', name: 'playwright', agents: ['claude', 'codex'], source: { npm: '@playwright/mcp', version: '0.0.28' }, env: ['PW_TEST_CONNECT_WS_ENDPOINT'] }],
+/** The `playwright` Kit as it was at 257bdf6: an official image with its own MCP server. */
+const OLD_PLAYWRIGHT = {
+  name: 'playwright',
+  type: 'service',
+  version: '1.0.0',
+  params: { version: { type: 'string', detectFrom: 'package.json:@playwright/test' } },
+  sidecar: {
+    service: 'playwright',
+    image: 'mcr.microsoft.com/playwright:v${param:version}-noble',
+    command: ['npx', '-y', 'playwright@${param:version}', 'run-server', '--port', '3000', '--host', '0.0.0.0'],
+    networks: ['internal-net'],
+    cap_drop: ['ALL'],
+    security_opt: ['no-new-privileges:true'],
+    init: true,
+    shm_size: '1gb',
   },
+  devEnv: { PW_TEST_CONNECT_WS_ENDPOINT: 'ws://playwright:3000/' },
+  egress: [],
+  addons: [{ kind: 'mcp', name: 'playwright', agents: ['claude', 'codex'], source: { npm: '@playwright/mcp', version: '0.0.28' }, env: ['PW_TEST_CONNECT_WS_ENDPOINT'] }],
 };
 
-// ---------- Reading files as { path, value, line } nodes ----------
-
-const unquote = (s) => s.trim().replace(/^(['"])(.*)\1$/, '$2');
-
-/**
- * The lines of a compose file as nodes, for the block style `assemble` writes. It is no YAML
- * parser: a line in another style becomes a node nothing explains, so it is listed, never lost.
- */
-function yamlNodes(text) {
-  const nodes = [];
-  const stack = [];
-  text.split(/\r?\n/).forEach((raw, i) => {
-    const line = i + 1;
-    if (!raw.trim()) return;
-    if (/^\s*#/.test(raw)) {
-      nodes.push({ path: ['#'], value: raw.trim(), line });
-      return;
-    }
-    const indent = raw.match(/^ */)[0].length;
-    const body = raw.trim().replace(/\s+#.*$/, '');
-    const item = body.match(/^-(?:\s+(.*))?$/);
-    const key = item ? null : body.match(/^("[^"]+"|'[^']+'|[^\s:'"][^:]*(?::[^\s:][^:]*)*):(?:\s+(.*))?$/);
-    // A list item may sit at its key's own indent.
-    while (stack.length && (item ? stack.at(-1).indent > indent : stack.at(-1).indent >= indent)) stack.pop();
-    const parent = stack.map((s) => s.key);
-    if (item) nodes.push({ path: [...parent, '[]'], value: unquote(item[1] ?? ''), line });
-    else if (key) {
-      stack.push({ indent, key: unquote(key[1]) });
-      nodes.push({ path: [...parent, unquote(key[1])], value: unquote(key[2] ?? ''), line });
-    } else nodes.push({ path: [...parent, '?'], value: body, line });
-    // A comment after a value would go with the file.
-    if (/\s#/.test(raw)) nodes.push({ path: ['#'], value: raw.trim().replace(/^.*?\s#/, '#'), line });
-  });
-  return nodes;
-}
-
-/** A parsed JSON value as nodes. An object in an array is known by its name, id or source. */
-function jsonNodes(value, path = []) {
-  if (Array.isArray(value)) {
-    if (!value.length) return [{ path, value: '[]' }];
-    return value.flatMap((v) => (v && typeof v === 'object' ? jsonNodes(v, [...path, `[${v.name ?? v.id ?? '?'}]`]) : [{ path: [...path, '[]'], value: String(v) }]));
-  }
-  if (value && typeof value === 'object') {
-    const entries = Object.entries(value);
-    return entries.length ? entries.flatMap(([k, v]) => jsonNodes(v, [...path, k])) : [{ path, value: '{}' }];
-  }
-  return [{ path, value: String(value) }];
-}
-
-const dockerfileNodes = (text) => text.split(/\r?\n/).flatMap((raw, i) => (raw.trim() ? [{ path: ['[]'], value: raw.trim(), line: i + 1 }] : []));
-
-// ---------- Comparing them ----------
-
-/** The part of a list item that is a name, where the list is one of names; null for anything else. */
-function itemName(list, value) {
-  if (list === 'environment') return value.match(/^([A-Za-z_][A-Za-z0-9_]*)=/)?.[1] ?? null;
-  if (list === 'volumes') return value.match(/^[^:]+:(\/[A-Za-z0-9_./-]+)(?::[a-z,]+)?$/)?.[1] ?? null;
-  if (['networks', 'cap_add', 'cap_drop', 'secrets', 'depends_on'].includes(list)) return /^[A-Za-z][A-Za-z0-9_-]{0,40}$/.test(value) ? value : null;
-  if (list === 'allowDomains') return new RegExp(schema.definitions.domain.pattern).test(value) ? value : null;
-  if (list === 'extensions') return /^[A-Za-z0-9-]+\.[A-Za-z0-9-]+$/.test(value) ? value : null;
-  return null;
-}
-
-/** A path as text. A key that cannot be a plain name (it holds spaces or `=`) may be a value, so it is not shown. */
-const label = (path) => path.map((key) => (/^[^\s=]{1,100}$/.test(key) ? key : '…')).join('.').replace(/\.\[/g, '[');
+const OLD_CLOUDFLARE_MCP = {
+  kind: 'mcp', name: 'cloudflare', agents: ['claude', 'codex'],
+  source: { npm: '@cloudflare/mcp-server-cloudflare', version: '0.2.0' }, env: ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_API_BASE_URL'],
+};
 
 /**
- * Compose nodes without the labels that record file hashes, which the old assembler did not
- * write, and without a `labels:` key that holds only such a label.
+ * Kits whose definition changed since 257bdf6 in what was generated from it: the definition the
+ * old files were written from, or null when this project's files were not written from it.
  */
-function withoutHashLabels(nodes) {
-  const hash = ({ path }) => path.includes('labels') && [CONFIG_HASH_LABEL, CREATED_FROM_LABEL].includes(path.at(-1));
-  const kept = nodes.filter((n) => !hash(n));
-  return kept.filter(({ path }) => path.at(-1) !== 'labels'
-    || kept.some((n) => n.path.length > path.length && canon(n.path.slice(0, path.length)) === canon(path))
-    || !nodes.some((n) => hash(n) && canon(n.path.slice(0, path.length)) === canon(path)));
-}
-
-/**
- * Where `have` differs from `want`: `added` and `changed` nodes that a regeneration drops, and
- * `removed` ones it puts back. Places and names, never a value. `whole`: name an unknown
- * subtree once, by its root.
- */
-function compareNodes(file, want, have, { whole = false } = {}) {
-  const index = (nodes) => {
-    const by = new Map();
-    for (const { path, value } of nodes) {
-      for (let i = 1; i < path.length; i++) by.set(canon(path.slice(0, i)), by.get(canon(path.slice(0, i))) ?? new Set());
-      by.set(canon(path), (by.get(canon(path)) ?? new Set()).add(value));
-    }
-    return by;
-  };
-  const oneSided = (nodes, other, was) => {
-    const seen = new Set();
-    return nodes.flatMap(({ path, value, line }) => {
-      if (path.at(-1) === ENV_EXPRESSIONS_LABEL || path.slice(0, -1).includes('[]')) return []; // derived; or named by its list item
-      const list = path.at(-1) === '[]';
-      const values = other.get(canon(path));
-      if (values?.has(value)) return [];
-      let at = path;
-      if (!values) {
-        const known = path.findIndex((_, i) => !other.has(canon(path.slice(0, i + 1))));
-        if (whole) at = path.slice(0, known + 1);
-      }
-      const isItem = ['[]', '?'].includes(at.at(-1));
-      if (!isItem) {
-        if (seen.has(canon(at))) return [];
-        seen.add(canon(at));
-      }
-      const name = isItem ? itemName(at.at(-2), value) : null;
-      const what = path[0] === '#' ? 'comment' : at.at(-1) === '?' ? `${label(at.slice(0, -1)) || 'top level'} (not understood)` : label(at);
-      return [{ file, at: what, ...(name ? { name } : {}), ...(line && was !== 'removed' ? { line } : {}), was: values && !list && path[0] !== '#' ? 'changed' : was }];
-    });
-  };
-  const [wanted, found] = [index(want), index(have)];
-  const lost = oneSided(have, wanted, 'added');
-  const back = oneSided(want, found, 'removed').filter((d) => d.was === 'removed' && d.at !== 'comment');
-  return [...lost, ...back];
-}
-
-/** The Dockerfile by lines: each one `assemble` would not have written, by its instruction. */
-function compareDockerfile(file, want, have) {
-  // The line that reports an absent token is newer than the old files.
-  const nodes = (text) => dockerfileNodes(text).filter(({ value }) => !value.includes('/run/secrets/git_pat ||'));
-  const word = (value) => (value.startsWith('#') ? 'comment' : value.match(/^[A-Z]+(?=\s)/)?.[0] ?? 'continued line');
-  const [wanted, found] = [nodes(want), nodes(have)];
-  const missingFrom = (nodes, other) => {
-    const left = other.map((n) => n.value);
-    return nodes.filter(({ value }) => {
-      const i = left.indexOf(value);
-      if (i >= 0) left.splice(i, 1);
-      return i < 0;
-    });
-  };
-  return [
-    ...missingFrom(found, wanted).map(({ value, line }) => ({ file, at: word(value), line, was: 'added' })),
-    ...missingFrom(wanted, found).map(({ value }) => ({ file, at: word(value), was: 'removed' })),
-  ];
-}
+const OLD_KITS = {
+  playwright: (_today, old) => (old.serviceImage(OLD_PLAYWRIGHT.sidecar.service) !== undefined ? OLD_PLAYWRIGHT : null),
+  cloudflare: (today, old) => (/\/kits\/cloudflare[:@]/.test(old.dockerfile) && old.resolved.addons.some((e) => e.source?.npm === OLD_CLOUDFLARE_MCP.source.npm)
+    ? { ...today, addons: [OLD_CLOUDFLARE_MCP] }
+    : null),
+};
 
 // ---------- Reading the old choices back ----------
 
@@ -218,13 +95,11 @@ function readOldFiles(project) {
   if (!existsSync(path('addons.json'))) problems.push(`${MANIFEST_FILE} is missing`);
   if (problems.length) throw new ManifestError([...new Set(problems)]);
   old.manifest = readManifest(project);
-  const at = (...keys) => old.compose.find((n) => canon(n.path) === canon(keys))?.value;
+  const at = (...keys) => yamlValue(old.compose, ...keys);
   old.serviceImage = (service) => at('services', service, 'image');
   old.hasService = (service) => at('services', service) !== undefined;
   /** The `NAME: value` pairs of a service's `environment`. */
-  old.env = (service) => Object.fromEntries(old.compose
-    .filter(({ path: p }) => p.length === 4 && p[0] === 'services' && p[1] === service && p[2] === 'environment' && p[3] !== '[]')
-    .map(({ path: p, value }) => [p[3], value]));
+  old.env = (service) => yamlMap(old.compose, 'services', service, 'environment');
   const remoteEnv = old.devcontainer.remoteEnv ?? {};
   if (typeof remoteEnv !== 'object' || Array.isArray(remoteEnv)) throw new ManifestError([`${inFile('devcontainer.json')}: "remoteEnv" must be an object`]);
   old.remoteEnv = remoteEnv;
@@ -244,9 +119,9 @@ function recoverKits(old, { repo, kitsDir }) {
   for (const name of [...images.keys(), ...known.filter((n) => !images.has(n))]) {
     if (unknown.includes(name)) continue;
     const definition = loadKit(repo, name, { kitsDir });
-    const oldService = OLD_KITS[name] && old.hasService(OLD_KITS[name].sidecar.service) && old.serviceImage(OLD_KITS[name].sidecar.service) !== undefined;
-    if (!images.has(name) && !oldService && !(definition.sidecar && old.hasService(definition.sidecar.service))) continue;
-    const then = oldService ? OLD_KITS[name] : definition;
+    const older = OLD_KITS[name]?.(definition, old);
+    if (!images.has(name) && !older && !(definition.sidecar && old.hasService(definition.sidecar.service))) continue;
+    const then = older ?? definition;
     kits.push({ name, definition, then, image: tagOf(images.get(name)) && ownImage(images.get(name), definition.image), params: sidecarParams(then, old) });
   }
   return { kits, unknown };
@@ -400,10 +275,8 @@ function rebuildOld(old, { manifest, kits, repo, patVar, ownBuildVar }, pins, lo
   const then = {
     ...lock,
     images: { ...lock.images, ...pins.images, mcpGateway: pins.images.mcpGateway ?? lock.images.mcpGateway ?? 'unknown' },
-    kits: Object.fromEntries(Object.entries(lock.kits).map(([name, kit]) => {
-      const k = kits.find((x) => x.name === name);
-      return [name, k && k.then !== k.definition ? k.then : kit];
-    })),
+    // Applied to the locked definition, which has the image the old files name.
+    kits: Object.fromEntries(Object.entries(lock.kits).map(([name, kit]) => [name, OLD_KITS[name]?.(kit, old) ?? kit])),
   };
   const { githubRepo: _repo, secrets: _secrets, ...choices } = manifest;
   const manifestThen = {
@@ -413,7 +286,10 @@ function rebuildOld(old, { manifest, kits, repo, patVar, ownBuildVar }, pins, lo
     hostEnv: Object.fromEntries(Object.entries(manifest.hostEnv ?? {}).filter(([name]) => name !== PAT_ENV)),
   };
   const params = Object.fromEntries(kits.map((k) => [k.name, { ...Object.fromEntries(Object.keys(k.then.params ?? {}).map((key) => [key, '0.0.0'])), ...k.params }]));
-  const rendered = renderProject({ manifest: manifestThen, lock: then, detected: { githubRepo: null, params } });
+  // The old containers had no dependency locks, so empty ones stand in: rendering needs them.
+  const detected = { githubRepo: null, params };
+  then.packages = Object.fromEntries(Object.keys(neededLocks(planProject({ manifest: manifestThen, lock: then, detected }).plan)).map((key) => [key, '']));
+  const rendered = renderProject({ manifest: manifestThen, lock: then, detected });
   // One variable held both tokens, unless the user had already split them.
   const plan = { ...rendered.plan, addonsPatEnvVar: ownBuildVar ?? patVar ?? PAT_ENV };
   return { lock: then, rendered, plan, compose: renderComposeYaml(plan), dockerfile: renderDevDockerfile(plan) };
@@ -429,6 +305,10 @@ function handEdits(project, old, rebuilt, { written }) {
   visit(old.devcontainerText, { onComment: (_offset, _length, line) => comments.push({ file: inFile('devcontainer.json'), at: 'comment', line: line + 1, was: 'added' }) });
   const { addons, ...resolved } = old.resolved;
   const { addons: _addons, ...resolvedThen } = JSON.parse(files[inFile('addons.resolved.json')]);
+  // A dependency lock is derived, not chosen: a project that lost its lockfile has one per server.
+  const unlocked = (gateway) => (Array.isArray(gateway.servers)
+    ? { ...gateway, servers: gateway.servers.map(({ lockfile: _lockfile, ...server }) => server) }
+    : gateway);
   const gatewayThen = renderMcpGatewayConfig(addons ?? []);
   return [
     ...compareNodes(inFile('docker-compose.yml'), withoutHashLabels(yamlNodes(rebuilt.compose)), withoutHashLabels(old.compose), { whole: true }),
@@ -437,7 +317,7 @@ function handEdits(project, old, rebuilt, { written }) {
     ...comments,
     ...compareNodes(inFile('egress-proxy.json'), jsonNodes(JSON.parse(files[inFile('egress-proxy.json')])), jsonNodes(old.egressProxy)),
     ...compareNodes(inFile('addons.resolved.json'), jsonNodes(resolvedThen), jsonNodes(resolved)),
-    ...(old.gateway ? compareNodes(inFile('mcp-gateway.json'), jsonNodes(gatewayThen), jsonNodes(old.gateway)) : []),
+    ...(old.gateway ? compareNodes(inFile('mcp-gateway.json'), jsonNodes(gatewayThen), jsonNodes(unlocked(old.gateway))) : []),
     ...readdirSync(join(project, '.devcontainer')).filter((name) => !OLD_FILES.includes(name) && !(typeof written[inFile(name)] === 'string' && readFileSync(join(project, inFile(name)), 'utf8') === written[inFile(name)])).map((name) => ({
       file: inFile(name),
       at: 'the whole file',
@@ -470,8 +350,9 @@ export function migrate([dir], { apply }, ctx) {
     const old = readOldFiles(project);
     const choices = recoverChoices(project, old, ctx);
     const pins = recoverPins(old, choices, ctx);
+    const { mcpGateway: _oldGateway, ...keptImages } = pins.images;
     const prepared = prepareAssembly({
-      repo: ctx.repo, kitsDir: ctx.kitsDir, projectDir: project, manifest: choices.manifest, pins,
+      repo: ctx.repo, kitsDir: ctx.kitsDir, projectDir: project, manifest: choices.manifest, pins: { ...pins, images: keptImages },
       image: pins.images.toolchain, resolveImage: ctx.resolveImage ?? verifySignedImage,
     });
     const { manifest, lock, rendered } = prepared;
@@ -485,7 +366,8 @@ export function migrate([dir], { apply }, ctx) {
       plan: { ...rebuilt.plan, allowDomains: oldDomains, mergedAddons: { addons: old.resolved.addons ?? [] } },
     };
     if (!pins.images.mcpGateway) delete from.lock.images.mcpGateway;
-    const kept = [...Object.values(pins.images), ...Object.values(pins.kits).map((k) => k.image)];
+    from.lock.packages = lock.packages; // what the old containers installed is not known, so no package is shown
+    const kept = [...Object.values(keptImages), ...Object.values(pins.kits).map((k) => k.image)];
     const images = lockedImages(lock);
     const tokenVar = rendered.plan.hasPrivateAddons ? rendered.plan.addonsPatEnvVar : null;
     const warnings = [

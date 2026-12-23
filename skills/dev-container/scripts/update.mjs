@@ -1,14 +1,15 @@
-// `update`: the newest verified images and this checkout's Base, Toolchain and Kit definitions for
-// a project with a lockfile. Also what `update` and `migrate` share: describing the difference
+// `update`: the newest verified images, this checkout's Base, Toolchain and Kit definitions and newly
+// resolved dependency locks for a project with a lockfile. Also what `update` and `migrate` share: describing the difference
 // between two assemblies, and applying exactly the one that was previewed.
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { ManifestError } from './addons/index.mjs';
-import { lockfileHint, prepareAssembly, readManifest, renderFromDisk, writeAssembly } from './assembler.mjs';
+import { detectInputs, lockfileHint, MANIFEST_FILE, prepareAssembly, readManifest, renderFromDisk, writeAssembly } from './assembler.mjs';
 import { listKits } from './kit-loader.mjs';
-import { LOCK_FILE, readLock, serializeLock } from './lockfile.mjs';
+import { inputHash, LOCK_FILE, readLock, ruleProblems, serializeLock } from './lockfile.mjs';
 import { canon, extensionIdentity } from './manifests.mjs';
+import { packagesIn } from './npm-lock.mjs';
 import { kitNames } from './project-render.mjs';
 import { listToolchains } from './project.mjs';
 import { verifyImage, verifySignedImage } from './registry.mjs';
@@ -83,17 +84,27 @@ function definitionChanges(from, to) {
 /** Every Secret: the Egress Proxy's, and the declared ones a Kit does not fill in with a fixed value. */
 const secretNamesOf = ({ plan, secrets }) => [...new Set([...secrets.filter((name) => !(name in plan.devEnv)), ...Object.keys(plan.egressProxyEnv)])];
 
+/** Every package the dependency locks of a lockfile name, direct and indirect, as "name@version". */
+const lockedPackages = (lock) => [...new Set(Object.values(lock.packages ?? {}).flatMap((text) => packagesIn(String(text))))].sort();
+
 /**
  * What differs between two assemblies of a project. Names, references and add-on entries only.
- * @param {{lock: object, plan: object, params: object, secrets: string[]}} from
+ * @param {{lock: object, plan?: object, params?: object, secrets?: string[]}} from without `plan`,
+ *   when it cannot be rendered any more, only what the two lockfiles say is compared
  * @param {{lock: object, plan: object, params: object, secrets: string[]}} to
  */
 export function assemblyChanges(from, to) {
+  const locked = {
+    images: imageChangesBetween(from.lock, to.lock),
+    packages: namesDiff(lockedPackages(from.lock), lockedPackages(to.lock)),
+    definitions: definitionChanges(from.lock, to.lock),
+  };
+  if (!from.plan) return locked;
   const values = ({ params }) => Object.entries(params).flatMap(([kit, own]) => Object.entries(own).map(([name, value]) => ({ kit, name, value })));
   const valueIn = (list, p) => list.find((x) => x.kit === p.kit && x.name === p.name)?.value ?? null;
   const [before, after] = [values(from), values(to)];
   return {
-    images: imageChangesBetween(from.lock, to.lock),
+    ...locked,
     egress: namesDiff(from.plan.allowDomains, to.plan.allowDomains),
     secrets: namesDiff(secretNamesOf(from), secretNamesOf(to)),
     sidecars: sidecarChanges(from.plan.sidecars, to.plan.sidecars),
@@ -101,7 +112,6 @@ export function assemblyChanges(from, to) {
     params: [...after, ...before.filter((p) => valueIn(after, p) === null)]
       .map((p) => ({ kit: p.kit, name: p.name, from: valueIn(before, p), to: valueIn(after, p) }))
       .filter((p) => p.from !== p.to),
-    definitions: definitionChanges(from.lock, to.lock),
   };
 }
 
@@ -147,11 +157,23 @@ export function orProblems(dir, fn) {
 /** The `update` subcommand: a read-only preview, or with `--apply <id>` that preview written. */
 export function update([dir], { apply }, { repo, kitsDir, resolveImage = verifySignedImage, verifyImage: verify = verifyImage }) {
   return orProblems(dir, (project) => {
-    const lock = readLock(project);
+    const lock = readLock(project, { anyRules: true });
     if (!lock) throw new ManifestError([`${join(project, LOCK_FILE)} is missing; ${lockfileHint(project)}`]);
-    const current = renderFromDisk(project);
-    if (current.inputHash !== current.lockedHash) {
-      throw new ManifestError([`the project's inputs changed since it was generated; run "assemble ${project}" first, so that the update shows only what it changes itself`]);
+    const manifest = readManifest(project);
+    if (!manifest) throw new ManifestError([`${join(project, MANIFEST_FILE)} is missing`]);
+    const outdated = ruleProblems(lock).length > 0;
+    if (inputHash(manifest, detectInputs({ projectDir: project, manifest, lock })) !== lock.inputHash) {
+      // `assemble` refuses an outdated lockfile, so the change has to wait for the update.
+      throw new ManifestError([outdated
+        ? `the project's inputs changed since it was generated, and ${LOCK_FILE} is too old to assemble from: undo that change, run "update ${project}", then make the change again`
+        : `the project's inputs changed since it was generated; run "assemble ${project}" first, so that the update shows only what it changes itself`]);
+    }
+    // Definitions that older rules allowed may no longer render, and then cannot be compared.
+    let current = null;
+    try {
+      current = renderFromDisk(project, lock);
+    } catch (err) {
+      if (!(err instanceof ManifestError) && !outdated) throw err;
     }
     const toolchain = lock.toolchain.name;
     if (!listToolchains(repo).some((t) => t.name === toolchain)) throw new ManifestError([`Toolchain "${toolchain}" is not in this dev-setups checkout`]);
@@ -173,7 +195,6 @@ export function update([dir], { apply }, { repo, kitsDir, resolveImage = verifyS
     }
 
     // A Kit the catalogue dropped keeps its locked definition: one withdrawn Kit must not hold back every other update.
-    const manifest = readManifest(project);
     const known = listKits(repo, { kitsDir });
     const kept = kitNames(manifest).filter((name) => !known.includes(name));
     const prepared = prepareAssembly({
@@ -181,9 +202,10 @@ export function update([dir], { apply }, { repo, kitsDir, resolveImage = verifyS
       pins: { gatewayUrl: lock.gatewayUrl, kits: Object.fromEntries(kept.map((name) => [name, lock.kits[name]])) },
     });
 
-    const drifted = current.differing.map((d) => d.file);
+    const drifted = current?.differing.map((d) => d.file) ?? [];
     const warnings = [
       ...kept.map((name) => `Kit "${name}" is no longer in the catalog: it keeps its locked definition and image, and gets no more updates`),
+      ...(current ? [] : [`the files cannot be rendered from the locked definitions any more, so egress, Secrets, sidecars and add-ons could not be compared and hand edits are not named: review the changed files with "git diff" after applying`]),
     ];
     if (serializeLock(prepared.lock) === serializeLock(lock)) {
       return { ok: true, dir: project, applied: false, upToDate: true, toolchain: image, ...(warnings.length ? { warnings } : {}) };

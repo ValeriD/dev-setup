@@ -15,7 +15,7 @@ import {
   writeAtomic,
 } from './addons/index.mjs';
 import { renderComposeYaml, renderDevcontainerJson } from './compose-render.mjs';
-import { renderDevDockerfile, renderSidecarDockerfiles, SIDECAR_DOCKERFILE_RE } from './dockerfile-render.mjs';
+import { renderDevDockerfile, renderSidecarFiles, SIDECAR_FILE_RE } from './dockerfile-render.mjs';
 import { detectGithubRepo } from './git-origin.mjs';
 import {
   DEFAULT_AGENT_KITS,
@@ -31,6 +31,7 @@ import {
 } from './kit-loader.mjs';
 import { checkLock, inputHash, isPinned, LOCK_FILE, LOCK_VERSION, readLock, serializeLock } from './lockfile.mjs';
 import { ADDONS_PAT_ENV, PAT_ENV, readJson } from './manifests.mjs';
+import { lockPackages } from './npm-lock.mjs';
 import { kitItem, kitNames, planProject, renderProject, selectKits } from './project-render.mjs';
 import { DIGEST_REF } from './registry.mjs';
 
@@ -45,7 +46,7 @@ export {
   renderComposeYaml,
   renderDevDockerfile,
   renderDevcontainerJson,
-  renderSidecarDockerfiles,
+  renderSidecarFiles,
   renderProject,
   resolveKitParams,
   validateKit,
@@ -132,12 +133,12 @@ function differingFiles(project, files) {
   });
 }
 
-/** Sidecar Dockerfiles on disk that no selected Kit generates any more, as `{ path: null }`. */
+/** Sidecar Dockerfiles and dependency locks on disk that no selected Kit generates any more, as `{ path: null }`. */
 function staleSidecarFiles(project, files) {
   const dir = join(project, '.devcontainer');
   if (!existsSync(dir)) return {};
   return Object.fromEntries(readdirSync(dir)
-    .filter((name) => SIDECAR_DOCKERFILE_RE.test(name) && !(`.devcontainer/${name}` in files))
+    .filter((name) => SIDECAR_FILE_RE.test(name) && !(`.devcontainer/${name}` in files))
     .map((name) => [`.devcontainer/${name}`, null]));
 }
 
@@ -145,12 +146,12 @@ function staleSidecarFiles(project, files) {
  * What the project's files on disk would be regenerated to, without writing anything or
  * resolving any image. Throws a ManifestError when the project has no lockfile or manifest,
  * or when the lockfile lacks something the manifest now needs. `differing` lists the files
- * on disk that are not what was rendered.
+ * on disk that are not what was rendered. `update` gives the lockfile it read itself.
  * @returns {ReturnType<typeof renderProject> & {lockedHash: string, differing: {file: string, state: 'missing'|'unexpected'|'different'}[]}}
  */
-export function renderFromDisk(projectDir) {
+export function renderFromDisk(projectDir, given) {
   const project = resolve(projectDir);
-  const lock = readLock(project);
+  const lock = given ?? readLock(project);
   if (!lock) throw new ManifestError([`${join(project, LOCK_FILE)} is missing`]);
   const manifest = readManifest(project);
   if (!manifest) throw new ManifestError([`${join(project, MANIFEST_FILE)} is missing`]);
@@ -375,12 +376,17 @@ export function prepareAssembly({
   const detected = detectInputs({ projectDir: project, manifest, lock });
 
   // The MCP Gateway is pinned only when the merged add-ons need it.
-  if (planProject({ manifest, lock, detected }).plan.hasGateway) {
+  const { plan } = planProject({ manifest, lock, detected });
+  if (plan.hasGateway) {
     const suffix = ' when stdio MCP servers are declared';
     lock.images.mcpGateway = mcpGatewayImage !== undefined
       ? requireDigestRef(mcpGatewayImage, '--mcp-gateway-image', suffix)
       : previous?.images?.mcpGateway ?? pinImage(coreImages().mcpGateway, '--mcp-gateway-image', resolveImage, suffix);
   }
+
+  // The indirect dependencies of what the containers install: locked ones are kept, so that
+  // regenerating stays offline; the others are resolved now.
+  lock.packages = lockPackages(plan, previous?.packages);
 
   // 3. Render, then write.
   const rendered = renderProject({ manifest, lock, detected });

@@ -30,7 +30,7 @@
       "depNameTemplate": "@openai/codex"
     },
     {
-      "description": "Wrangler version pinned in catalog/kits/cloudflare/Dockerfile and catalog/kits/cloudflare/kit.json",
+      "description": "Cloudflare Kit: the wrangler version in its Dockerfile and kit.json (package.json and pnpm-lock.yaml are updated by the npm manager)",
       "customType": "regex",
       "managerFilePatterns": ["/^catalog/kits/cloudflare/Dockerfile$/", "/^catalog/kits/cloudflare/kit\\.json$/"],
       "matchStrings": [
@@ -69,10 +69,10 @@
       "datasourceTemplate": "docker"
     },
     {
-      "description": "pnpm version the generated sidecar Dockerfiles install",
+      "description": "pnpm version that resolves dependency locks and that the generated sidecar Dockerfiles install",
       "customType": "regex",
-      "managerFilePatterns": ["/^skills/dev-container/scripts/dockerfile-render\\.mjs$/"],
-      "matchStrings": ["SIDECAR_PNPM_VERSION = '(?<currentValue>\\d+\\.\\d+\\.\\d+)'"],
+      "managerFilePatterns": ["/^skills/dev-container/scripts/npm-lock\\.mjs$/"],
+      "matchStrings": ["PNPM_VERSION = '(?<currentValue>\\d+\\.\\d+\\.\\d+)'"],
       "datasourceTemplate": "npm",
       "depNameTemplate": "pnpm"
     },
@@ -141,6 +141,12 @@
       "matchFileNames": ["catalog/kits/playwright/**"],
       "matchPackageNames": ["@playwright/cli", "playwright", "mcr.microsoft.com/playwright"],
       "groupName": "playwright kit"
+    },
+    {
+      "description": "Every wrangler pin of the cloudflare Kit must agree, so they are proposed together",
+      "matchFileNames": ["catalog/kits/cloudflare/**"],
+      "matchPackageNames": ["wrangler"],
+      "groupName": "cloudflare kit"
     },
     {
       "description": "Agent CLIs are never auto-merged",

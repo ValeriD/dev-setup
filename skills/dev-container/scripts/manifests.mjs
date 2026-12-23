@@ -151,7 +151,7 @@ export function composeCreatedFrom(project) {
 }
 
 /** The generated files a `dev` container is created from; `devcontainer.json` `remoteEnv` is compared on its own. */
-const CREATED_FROM_FILE = /^\.devcontainer\/(docker-compose\.yml|Dockerfile|addons\.resolved\.json|sidecar-[a-z0-9_-]+\.Dockerfile)$/;
+const CREATED_FROM_FILE = /^\.devcontainer\/(docker-compose\.yml|Dockerfile|addons\.resolved\.json|sidecar-[a-z0-9_-]+\.(Dockerfile|pnpm-lock\.yaml))$/;
 
 /**
  * Hash of the manifest and of the generated files a `dev` container is created from. The compose
