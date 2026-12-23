@@ -49,3 +49,21 @@ export function addMcpFixtureKit(kitsDir) {
   );
   return kitsDir;
 }
+
+/**
+ * Give the `cloudflare` Kit of a temp Kits dir a stdio MCP server that reads its Secret, which
+ * the shipped Kit has none of: a CLI Kit whose Secret both an MCP server and the proxy declare.
+ */
+export function addCloudflareMcpFixture(kitsDir) {
+  const file = join(kitsDir, 'cloudflare/kit.json');
+  const kit = JSON.parse(readFileSync(file, 'utf8'));
+  kit.addons = [{
+    kind: 'mcp',
+    name: 'cloudflare',
+    agents: ['claude', 'codex'],
+    source: { npm: 'fixture-cloudflare-mcp', version: '1.0.0' },
+    env: ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_API_BASE_URL'],
+  }];
+  writeFileSync(file, `${JSON.stringify(kit, null, 2)}\n`);
+  return kitsDir;
+}

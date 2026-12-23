@@ -17,12 +17,14 @@
 //   https://github.com/ to those fixtures with git's `insteadOf`. The Preset's Toolchain,
 //   Kits, entries, `requiresKit` and egress stay as shipped.
 //
+// The npm registry is used for real: `H` locks the sidecar's and the MCP server's dependencies,
+// and their containers install them.
+//
 // DEV_SETUP_TEST_IMAGE and DEV_SETUP_{EGRESS_PROXY,MCP_GATEWAY,EXT_BUILDER,CLAUDE_KIT,
 // CODEX_KIT,CF_KIT,PLAYWRIGHT_KIT}_IMAGE reuse an image already built. The first run pulls
 // the ~2.5 GB official Playwright image that the sidecar is built from.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import {
   chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs';
@@ -30,6 +32,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEVCONTAINER_CLI } from '../skills/dev-container/scripts/docker.mjs';
+import { containerIds, inspect, must, sh, sleep, waitHealthy } from './lib.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 const REGISTRY_IMAGE = 'registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373';
@@ -38,6 +41,13 @@ const REGISTRY_NAME = `${RUN_ID}-registry`;
 const PRESET = 'frontend-development';
 const PAGE_TITLE = 'served-on-dev-localhost';
 const PROBE_DOMAIN = 'probe.dev-setups.invalid';
+/** A small official stdio MCP server, older than the 7-day release age. */
+const MCP_SERVER = {
+  kind: 'mcp',
+  name: 'thinking',
+  agents: ['claude', 'codex'],
+  source: { npm: '@modelcontextprotocol/server-sequential-thinking', version: '2.2.1' },
+};
 
 /** `[env override, build arguments]` of every image the project resolves. */
 const IMAGES = {
@@ -50,17 +60,6 @@ const IMAGES = {
   'kits/cloudflare': ['DEV_SETUP_CF_KIT_IMAGE', [join(REPO, 'catalog/kits/cloudflare')]],
   'kits/playwright': ['DEV_SETUP_PLAYWRIGHT_KIT_IMAGE', [join(REPO, 'catalog/kits/playwright')]],
 };
-
-function sh(cmd, args, opts = {}) {
-  const r = spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 64 << 20, ...opts });
-  return { code: r.status ?? 1, out: r.stdout ?? '', err: r.stderr ?? '' };
-}
-
-function must(cmd, args, opts = {}) {
-  const r = sh(cmd, args, opts);
-  assert.equal(r.code, 0, `${cmd} ${args.join(' ')}\nstdout: ${r.out}\nstderr: ${r.err}`);
-  return r.out;
-}
 
 const lines = (text) => text.split('\n').filter(Boolean);
 const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));
@@ -101,13 +100,7 @@ function H(...args) {
 
 const git = (cwd, ...args) => must('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd });
 
-const containerIds = (service) => lines(must('docker', [
-  'ps', '-aq', '--no-trunc', '--filter', `label=com.docker.compose.project=${RUN_ID}`,
-  ...(service ? ['--filter', `label=com.docker.compose.service=${service}`] : []),
-]));
-const containerId = (service) => containerIds(service)[0];
-const inspect = (id) => JSON.parse(must('docker', ['inspect', id]))[0];
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const containerId = (service) => containerIds(RUN_ID, service)[0];
 
 const devExec = (script) => sh('docker', ['exec', '-i', devId, 'sh', '-c', script]);
 
@@ -117,22 +110,9 @@ function devOk(script) {
   return r.out;
 }
 
-async function waitHealthy(service) {
-  let state;
-  for (let i = 0; i < 90; i++) {
-    const id = containerId(service);
-    state = id ? inspect(id).State : undefined;
-    if (state?.Health?.Status === 'healthy') return id;
-    if (state && !state.Running) break;
-    await sleep(1000);
-  }
-  const log = sh('docker', ['logs', containerId(service) ?? '']);
-  assert.fail(`${service} did not become healthy: ${JSON.stringify(state)}\n${log.out}${log.err}`);
-}
-
 /** The browser sidecar is healthy and in the running `dev` container's network namespace. */
 async function assertSidecarWithDev() {
-  const id = await waitHealthy('playwright');
+  const id = await waitHealthy(RUN_ID, 'playwright');
   assert.equal(inspect(id).HostConfig.NetworkMode, `container:${devId}`);
 }
 
@@ -432,34 +412,57 @@ test('a Kit added to addons.json alone is in the running stack after `H up --rec
   assert.match(devOk('env'), /^CLOUDFLARE_API_TOKEN=proxy-managed$/m);
   // The running Egress Proxy has the Kit's route: it names the token that the route lacks.
   assert.ok(JSON.parse(devOk('curl -fsS --noproxy "*" http://egress-proxy:8080/status')).missingSecrets.includes('CLOUDFLARE_API_TOKEN'));
-  await waitHealthy('egress-proxy');
+  await waitHealthy(RUN_ID, 'egress-proxy');
   assertPageOpens();
 
   const locked = readJson(join(projectDir, '.devcontainer/addons.lock.json'));
   for (const name of Object.keys(lockedBefore.kits)) assert.deepEqual(locked.kits[name], lockedBefore.kits[name], `${name} must stay as pinned`);
-  assert.deepEqual(locked.images, { ...lockedBefore.images, mcpGateway: locked.images.mcpGateway });
+  assert.deepEqual(locked.images, lockedBefore.images);
   H('validate', projectDir);
 });
 
-// Known fault of the `cloudflare` Kit, older than this test: its MCP server does not install, because
-// pnpm's `trustPolicy: no-downgrade` (ADR-0001) refuses a dependency (undici@5.29.0), and the MCP
-// Gateway exits. It runs as `todo`, so it reports the fault without failing the suite.
-test('the added Kit\'s MCP server is served by the MCP Gateway', { todo: 'cloudflare Kit: @cloudflare/mcp-server-cloudflare@0.2.0 does not install' }, async () => {
-  await waitHealthy('mcp-gateway');
+test('with the cloudflare Kit added, no service has exited', () => {
+  const states = containerIds(RUN_ID).map((id) => inspect(id)).map((c) => [c.Config.Labels['com.docker.compose.service'], c.State.Status]);
+  assert.deepEqual(states.filter(([, status]) => status !== 'running'), []);
+  assert.deepEqual(states.map(([service]) => service).sort(), ['dev', 'egress-proxy', 'playwright']);
 });
 
-test('a removed Kit leaves the stack: `H up` after an assemble asks for a recreate, which removes its services', async () => {
+test('a stdio MCP server added to addons.json is installed from its lock and served by the MCP Gateway', async () => {
   const manifestFile = join(projectDir, '.devcontainer/addons.json');
   const manifest = readJson(manifestFile);
-  assert.equal(containerIds('mcp-gateway').length, 1);
-  writeJson(manifestFile, { ...manifest, kits: manifest.kits.filter((k) => k.name !== 'cloudflare') });
+  writeJson(manifestFile, { ...manifest, addons: [...manifest.addons, MCP_SERVER] });
+  H('up', projectDir, '--recreate');
+  devId = containerId('dev');
+  await assertSidecarWithDev();
+  const gateway = await waitHealthy(RUN_ID, 'mcp-gateway');
+
+  const key = `${MCP_SERVER.source.npm}@${MCP_SERVER.source.version}`;
+  const lockfile = readJson(join(projectDir, '.devcontainer/addons.lock.json')).packages[key];
+  const installed = `/var/lib/mcp-gateway/servers/${MCP_SERVER.name}`;
+  assert.equal(must('docker', ['exec', gateway, 'cat', `${installed}/pnpm-lock.yaml`]), lockfile);
+
+  const request = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'smoke', version: '1' } } });
+  const answer = devOk(`curl -fsS --noproxy "*" -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' -d '${request}' http://mcp-gateway:8090/mcp/${MCP_SERVER.name}`);
+  assert.match(answer, /"serverInfo"/);
+  H('validate', projectDir);
+});
+
+test('a removed Kit and MCP server leave the stack: `H up` after an assemble asks for a recreate, which removes the gateway', async () => {
+  const manifestFile = join(projectDir, '.devcontainer/addons.json');
+  const manifest = readJson(manifestFile);
+  assert.equal(containerIds(RUN_ID, 'mcp-gateway').length, 1);
+  writeJson(manifestFile, {
+    ...manifest,
+    kits: manifest.kits.filter((k) => k.name !== 'cloudflare'),
+    addons: manifest.addons.filter((e) => e.name !== MCP_SERVER.name),
+  });
   H('assemble', projectDir);
   const plain = H('up', projectDir);
   assert.deepEqual([plain.containerId, plain.regenerated, plain.needsRecreate], [devId, false, true]);
 
   assert.deepEqual(H('up', projectDir, '--recreate').removedServices, ['mcp-gateway']);
   devId = containerId('dev');
-  assert.deepEqual(containerIds('mcp-gateway'), []);
+  assert.deepEqual(containerIds(RUN_ID, 'mcp-gateway'), []);
   await assertSidecarWithDev();
   assert.notEqual(devExec('command -v wrangler').code, 0);
   assertPageOpens();

@@ -6,27 +6,16 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { renderMcpGatewayConfig, gatewayMcpUrl } from '../skills/dev-container/scripts/addons/index.mjs';
+import { must, sh } from './lib.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 const GATEWAY_IMAGE = process.env.DEV_SETUP_MCP_GATEWAY_IMAGE || 'dev-setup-mcp-gateway:smoke';
 const PROJECT_NAME = `devsetup-mcpgw-smoke-${process.pid}`;
 const SENTINEL_SECRET = 'ghp_HOST_SECRET_MUST_NEVER_ENTER_MCP_GATEWAY';
-
-function sh(cmd, args, opts = {}) {
-  const r = spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 16 << 20, ...opts });
-  return { code: r.status ?? 1, out: r.stdout ?? '', err: r.stderr ?? '' };
-}
-
-function must(cmd, args, opts = {}) {
-  const r = sh(cmd, args, opts);
-  assert.equal(r.code, 0, `${cmd} ${args.join(' ')}\nstdout: ${r.out}\nstderr: ${r.err}`);
-  return r.out;
-}
 
 const PROBE_MCP_SCRIPT = `#!/usr/bin/env node
 import { existsSync } from 'node:fs';
@@ -113,6 +102,7 @@ before(() => {
   chmodSync(workDir, 0o755);
 
   // Generate mcp-gateway.json using the real installer helper.
+  const lockfile = "lockfileVersion: '9.0'\n"; // only compared: the cached package below is not installed again
   const gwConfig = renderMcpGatewayConfig([
     {
       kind: 'mcp',
@@ -120,7 +110,7 @@ before(() => {
       agents: ['claude', 'codex'],
       source: { npm: '@test/probe-mcp', version: '1.0.0' },
     },
-  ]);
+  ], { '@test/probe-mcp@1.0.0': lockfile });
   const configPath = join(workDir, 'mcp-gateway.json');
   writeFileSync(configPath, `${JSON.stringify(gwConfig, null, 2)}\n`, { mode: 0o644 });
 
@@ -133,6 +123,7 @@ before(() => {
     { mode: 0o644 },
   );
   writeFileSync(join(pkgDir, 'bin/server.mjs'), PROBE_MCP_SCRIPT, { mode: 0o755 });
+  writeFileSync(join(workDir, 'cached-probe/pnpm-lock.yaml'), lockfile, { mode: 0o644 });
 
   // Create fake dev-only workspace and login dirs to prove they are mounted ONLY in dev-client.
   const fakeWorkspace = join(workDir, 'workspace');

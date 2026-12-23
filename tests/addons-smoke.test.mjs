@@ -4,13 +4,15 @@
 // via `.devcontainer/Dockerfile` (`addon-builder` + scratch Kit overlays).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { run as runSkill } from '../skills/dev-container/scripts/commands.mjs';
 import { makePinnedKitsDir } from './kit-fixtures.mjs';
+import { must, sh } from './lib.mjs';
+import { useFakeNpx } from './fake-npx.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DUMMY_DIGEST = 'sha256:' + 'a'.repeat(64);
@@ -18,17 +20,6 @@ const DEV_IMAGE = process.env.DEV_SETUP_TEST_IMAGE || 'dev-setup-node:host-ext-s
 const PROXY_IMAGE = process.env.DEV_SETUP_EGRESS_PROXY_IMAGE || 'dev-setup-egress-proxy:smoke';
 const SMOKE_PAT = 'ghp_SMOKE_TEST_PAT';
 const PROJECT_NAME = `devsetup-hostext-${process.pid}`;
-
-function sh(cmd, args, opts = {}) {
-  const r = spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 16 << 20, ...opts });
-  return { code: r.status ?? 1, out: r.stdout ?? '', err: r.stderr ?? '' };
-}
-
-function must(cmd, args, opts = {}) {
-  const r = sh(cmd, args, opts);
-  assert.equal(r.code, 0, `${cmd} ${args.join(' ')}\nstdout: ${r.out}\nstderr: ${r.err}`);
-  return r.out;
-}
 
 let rootDir;
 let projectDir;
@@ -120,6 +111,7 @@ before(async () => {
 
   // Assemble declarative .devcontainer/ (ADR-0009: zero host git execution).
   const pinnedKits = makePinnedKitsDir(REPO);
+  const fakeNpx = useFakeNpx(); // @acme/demo-stdio is not on npm, and its server is never started
   try {
     const assembled = await runSkill(
       [
@@ -156,6 +148,7 @@ before(async () => {
         .replace('--out /out \\', '--out /out \\\n      --git-base /in/smoke-git \\'),
     );
   } finally {
+    fakeNpx.remove();
     rmSync(pinnedKits, { recursive: true, force: true });
   }
 

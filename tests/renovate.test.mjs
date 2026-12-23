@@ -188,8 +188,8 @@ test('the Playwright Kit pins are all tracked, and proposed as one group', () =>
   assert.equal(hits.length, 2);
   assert.equal(`${hits[0].depName}:${hits[0].currentValue}@${hits[0].currentDigest}`, kit.sidecar.build.base);
 
-  const sidecarPnpm = config.customManagers.find((m) => patternMatches(m, 'skills/dev-container/scripts/dockerfile-render.mjs'));
-  assert.equal(run(sidecarPnpm, read('skills/dev-container/scripts/dockerfile-render.mjs')).length, 1);
+  const sidecarPnpm = config.customManagers.find((m) => patternMatches(m, 'skills/dev-container/scripts/npm-lock.mjs'));
+  assert.equal(run(sidecarPnpm, read('skills/dev-container/scripts/npm-lock.mjs')).length, 1);
 
   const group = config.packageRules.find((r) => r.groupName === 'playwright kit');
   assert.deepEqual(group.matchPackageNames, ['@playwright/cli', 'playwright', 'mcr.microsoft.com/playwright']);

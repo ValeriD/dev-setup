@@ -9,6 +9,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { run } from '../commands.mjs';
+import { useFakeNpx } from '../../../../tests/fake-npx.mjs';
+
+const fakeNpx = useFakeNpx();
+after(() => fakeNpx.remove());
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '../../../..');
@@ -71,17 +75,22 @@ test('the preview recovers every setting, writes nothing, and applying it gives 
     patEnvVar: 'ACME_GITHUB_PAT',
     hostEnv: { ERRORS_TOKEN: 'ACME_ERRORS_TOKEN' },
   });
-  // Every digest is kept; only the image the old Playwright Kit did not have is resolved.
-  const digits = { toolchain: 'a', egressProxy: 'b', mcpGateway: 'c', addonBuilder: 'd', 'Kit claude': '1', 'Kit codex': '2', 'Kit cloudflare': '3', 'Kit playwright': 'e' };
+  // Every digest is kept but the MCP Gateway's, whose old image refuses the dependency locks; it
+  // is resolved, as is the image the old Playwright Kit did not have.
+  const digits = { toolchain: 'a', egressProxy: 'b', mcpGateway: 'e', addonBuilder: 'd', 'Kit claude': '1', 'Kit codex': '2', 'Kit cloudflare': '3', 'Kit playwright': 'e' };
   assert.deepEqual(Object.fromEntries(doc.images.map((i) => [i.name, i.image.split('@')[1]])), Object.fromEntries(Object.entries(digits).map(([k, d]) => [k, digest(d)])));
-  assert.deepEqual(doc.images.filter((i) => !i.kept).map((i) => i.name), ['Kit playwright']);
-  assert.equal(asked.length, 1);
+  assert.deepEqual(doc.images.filter((i) => !i.kept).map((i) => i.name), ['mcpGateway', 'Kit playwright']);
+  assert.equal(asked.length, 2);
   assert.match(asked[0], /kits\/playwright:/);
+  assert.match(asked[1], /mcp-gateway:/);
+  const gateway = doc.changes.images.find((i) => i.name === 'mcpGateway');
+  assert.deepEqual([gateway.from.split('@')[1], gateway.to.split('@')[1]], [digest('c'), digest('e')]);
+  assert.deepEqual(doc.changes.packages, { added: [], removed: [] }, 'what the old containers installed is not known');
   assert.match(doc.images.find((i) => i.name === 'Kit claude').image, /kits\/claude:2\.1\.310@/, 'not the version of the checkout');
 
   // What today's definitions change is shown, and nothing else is lost.
   assert.deepEqual(doc.notCarriedOver, []);
-  assert.deepEqual(doc.changes.addons.removed.map((e) => e.name), ['playwright']);
+  assert.deepEqual(doc.changes.addons.removed.map((e) => e.name), ['cloudflare', 'playwright']);
   assert.deepEqual(doc.changes.sidecars.added.map((s) => s.service), ['playwright-project']);
   assert.equal(doc.changes.sidecars.changed[0].from, 'mcr.microsoft.com/playwright:v1.55.1-noble');
   assert.deepEqual(doc.changes.secrets, { added: [], removed: [] });
@@ -95,6 +104,8 @@ test('the preview recovers every setting, writes nothing, and applying it gives 
   assert.deepEqual(Object.keys(now).filter((f) => now[f] !== before[f]).sort(), [...doc.files].sort());
   assert.deepEqual(json(p, 'addons.json'), doc.addonsJson);
   const lock = json(p, 'addons.lock.json');
+  assert.deepEqual(Object.keys(lock.packages), ['acme-tracker-mcp@1.2.3', 'playwright@1.55.1', 'playwright@1.63.0']);
+  assert.deepEqual(json(p, 'mcp-gateway.json').servers.map((s) => [s.name, s.lockfile]), [['tracker', lock.packages['acme-tracker-mcp@1.2.3']]]);
   assert.equal(lock.images.toolchain, `ghcr.io/valerid/dev-setup/node@${digest('a')}`);
   assert.equal(lock.kits.claude.image, `ghcr.io/valerid/dev-setup/kits/claude:2.1.310@${digest('1')}`);
   assert.deepEqual(json(p, 'devcontainer.json').remoteEnv, { DEPLOY_KEY: '${localEnv:DEPLOY_KEY}', ERRORS_TOKEN: '${localEnv:ACME_ERRORS_TOKEN}', TRACKER_TOKEN: '${localEnv:TRACKER_TOKEN}' });

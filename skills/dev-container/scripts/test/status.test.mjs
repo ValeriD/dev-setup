@@ -13,8 +13,12 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { makePinnedKitsDir } from '../../../../tests/kit-fixtures.mjs';
+import { addCloudflareMcpFixture, makePinnedKitsDir } from '../../../../tests/kit-fixtures.mjs';
 import { fakeInfisicalRig } from '../../../../tests/provider-fixtures.mjs';
+import { useFakeNpx } from '../../../../tests/fake-npx.mjs';
+
+const fakeNpx = useFakeNpx();
+after(() => fakeNpx.remove());
 
 const SCRIPTS = dirname(dirname(fileURLToPath(import.meta.url)));
 const SKILL = dirname(SCRIPTS);
@@ -26,7 +30,7 @@ const BUILDER_IMAGE = `ghcr.io/valerid/dev-setup/addon-builder@${DIGEST}`;
 const GATEWAY_IMAGE = `ghcr.io/valerid/dev-setup/mcp-gateway@${DIGEST}`;
 const ASSEMBLE_IMGS = ['--egress-proxy-image', PROXY_IMAGE, '--addon-builder-image', BUILDER_IMAGE, '--mcp-gateway-image', GATEWAY_IMAGE];
 const root = mkdtempSync(join(tmpdir(), 'dc-status-test-'));
-const pinnedKits = makePinnedKitsDir(REPO);
+const pinnedKits = addCloudflareMcpFixture(makePinnedKitsDir(REPO));
 const gitBase = join(root, 'git');
 const home = join(root, 'home');
 const SECRET_VALUE = 'do-not-print-me-0123456789';
@@ -190,7 +194,7 @@ test('status reports Pinned Ref ages, egress, and unset host env names without p
   assert.equal(rem.pinnedRef, null);
   assert.match(rem.note, /D2/);
 
-  // The pinned image is not local: the Base and Variant layers are unknown, and nothing is pulled.
+  // The pinned image is not local: the Base and Toolchain layers are unknown, and nothing is pulled.
   assert.equal(d.layers.known, false);
   assert.match(d.layers.reason, /not in the local image store/);
   assert.notEqual(spawnSync('docker', ['image', 'inspect', IMAGE], { stdio: 'ignore' }).status, 0, 'status pulled nothing');
@@ -515,7 +519,7 @@ test('a Kit added to or dropped from a Preset is drift; params the project set a
   assert.equal(h(['assemble', p]).code, 0);
 });
 
-test('status reads the Base and Variant layers from the pinned image without running it, and reports their coverage', () => {
+test('status reads the Base and Toolchain layers from the pinned image without running it, and reports their coverage', () => {
   const image = layersImage();
   const p = project([withEgress(lint(sha.skills[0]), ['cdn.example.com'])], ['api.github.com', 'mine.example.com'], { BASE_TOKEN: '${localEnv:BASE_TOKEN}' });
   pinImage(p, image);
@@ -538,7 +542,7 @@ test('status reads the Base and Variant layers from the pinned image without run
   const fresh = h(['status', p, '--skip-image-check', '--domain', 'fresh.example.io']).doc.egress.check;
   assert.deepEqual(fresh, { domain: 'fresh.example.io', allowed: false, allowedBy: [] });
 
-  // Base and Variant Named Secrets, names only, with whether each is set on the host.
+  // Base and Toolchain Secrets, names only, with whether each is set on the host.
   const secrets = Object.fromEntries(d.env.secrets.map((s) => [s.name, s]));
   assert.deepEqual(secrets.BASE_TOKEN, { name: 'BASE_TOKEN', layer: 'Base', neededBy: ['container-wide'], hostEnv: 'BASE_TOKEN', set: true });
   assert.equal(secrets.VARIANT_DOCS_TOKEN.layer, 'Toolchain');
@@ -557,7 +561,7 @@ test('status reads the Base and Variant layers from the pinned image without run
   assert.ok(!actions.includes('start'), `the image was never started: ${actions}`);
 });
 
-test('plan-disallow refuses a domain the Base or Variant layer, an entry or a parent domain needs, naming the needer; otherwise it removes it from the top level', () => {
+test('plan-disallow refuses a domain the Base or Toolchain layer, an entry or a parent domain needs, naming the needer; otherwise it removes it from the top level', () => {
   const image = layersImage();
   const top = ['github.com', 'variant-docs.example.net', 'cdn.example.com', 'api.example.org', 'img.shop.example.io', 'mine.example.com', 'shop.example.io', 'sub.cdn.example.com'];
   const p = project([withEgress(lint(sha.skills[0]), ['cdn.example.com'])], top);
@@ -606,7 +610,7 @@ test('plan-disallow refuses a domain the Base or Variant layer, an entry or a pa
   // Catches a plan that misses a needer status sees (the two filter the same declarations differently).
   assert.equal(h(['status', p, '--skip-image-check', '--domain', 'mine.example.com']).doc.egress.check.allowed, false);
 
-  // Without the image, the Base and Variant layers are unknown: the plan goes ahead and says so.
+  // Without the image, the Base and Toolchain layers are unknown: the plan goes ahead and says so.
   const q = project([], ['github.com']);
   const blind = h(['plan-disallow', q, 'github.com']);
   assert.equal(blind.code, 0, blind.log);
@@ -679,7 +683,7 @@ test('plan-remove-secret refuses a name an MCP entry declares; plan-remove names
   assert.deepEqual(v.doc.secrets.map((x) => x.name), ['SEARCH_TOKEN', 'SHARED_TOKEN', 'BASE_TOKEN', 'CLOUDFLARE_API_TOKEN']);
 });
 
-test('plan-remove and plan-remove-preset name the Base or Variant layer that still allows a dropped domain or declares a dropped secret; unknown layers give a note, not a refusal', () => {
+test('plan-remove and plan-remove-preset name the Base or Toolchain layer that still allows a dropped domain or declares a dropped secret; unknown layers give a note, not a refusal', () => {
   const image = layersImage();
   const e = {
     ...searchMcp, preset: 'web', env: ['SEARCH_TOKEN', 'BASE_TOKEN'],
@@ -734,7 +738,7 @@ test('status names a Preset that is gone or invalid instead of offering a resync
   assert.equal(by.gone.resync, undefined);
 });
 
-test('status fails on a project without an Extension Manifest, and reports an unreachable Pinned Ref per entry', () => {
+test('status fails on a project without an Add-on Manifest, and reports an unreachable Pinned Ref per entry', () => {
   assert.equal(h(['status', join(root, 'nowhere'), '--skip-image-check']).code, 1);
   const p = project([lint('f'.repeat(40))]);
   const r = h(['status', p, '--skip-image-check']);

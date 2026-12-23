@@ -13,6 +13,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makePinnedKitsDir } from '../../../../tests/kit-fixtures.mjs';
+import { useFakeNpx } from '../../../../tests/fake-npx.mjs';
+
+const fakeNpx = useFakeNpx();
+after(() => fakeNpx.remove());
 
 const SCRIPTS = dirname(dirname(fileURLToPath(import.meta.url)));
 const REPO = dirname(dirname(dirname(SCRIPTS)));
@@ -310,7 +314,7 @@ test('decline writes nothing; approve writes the pinned entry and its egress, an
   assert.equal(r.code, 0, r.log);
   assert.deepEqual(r.doc.project.alreadyDeclared, []);
   assert.equal(r.doc.egress.detected.domains[0].allowedBy, 'docs.example.org', 'already allowed domains are marked');
-  // The pinned image is not local: Base and Variant coverage is unknown, never read from this checkout.
+  // The pinned image is not local: Base and Toolchain coverage is unknown, never read from this checkout.
   assert.equal(r.doc.project.layers.known, false);
   assert.match(r.doc.project.layers.reason, /not in the local image store/);
   assert.deepEqual(snapshot(p), before, 'inspecting (and then declining) writes nothing');
@@ -351,7 +355,7 @@ test('plan-remove drops the entry with its own egress, says which domains stay a
 
   const r = h('plan-remove', p, '0');
   assert.equal(r.code, 0, r.log);
-  // The fixture's pinned image is not local: the Base and Variant layers are unknown, and the plan says so.
+  // The fixture's pinned image is not local: the Base and Toolchain layers are unknown, and the plan says so.
   const { layers, note, ...plan } = r.doc;
   assert.deepEqual(plan, { ok: true, dir: p, remove: { index: 0, entry: r.doc.remove.entry }, dropsWithEntry: [{ domain: 'search.example.com', stillAllowedBy: [] }], secretsWithEntry: [] });
   assert.equal(layers.known, false);

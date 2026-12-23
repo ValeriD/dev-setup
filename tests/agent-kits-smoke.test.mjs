@@ -4,13 +4,13 @@
 // are blocked by `egress-proxy`.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { run as runSkill } from '../skills/dev-container/scripts/commands.mjs';
 import { makePinnedKitsDir } from './kit-fixtures.mjs';
+import { must, sh } from './lib.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DUMMY_DIGEST = 'sha256:' + 'a'.repeat(64);
@@ -22,17 +22,6 @@ const CODEX_KIT_IMAGE = process.env.DEV_SETUP_CODEX_KIT_IMAGE || 'dev-setup-kit-
 const DUMMY_PROXY_DIGEST = `ghcr.io/valerid/dev-setup/egress-proxy@sha256:${'b'.repeat(64)}`;
 const DUMMY_BUILDER_DIGEST = `ghcr.io/valerid/dev-setup/addon-builder@sha256:${'d'.repeat(64)}`;
 const PROJECT_NAME = `devsetup-agentkits-${process.pid}`;
-
-function sh(cmd, args, opts = {}) {
-  const r = spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 16 << 20, ...opts });
-  return { code: r.status ?? 1, out: r.stdout ?? '', err: r.stderr ?? '' };
-}
-
-function must(cmd, args, opts = {}) {
-  const r = sh(cmd, args, opts);
-  assert.equal(r.code, 0, `${cmd} ${args.join(' ')}\nstdout: ${r.out}\nstderr: ${r.err}`);
-  return r.out;
-}
 
 let projectDir;
 let composeFile;

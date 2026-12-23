@@ -28,6 +28,10 @@ import {
   composeEnvExpressionsHash, composeEnvPassed, CONFIG_HASH_LABEL, CREATED_FROM_LABEL, createdFromHash, ENV_EXPRESSIONS_LABEL,
 } from '../manifests.mjs';
 import { makePinnedKitsDir } from '../../../../tests/kit-fixtures.mjs';
+import { useFakeNpx } from '../../../../tests/fake-npx.mjs';
+
+const fakeNpx = useFakeNpx();
+after(() => fakeNpx.remove());
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '../../../..');
 const DIGEST = 'sha256:' + 'a'.repeat(64);
@@ -686,7 +690,8 @@ test('assembleProject omits mcp-gateway when zero stdio MCPs exist, adds Kits cl
 
   assert.ok(existsSync(join(dcDir, 'mcp-gateway.json')));
   const gwCfg = JSON.parse(readFileSync(join(dcDir, 'mcp-gateway.json'), 'utf8'));
-  assert.deepEqual(gwCfg.servers, [{ name: 'playwright', source: { npm: '@playwright/mcp', version: '0.0.28' } }]);
+  const { packages } = JSON.parse(readFileSync(join(dcDir, 'addons.lock.json'), 'utf8'));
+  assert.deepEqual(gwCfg.servers, [{ name: 'playwright', source: { npm: '@playwright/mcp', version: '0.0.28' }, lockfile: packages['@playwright/mcp@0.0.28'] }]);
   const resolvedExt = JSON.parse(readFileSync(join(dcDir, 'addons.resolved.json'), 'utf8'));
   assert.ok(resolvedExt.addons.some((e) => e.kind === 'skill' && e.name === 'cf-workers'));
 

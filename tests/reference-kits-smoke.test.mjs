@@ -13,20 +13,19 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assembleProject } from '../skills/dev-container/scripts/assembler.mjs';
 import { run as runSkill } from '../skills/dev-container/scripts/commands.mjs';
 import { makePinnedKitsDir } from './kit-fixtures.mjs';
+import { containerIds, inspect, must, sh, sleep, waitHealthy } from './lib.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 const FAKE_CF_TOKEN = 'cf_REAL_SECRET_TEST_TOKEN_9876543210';
 const FAKE_PAT = 'ghp_REAL_GITHUB_PAT_TEST_0123456789';
 const DUMMY_DEV_DIGEST = `ghcr.io/valerid/dev-setup/node@sha256:${'a'.repeat(64)}`;
 const DUMMY_PROXY_DIGEST = `ghcr.io/valerid/dev-setup/egress-proxy@sha256:${'b'.repeat(64)}`;
-const DUMMY_GW_DIGEST = `ghcr.io/valerid/dev-setup/mcp-gateway@sha256:${'c'.repeat(64)}`;
 const DEV_IMAGE = process.env.DEV_SETUP_TEST_IMAGE || 'dev-setup-node:smoke';
 const PROXY_IMAGE = process.env.DEV_SETUP_EGRESS_PROXY_IMAGE || 'dev-setup-egress-proxy:smoke';
 const PROJECT_NAME = `devsetup-refkits-${process.pid}`;
@@ -38,17 +37,6 @@ const SECOND_SERVER = majorMinor(PROJECT_VERSION) !== majorMinor(SERVER_VERSION)
 const TEST_PORT = SECOND_SERVER ? 3334 : 3333;
 const SIDECARS = SECOND_SERVER ? ['playwright', 'playwright-project'] : ['playwright'];
 const PAGE_TITLE = 'served-on-dev-localhost';
-
-function sh(cmd, args, opts = {}) {
-  const r = spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 16 << 20, ...opts });
-  return { code: r.status ?? 1, out: r.stdout ?? '', err: r.stderr ?? '' };
-}
-
-function must(cmd, args, opts = {}) {
-  const r = sh(cmd, args, opts);
-  assert.equal(r.code, 0, `${cmd} ${args.join(' ')}\nstdout: ${r.out}\nstderr: ${r.err}`);
-  return r.out;
-}
 
 let projectDir;
 let composeFile;
@@ -71,20 +59,7 @@ function compose(args) {
   });
 }
 
-const containerId = (service) => compose(['ps', '-q', service]).out.trim();
-const inspect = (id) => JSON.parse(must('docker', ['inspect', id]))[0];
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-async function waitHealthy(service) {
-  let state;
-  for (let i = 0; i < 60; i++) {
-    const id = containerId(service);
-    state = id ? inspect(id).State : undefined;
-    if (state?.Health?.Status === 'healthy') return id;
-    await sleep(1000);
-  }
-  assert.fail(`${service} did not become healthy: ${JSON.stringify(state)}\n${compose(['logs', service]).out}`);
-}
+const containerId = (service) => containerIds(PROJECT_NAME, service)[0];
 
 /** `H up`, then wait for the sidecars and start the page the browser opens, on dev's loopback only. */
 async function hostUp(flags = []) {
@@ -101,7 +76,7 @@ async function hostUp(flags = []) {
   }
   assert.equal(res.doc.ok, true, JSON.stringify(res.doc));
   devId = containerId('dev');
-  for (const service of SIDECARS) await waitHealthy(service);
+  for (const service of SIDECARS) await waitHealthy(PROJECT_NAME, service);
   must('docker', ['exec', '-d', devId, 'node', '/workspace/smoke/page.mjs']);
   devOk('for i in $(seq 50); do curl -fsS --noproxy "*" http://127.0.0.1:5173/ >/dev/null 2>&1 && exit 0; sleep 0.2; done; exit 1');
 }
@@ -222,7 +197,6 @@ srv.listen(8443, '0.0.0.0', () => console.log('mock-cf ready'));
       projectDir,
       image: DUMMY_DEV_DIGEST,
       egressProxyImage: DUMMY_PROXY_DIGEST,
-      mcpGatewayImage: DUMMY_GW_DIGEST,
       addonBuilderImage: DUMMY_BUILDER_DIGEST,
       githubRepo: 'ValeriD/refkits-smoke',
       kits: ['playwright', 'cloudflare'],
@@ -269,11 +243,9 @@ srv.listen(8443, '0.0.0.0', () => console.log('mock-cf ready'));
     rmSync(pinnedKits, { recursive: true, force: true });
   }
 
-  // Point assembled compose images at local smoke tags and remove mcp-gateway (tested in mcp-gateway-smoke.test.mjs).
+  // Point assembled compose images at local smoke tags.
   composeFile = join(projectDir, '.devcontainer/docker-compose.yml');
-  const composeText = readFileSync(composeFile, 'utf8')
-    .replaceAll(DUMMY_PROXY_DIGEST, PROXY_IMAGE)
-    .replaceAll(DUMMY_GW_DIGEST, DEV_IMAGE);
+  const composeText = readFileSync(composeFile, 'utf8').replaceAll(DUMMY_PROXY_DIGEST, PROXY_IMAGE);
   writeFileSync(composeFile, composeText);
 
   overrideFile = join(projectDir, '.devcontainer/docker-compose.smoke.yml');
@@ -295,8 +267,6 @@ srv.listen(8443, '0.0.0.0', () => console.log('mock-cf ready'));
       - mock-cf
     volumes:
       - ../.smoke-certs/ca.crt:/etc/ssl/certs/ca-certificates.crt:ro
-  mcp-gateway:
-    command: ["sleep", "infinity"]
 `,
   );
   const dcJsonPath = join(projectDir, '.devcontainer/devcontainer.json');

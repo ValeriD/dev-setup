@@ -2,7 +2,7 @@
 // Reference Kits catalog/kits/playwright and catalog/kits/cloudflare, local devFeature staging,
 // @playwright/test auto-detection, the browser sidecars, proxy-managed CLOUDFLARE_API_TOKEN, and mcp-gateway wiring.
 // Zero Docker, zero network.
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,7 +11,11 @@ import { fileURLToPath } from 'node:url';
 import { assembleProject, loadKit, renderFromDisk } from '../skills/dev-container/scripts/assembler.mjs';
 import { run as runSkill } from '../skills/dev-container/scripts/commands.mjs';
 import { validateConfig as validateGatewayConfig } from '../core/mcp-gateway/config.mjs';
-import { addMcpFixtureKit, makePinnedKitsDir } from './kit-fixtures.mjs';
+import { addCloudflareMcpFixture, addMcpFixtureKit, makePinnedKitsDir } from './kit-fixtures.mjs';
+import { useFakeNpx } from './fake-npx.mjs';
+
+const fakeNpx = useFakeNpx();
+after(() => fakeNpx.remove());
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 const EXACT_SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
@@ -148,7 +152,10 @@ test('playwright: a matching project gets one locally built sidecar in dev\'s ne
 
     const dockerfile = read('sidecar-playwright.Dockerfile');
     assert.match(dockerfile, /^FROM mcr\.microsoft\.com\/playwright:v[\d.]+-noble@sha256:[0-9a-f]{64}$/m);
-    assert.ok(dockerfile.includes(`pnpm add --save-exact --config.node-linker=hoisted playwright@${server}`), dockerfile);
+    assert.ok(dockerfile.includes(`printf '%s\\n' '{"private":true,"dependencies":{"playwright":"${server}"}}' > package.json`), dockerfile);
+    assert.match(dockerfile, /^COPY sidecar-playwright\.pnpm-lock\.yaml pnpm-lock\.yaml$/m);
+    assert.match(dockerfile, /pnpm install --frozen-lockfile --config\.node-linker=hoisted/);
+    assert.equal(read('sidecar-playwright.pnpm-lock.yaml'), JSON.parse(read('addons.lock.json')).packages[`playwright@${server}`]);
     assert.match(dockerfile, /pnpm_config_trust_policy=no-downgrade/);
     assert.match(dockerfile, /^USER pwuser$/m);
     assert.doesNotMatch(dockerfile, /playwright install/);
@@ -168,7 +175,8 @@ test('playwright: another major.minor adds a second server for project tests, an
     assert.match(dev, /PW_TEST_CONNECT_WS_ENDPOINT: ws:\/\/127\.0\.0\.1:3334\//);
     assert.match(dev, /NO_PROXY: "?localhost,127\.0\.0\.1,egress-proxy"?\n/);
     const dockerfile = read('sidecar-playwright-project.Dockerfile');
-    assert.match(dockerfile, /playwright@1\.62\.1 /);
+    assert.match(dockerfile, /"playwright":"1\.62\.1"/);
+    assert.match(read('sidecar-playwright-project.pnpm-lock.yaml'), /'playwright@1\.62\.1':/);
     assert.match(dockerfile, /\.\/node_modules\/\.bin\/playwright install/);
     // The server for playwright-cli stays on the Kit's version.
     assert.doesNotMatch(read('sidecar-playwright.Dockerfile'), /1\.62\.1/);
@@ -180,6 +188,7 @@ test('playwright: another major.minor adds a second server for project tests, an
     assert.notEqual(inputHash, lockedHash);
     assert.deepEqual(assemble().sidecars, ['playwright']);
     assert.ok(!existsSync(join(proj, '.devcontainer/sidecar-playwright-project.Dockerfile')));
+    assert.ok(!existsSync(join(proj, '.devcontainer/sidecar-playwright-project.pnpm-lock.yaml')));
     assemble({ kits: [] });
     assert.ok(!existsSync(join(proj, '.devcontainer/sidecar-playwright.Dockerfile')));
   });
@@ -258,24 +267,22 @@ test('catalog/kits/cloudflare/kit.json validates as a typed cli Kit with require
     },
   ]);
 
-  assert.equal(kit.addons?.length, 1);
-  const mcp = kit.addons[0];
-  assert.equal(mcp.kind, 'mcp');
-  assert.equal(mcp.name, 'cloudflare');
-  assert.deepEqual(mcp.agents, ['claude', 'codex']);
-  assert.equal(mcp.source.npm, '@cloudflare/mcp-server-cloudflare');
-  assert.match(mcp.source.version, EXACT_SEMVER, '@cloudflare/mcp-server-cloudflare version must be an exact pinned semver');
+  assert.equal(kit.addons, undefined, 'no MCP server: the only one does not install under ADR-0001');
 
   assert.ok(!existsSync(join(REPO, 'catalog/kits/cloudflare/feature')), 'catalog/kits/cloudflare/feature/ must be removed');
   const cfDockerfile = readFileSync(join(REPO, 'catalog/kits/cloudflare/Dockerfile'), 'utf8');
   assert.ok(cfDockerfile.includes(`ARG VERSION=${kit.version}`), 'catalog/kits/cloudflare/Dockerfile ARG VERSION must match kit.json');
-  assert.match(cfDockerfile, /--config\.node-linker=hoisted/);
+  assert.match(cfDockerfile, /pnpm install --frozen-lockfile --prod --config\.node-linker=hoisted/);
+  const read = (name) => readFileSync(join(REPO, 'catalog/kits/cloudflare', name), 'utf8');
+  assert.deepEqual(JSON.parse(read('package.json')).dependencies, { wrangler: kit.version });
+  assert.match(read('pnpm-lock.yaml'), new RegExp(`specifier: ${kit.version.replaceAll('.', '\\.')}$`, 'm'));
+  assert.match(read('pnpm-workspace.yaml'), /esbuild: false\n {2}workerd: false/);
   assert.match(cfDockerfile, /^FROM scratch$/m);
 });
 
-test('assembleProject with a fixture MCP Kit and catalog/kits/cloudflare tracks overlays, isolates secrets without widening allowDomains, wires mcp-gateway, and removes cleanly', () => {
+test('assembleProject with a fixture MCP Kit and catalog/kits/cloudflare (given a fixture MCP server) tracks overlays, isolates secrets without widening allowDomains, wires mcp-gateway, and removes cleanly', () => {
   const proj = mkdtempSync(join(tmpdir(), 'dev-setup-ref-kits-'));
-  const pinnedKits = addMcpFixtureKit(makePinnedKitsDir(REPO));
+  const pinnedKits = addCloudflareMcpFixture(addMcpFixtureKit(makePinnedKitsDir(REPO)));
   try {
     writeFileSync(
       join(proj, 'package.json'),
@@ -368,7 +375,6 @@ test('assembleProject with a fixture MCP Kit and catalog/kits/cloudflare tracks 
     const cfGw = gwValidated.servers.find((s) => s.name === 'cloudflare');
     assert.equal(fxGw?.source.npm, 'fixture-mcp-server');
     assert.deepEqual(fxGw?.env, ['FIXTURE_URL']);
-    assert.equal(cfGw?.source.npm, '@cloudflare/mcp-server-cloudflare');
     assert.deepEqual(cfGw?.env, ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_API_BASE_URL']);
 
     // addons.resolved.json carries both MCP servers for build-time rendering; zero ./generated/ directory
@@ -424,7 +430,7 @@ test('dev-container assemble CLI wires real playwright + cloudflare Kits end-to-
     assert.deepEqual(res.doc.sidecars, ['playwright']);
     assert.deepEqual(res.doc.injectRoutes, ['github', 'cloudflare']);
     assert.deepEqual(res.doc.kitImages.map((o) => o.name), ['claude', 'codex', 'playwright', 'cloudflare']);
-    assert.equal(res.doc.hasGateway, true); // the cloudflare MCP server
+    assert.equal(res.doc.hasGateway, false, 'neither Kit has a stdio MCP server');
   } finally {
     rmSync(proj, { recursive: true, force: true });
     rmSync(pinnedKits, { recursive: true, force: true });

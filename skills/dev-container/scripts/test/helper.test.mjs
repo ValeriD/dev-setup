@@ -8,8 +8,12 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rea
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { makePinnedKitsDir } from '../../../../tests/kit-fixtures.mjs';
+import { addCloudflareMcpFixture, makePinnedKitsDir } from '../../../../tests/kit-fixtures.mjs';
 import { fakeInfisicalRig } from '../../../../tests/provider-fixtures.mjs';
+import { useFakeNpx } from '../../../../tests/fake-npx.mjs';
+
+const fakeNpx = useFakeNpx();
+after(() => fakeNpx.remove());
 
 const SCRIPTS = dirname(dirname(fileURLToPath(import.meta.url)));
 const SKILL = dirname(SCRIPTS);
@@ -23,7 +27,7 @@ const GATEWAY_IMAGE = `ghcr.io/valerid/dev-setup/mcp-gateway@${DIGEST}`;
 const ASSEMBLE_IMGS = ['--egress-proxy-image', PROXY_IMAGE, '--addon-builder-image', BUILDER_IMAGE];
 const root = mkdtempSync(join(tmpdir(), 'dc-helper-test-'));
 const home = join(root, 'home');
-const pinnedKits = makePinnedKitsDir(REPO);
+const pinnedKits = addCloudflareMcpFixture(makePinnedKitsDir(REPO));
 
 before(() => mkdirSync(home));
 after(() => {
@@ -216,7 +220,7 @@ test('validate reports broken JSONC, unpinned images, placeholders and invalid m
     [{ '.devcontainer/devcontainer.json': '{ "image": "x@' + DIGEST + '" // ok\n', '.devcontainer/addons.json': good }, /CloseBraceExpected|EndOfFileExpected/],
     [{ '.devcontainer/devcontainer.json': '{ "image": "node:24" }', '.devcontainer/addons.json': good }, /digest-pinned/],
     [{ '.devcontainer/devcontainer.json': `{ "image": "${IMAGE}", "x": "\${templateOption:patEnvVar}" }`, '.devcontainer/addons.json': good }, /unrendered placeholder/],
-    [{ '.devcontainer/devcontainer.json': `{ "image": "${IMAGE}" }` }, /Extension Manifest\) is missing/],
+    [{ '.devcontainer/devcontainer.json': `{ "image": "${IMAGE}" }` }, /Add-on Manifest\) is missing/],
     [{ '.devcontainer/devcontainer.json': `{ "image": "${IMAGE}" }`, '.devcontainer/addons.json': '{"addons":[{"kind":"skill","agents":["claude"],"source":{"github":"a/b","path":"s","sha":"main"}}]}' }, /not a full 40-character commit SHA/],
   ];
   for (const [files, re] of cases) {
@@ -1097,7 +1101,11 @@ test('up resolves the image a first stdio MCP server needs through the verified 
   assert.equal(h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS]).code, 0);
   editManifest(p, { addons: [stdioMcp('search', ['FOO'])] });
   const { bin, xdg } = fakeInfisicalRig(join(root, `rig${n++}`), { config: null });
-  writeFileSync(join(bin, 'npx'), `#!/bin/sh\necho '{"outcome":"success","containerId":"x"}'\n`, { mode: 0o755 });
+  // The devcontainer call is answered here, the dependency lock by the file's fake behind it on PATH.
+  writeFileSync(join(bin, 'npx'), `#!/bin/sh
+case "$*" in *--lockfile-only*) PATH="${process.env.PATH}" exec npx "$@" ;; esac
+echo '{"outcome":"success","containerId":"x"}'
+`, { mode: 0o755 });
   const saved = { PATH: process.env.PATH, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME };
   const { run } = await import('../commands.mjs');
   const calls = [];

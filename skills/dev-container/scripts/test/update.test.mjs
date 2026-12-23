@@ -7,6 +7,11 @@ import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { run } from '../commands.mjs';
+import { addCloudflareMcpFixture } from '../../../../tests/kit-fixtures.mjs';
+import { useFakeNpx } from '../../../../tests/fake-npx.mjs';
+
+const fakeNpx = useFakeNpx();
+after(() => fakeNpx.remove());
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '../../../..');
 const root = mkdtempSync(join(tmpdir(), 'dc-update-'));
@@ -37,6 +42,7 @@ let n = 0;
 async function setup({ kits = 'cloudflare,playwright' } = {}) {
   const repo = join(root, `repo${n}`);
   for (const p of ['core/base/addons.json', 'core/images.json', 'catalog']) cpSync(join(REPO, p), join(repo, p), { recursive: true });
+  addCloudflareMcpFixture(join(repo, 'catalog/kits'));
   const project = join(root, `p${n++}`);
   mkdirSync(join(project, '.git'), { recursive: true });
   writeFileSync(join(project, '.git/config'), '[remote "origin"]\n\turl = https://github.com/acme/web.git\n');
@@ -204,6 +210,72 @@ test('update refuses a project whose inputs changed since the last assemble, or 
   assert.deepEqual(tree(s.project), before);
   rmSync(join(s.project, '.devcontainer/addons.lock.json'));
   assert.ok((await s.h(['update', s.project], registry('2'))).doc.problems.join().includes(`run "migrate ${s.project}"`));
+});
+
+test('update resolves the dependency locks again and names the indirect packages that changed', async () => {
+  const s = await setup();
+  fakeNpx.control({ depVersion: '2.0.0' });
+  try {
+    const { doc } = await s.h(['update', s.project], registry('1'));
+    assert.deepEqual(doc.changes.images, []);
+    assert.deepEqual(doc.changes.packages, {
+      added: ['dep-of-fixture-cloudflare-mcp@2.0.0', 'dep-of-playwright@2.0.0'],
+      removed: ['dep-of-fixture-cloudflare-mcp@1.0.0', 'dep-of-playwright@1.0.0'],
+    });
+    assert.ok(doc.files.includes('.devcontainer/sidecar-playwright.pnpm-lock.yaml') && doc.files.includes('.devcontainer/mcp-gateway.json'), doc.files.join());
+    assert.equal((await s.h(['update', s.project, '--apply', doc.id], registry('1'))).code, 0);
+    assert.match(readFileSync(join(s.project, '.devcontainer/sidecar-playwright.pnpm-lock.yaml'), 'utf8'), /dep-of-playwright@2\.0\.0/);
+  } finally {
+    fakeNpx.control({});
+  }
+});
+
+/** Edits the lockfile of a project as an earlier dev-setups could have written it. */
+async function refusedByTodaysRules(s, fn) {
+  edit(join(s.project, '.devcontainer/addons.lock.json'), fn);
+  const before = tree(s.project);
+  for (const args of [['validate', s.project], ['up', s.project], ['assemble', s.project]]) {
+    const r = await s.h(args, registry('2'));
+    assert.equal(r.code, 1, args[0]);
+    assert.ok(r.doc.problems.join('\n').includes(`run "update ${s.project}"`), `${args[0]}: ${r.doc.problems.join('\n')}`);
+  }
+  assert.deepEqual(tree(s.project), before);
+  return before;
+}
+
+test('a locked definition that today\'s rules refuse stops up and validate, which name update; update replaces it', async () => {
+  const s = await setup();
+  const before = await refusedByTodaysRules(s, (lock) => { lock.kits.claude.retiredField = true; });
+  const { doc, code } = await s.h(['update', s.project], registry('2'));
+  assert.equal(code, 0, JSON.stringify(doc));
+  assert.deepEqual(tree(s.project), before);
+  assert.deepEqual(doc.changes.definitions, [{ name: 'Kit claude', fields: ['retiredField'] }]);
+  assert.deepEqual(doc.changes.egress, { added: [], removed: [] }, 'it still renders, so everything is compared');
+  assert.equal((await s.h(['update', s.project, '--apply', doc.id], registry('2'))).code, 0);
+  assert.equal((await s.h(['validate', s.project])).code, 0);
+});
+
+test('when the old definitions no longer render, update previews images and definitions and says what it could not compare', async () => {
+  const s = await setup();
+  await refusedByTodaysRules(s, (lock) => { lock.base = { addons: 'gone' }; });
+  const { doc, code } = await s.h(['update', s.project], registry('2'));
+  assert.equal(code, 0, JSON.stringify(doc));
+  assert.deepEqual(Object.keys(doc.changes), ['images', 'packages', 'definitions']);
+  assert.ok(doc.changes.images.length && doc.changes.definitions.some((d) => d.name === 'Base'));
+  assert.match(doc.warnings.join(), /egress, Secrets, sidecars and add-ons could not be compared/);
+  assert.equal((await s.h(['update', s.project, '--apply', doc.id], registry('2'))).code, 0);
+  assert.equal((await s.h(['validate', s.project])).code, 0);
+});
+
+test('an outdated lockfile with changed inputs says to undo the change first; its structure and pins stay checked', async () => {
+  const s = await setup({ kits: 'claude' });
+  const lockFile = join(s.project, '.devcontainer/addons.lock.json');
+  edit(lockFile, (lock) => { lock.kits.claude.retiredField = true; });
+  edit(join(s.project, '.devcontainer/addons.json'), (m) => { m.egress = ['mine.example']; });
+  assert.match((await s.h(['update', s.project], registry('2'))).doc.problems.join(), /undo that change, run "update /);
+  edit(lockFile, (lock) => { lock.images.toolchain = `${NODE}:latest`; });
+  const r = await s.h(['update', s.project], registry('2'));
+  assert.match(r.doc.problems.join(), /images\.toolchain must be digest-pinned/);
 });
 
 test('update.md describes the preview and no "image" key in devcontainer.json', () => {
