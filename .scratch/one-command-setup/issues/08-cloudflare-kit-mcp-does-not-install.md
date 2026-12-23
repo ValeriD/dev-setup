@@ -1,6 +1,6 @@
 # 08: The cloudflare Kit's MCP server does not install
 
-**Status:** needs-triage
+**Status:** resolved
 
 ## Problem
 
@@ -13,5 +13,9 @@
 
 ## Acceptance criteria
 
-- [ ] In a project with the `cloudflare` Kit no service exits, and `wrangler` runs in `dev`.
-- [ ] The `todo` test in `tests/one-command-smoke.test.mjs` is replaced by one that passes.
+- [x] In a project with the `cloudflare` Kit no service exits, and `wrangler` runs in `dev`.
+- [x] The `todo` test in `tests/one-command-smoke.test.mjs` is replaced by one that passes.
+
+## Comments
+
+Decided: the MCP server is removed from the Kit; `wrangler` and its proxied token stay. The Kit Image now installs `wrangler` from a committed `pnpm-lock.yaml` (ticket 09). The `todo` test is replaced by two: no service exits with the `cloudflare` Kit added, and a stdio MCP server from npm is served by the MCP Gateway. `wrangler` in `dev` is asserted by the Kit-added test.
