@@ -2,9 +2,9 @@
   "$schema": "../kit.schema.json",
   "name": "claude",
   "type": "agent",
-  "version": "2.1.310",
+  "version": "2.1.357",
   "description": "Claude Code CLI, claude-yolo wrapper, managed policy, login volume, and Anthropic egress domains",
-  "image": "ghcr.io/valerid/dev-setup/kits/claude:2.1.310",
+  "image": "ghcr.io/valerid/dev-setup/kits/claude:2.1.357",
   "loginVolume": {
     "name": "claude-login",
     "target": ".claude"

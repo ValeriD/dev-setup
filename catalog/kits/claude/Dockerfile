@@ -3,7 +3,7 @@
 # requiring zero Node.js runtime in the target Toolchain.
 FROM node:24-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205 AS build
 
-ARG VERSION=2.1.310
+ARG VERSION=2.1.357
 
 # Install scripts stay disabled globally; Claude Code's install.cjs only copies
 # the platform-matched standalone binary into place, so run it explicitly.
