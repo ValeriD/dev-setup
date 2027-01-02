@@ -46,7 +46,10 @@ export function devcontainer(args, { project, ...opts } = {}) {
   const resolved = providerFor(project);
   if (resolved.error) return { blocked: { error: resolved.error, hint: resolved.hint } };
   const argv = resolved.provider.wrap(resolved.binding, ['npx', '-y', DEVCONTAINER_CLI, ...args]);
-  const r = spawnArgv(argv, { encoding: 'utf8', maxBuffer: 64 << 20, cwd: HOST_TOOL_CWD, ...opts });
+  // Buildx >= 0.37.2 enforces fs.read entitlements in bake, rejecting @devcontainers/cli's
+  // generated /tmp/.../Dockerfile-with-features (docker/compose#14285, vscode-remote-release#11896).
+  const env = { ...(opts.env ?? process.env), COMPOSE_BAKE: 'false' };
+  const r = spawnArgv(argv, { encoding: 'utf8', maxBuffer: 64 << 20, cwd: HOST_TOOL_CWD, ...opts, env });
   return { code: r.status, out: r.stdout ?? '', err: r.stderr ?? '' };
 }
 
