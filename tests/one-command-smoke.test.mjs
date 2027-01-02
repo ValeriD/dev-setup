@@ -67,6 +67,7 @@ const writeJson = (file, value) => writeFileSync(file, `${JSON.stringify(value, 
 
 let root;
 let home;
+let cliTmp;
 let checkout;
 let projectDir;
 let helper;
@@ -81,6 +82,7 @@ function hostEnv() {
     PATH: process.env.PATH,
     ...(process.env.DOCKER_HOST ? { DOCKER_HOST: process.env.DOCKER_HOST } : {}),
     HOME: home,
+    TMPDIR: cliTmp,
     XDG_CONFIG_HOME: join(home, '.config'),
     CLAUDE_CONFIG_DIR: '',
     // Only a download cache for `npx` (the devcontainer CLI).
@@ -210,8 +212,10 @@ let registryImageWasPresent = true;
 before(async () => {
   root = mkdtempSync(join(tmpdir(), 'dev-setup-onecmd-'));
   home = join(root, 'home');
+  cliTmp = join(root, 'tmp');
   checkout = join(root, 'checkout');
   projectDir = join(root, `${RUN_ID}-project`);
+  mkdirSync(cliTmp);
   mkdirSync(projectDir);
   chmodSync(root, 0o755);
   chmodSync(projectDir, 0o777); // CI runner is UID 1001 while container `node` is UID 1000

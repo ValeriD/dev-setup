@@ -39,6 +39,7 @@ const SIDECARS = SECOND_SERVER ? ['playwright', 'playwright-project'] : ['playwr
 const PAGE_TITLE = 'served-on-dev-localhost';
 
 let projectDir;
+let cliTmp;
 let composeFile;
 let overrideFile;
 let devId;
@@ -64,12 +65,13 @@ const containerId = (service) => containerIds(PROJECT_NAME, service)[0];
 /** `H up`, then wait for the sidecars and start the page the browser opens, on dev's loopback only. */
 async function hostUp(flags = []) {
   const saved = { ...process.env };
-  Object.assign(process.env, HOST_ENV);
+  const env = { ...HOST_ENV, TMPDIR: cliTmp };
+  Object.assign(process.env, env);
   let res;
   try {
     res = await runSkill(['up', projectDir, ...flags], { repo: REPO });
   } finally {
-    for (const key of Object.keys(HOST_ENV)) {
+    for (const key of Object.keys(env)) {
       if (key in saved) process.env[key] = saved[key];
       else delete process.env[key];
     }
@@ -274,6 +276,9 @@ srv.listen(8443, '0.0.0.0', () => console.log('mock-cf ready'));
   dcJson.dockerComposeFile = ['docker-compose.yml', 'docker-compose.smoke.yml'];
   writeFileSync(dcJsonPath, `${JSON.stringify(dcJson, null, 2)}\n`);
 
+  // Isolate @devcontainers/cli's temp directory so parallel smoke suites do not race
+  // on /tmp/devcontainercli-$USER/updateUID.Dockerfile-<version>.
+  cliTmp = mkdtempSync(join(tmpdir(), 'dev-setup-refkits-cli-'));
   await hostUp();
 });
 
@@ -287,6 +292,9 @@ after(() => {
   if (leftovers.length > 0) sh('docker', ['rmi', ...new Set(leftovers)]);
   if (projectDir) {
     rmSync(projectDir, { recursive: true, force: true });
+  }
+  if (cliTmp) {
+    rmSync(cliTmp, { recursive: true, force: true });
   }
 });
 
