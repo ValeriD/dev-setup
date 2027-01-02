@@ -1,12 +1,12 @@
-// Reading and checking Extension Manifests and Presets, shared by the helper's
-// subcommands. Read-only: nothing here writes a file.
+// Reading and checking Add-on Manifests, shared by the helper's subcommands. Read-only: nothing here writes a file.
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse as parseJsonc, printParseErrorCode } from 'jsonc-parser';
-import { describeEntry, ManifestError, mergeLayers, schema, secretDeclarers, validateManifest } from './addons/index.mjs';
+import { describeEntry, ManifestError, mergeLayers, secretDeclarers, validateManifest } from './addons/index.mjs';
+import { unquote, yamlList, yamlMap, yamlNodes, yamlValue } from './yaml-lines.mjs';
 
-/** Strict JSON (Extension Manifests and Presets are plain JSON): { value } or { error }. */
+/** Strict JSON (Add-on Manifests and Presets are plain JSON): { value } or { error }. */
 export function readJson(file) {
   try {
     return { value: JSON.parse(readFileSync(file, 'utf8')) };
@@ -24,6 +24,8 @@ export function readJsonc(file) {
 
 /** Default host env var carrying the repo-scoped GitHub PAT (injected by egress-proxy, never dev). */
 export const PAT_ENV = 'DEV_SETUP_GITHUB_PAT';
+/** Default host env var carrying the read-only PAT for private Agent Add-ons (image build only). */
+export const ADDONS_PAT_ENV = 'DEV_SETUP_ADDONS_GITHUB_PAT';
 
 /** A remoteEnv `${localEnv:NAME}` with no default: a default would be a value committed to the repository. */
 export const LOCAL_ENV_REF = /^\$\{localEnv:([A-Za-z_][A-Za-z0-9_]*)\}$/;
@@ -33,40 +35,10 @@ const LAYER = 'layer';
 /** Who needs a domain in a layer's top-level `egress`: the layer itself. */
 export const TOP_LEVEL_EGRESS = 'top-level egress';
 
-/** Extract `services.<service>.image` from a docker-compose YAML file without adding a YAML dependency. */
-export function readComposeServiceImage(file, service) {
-  if (!existsSync(file)) return undefined;
-  const lines = readFileSync(file, 'utf8').split(/\r?\n/);
-  let inServices = false;
-  let inTarget = false;
-  let serviceIndent = -1;
-  for (const raw of lines) {
-    const line = raw.replace(/\s+#.*$/, '');
-    if (!line.trim()) continue;
-    const indent = line.match(/^(\s*)/)[1].length;
-    if (indent === 0) {
-      inServices = /^services:\s*$/.test(line);
-      inTarget = false;
-      continue;
-    }
-    if (!inServices) continue;
-    if (!inTarget) {
-      const m = line.match(/^(\s+)([A-Za-z0-9_.-]+):\s*$/);
-      if (m && m[2] === service) {
-        inTarget = true;
-        serviceIndent = m[1].length;
-      }
-      continue;
-    }
-    if (indent <= serviceIndent) {
-      inTarget = false;
-      continue;
-    }
-    const img = line.match(/^\s+image:\s*['"]?(\S+?)['"]?\s*$/);
-    if (img) return img[1];
-  }
-  return undefined;
-}
+const composeNodes = (file) => (existsSync(file) ? yamlNodes(readFileSync(file, 'utf8')) : []);
+
+/** `services.<service>.image` of a compose file, or undefined. */
+export const readComposeServiceImage = (file, service) => yamlValue(composeNodes(file), 'services', service, 'image') || undefined;
 
 /** Return the compose file paths declared in devcontainer.json (`dockerComposeFile`). */
 export function composeFiles(dcValue) {
@@ -104,62 +76,17 @@ export function resolveDevcontainerImage(project, dcValue) {
 /** A compose env substitution `${VAR}` or `${VAR:-}` with no literal default value. */
 export const COMPOSE_ENV_REF = /^\$\{([A-Za-z_][A-Za-z0-9_]*)(?::?-)?\}$/;
 
-/** Extract `services.<service>.environment` key/value pairs from a docker-compose YAML file. */
+/** `services.<service>.environment` of a compose file as { NAME: value }, written as a mapping or a list; null when empty. */
 export function readComposeServiceEnv(file, service) {
-  if (!existsSync(file)) return null;
-  const lines = readFileSync(file, 'utf8').split(/\r?\n/);
-  let inServices = false;
-  let inTarget = false;
-  let serviceIndent = -1;
-  let inEnv = false;
-  let envIndent = -1;
-  const env = {};
-  for (const raw of lines) {
-    const line = raw.replace(/\s+#.*$/, '');
-    if (!line.trim()) continue;
-    const indent = line.match(/^(\s*)/)[1].length;
-    if (indent === 0) {
-      inServices = /^services:\s*$/.test(line);
-      inTarget = false;
-      inEnv = false;
-      continue;
-    }
-    if (!inServices) continue;
-    if (!inTarget) {
-      const m = line.match(/^(\s+)([A-Za-z0-9_.-]+):\s*$/);
-      if (m && m[2] === service) {
-        inTarget = true;
-        serviceIndent = m[1].length;
-      }
-      continue;
-    }
-    if (indent <= serviceIndent) {
-      inTarget = false;
-      inEnv = false;
-      continue;
-    }
-    if (!inEnv) {
-      const m = line.match(/^(\s+)environment:\s*$/);
-      if (m) {
-        inEnv = true;
-        envIndent = m[1].length;
-      }
-      continue;
-    }
-    if (indent <= envIndent) {
-      inEnv = false;
-      continue;
-    }
-    const listItem = line.match(/^\s+-\s+([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
-    if (listItem) {
-      env[listItem[1]] = listItem[2].trim().replace(/^['"]|['"]$/g, '');
-      continue;
-    }
-    const kv = line.match(/^\s+([A-Za-z_][A-Za-z0-9_]*):\s*(.*?)\s*$/);
-    if (kv) {
-      env[kv[1]] = kv[2].replace(/^['"]|['"]$/g, '');
-    }
-  }
+  const nodes = composeNodes(file);
+  const at = ['services', service, 'environment'];
+  const env = {
+    ...yamlMap(nodes, ...at),
+    ...Object.fromEntries(yamlList(nodes, ...at).flatMap((item) => {
+      const pair = item.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
+      return pair ? [[pair[1], unquote(pair[2])]] : [];
+    })),
+  };
   return Object.keys(env).length ? env : null;
 }
 
@@ -195,6 +122,51 @@ export function composeEnvPassed(project, service) {
   });
 }
 
+/** The host variable the project's compose files give the image build as the `git_pat` secret, or null. */
+export function composeBuildPatEnv(project) {
+  const dcFile = join(project, '.devcontainer/devcontainer.json');
+  if (!existsSync(dcFile)) return null;
+  const { value, errors } = readJsonc(dcFile);
+  if (errors.length) return null;
+  return composeFiles(value).map((rel) => yamlValue(composeNodes(join(project, '.devcontainer', rel)), 'secrets', 'git_pat', 'environment'))
+    .reduce((found, name) => name || found, null);
+}
+
+/**
+ * The compose label of a sidecar with a hash of the config file it mounts. Compose recreates a
+ * service only when its definition changes, and a running container keeps the file it started with.
+ */
+export const CONFIG_HASH_LABEL = 'dev-setups.config';
+
+/** The compose label of the `dev` service with a hash of what its container was created from. */
+export const CREATED_FROM_LABEL = 'dev-setups.created-from';
+
+export const sha256 = (text) => `sha256:${createHash('sha256').update(text).digest('hex')}`;
+
+/** The hash the project's compose file gives a new `dev` container as that label, or null. */
+export function composeCreatedFrom(project) {
+  const file = join(project, '.devcontainer/docker-compose.yml');
+  if (!existsSync(file)) return null;
+  return readFileSync(file, 'utf8').match(/^ *dev-setups\.created-from: ["']?(sha256:[0-9a-f]{64})/m)?.[1] ?? null;
+}
+
+/** The generated files a `dev` container is created from; `devcontainer.json` `remoteEnv` is compared on its own. */
+const CREATED_FROM_FILE = /^\.devcontainer\/(docker-compose\.yml|Dockerfile|addons\.resolved\.json|sidecar-[a-z0-9_-]+\.(Dockerfile|pnpm-lock\.yaml))$/;
+
+/**
+ * Hash of the manifest and of the generated files a `dev` container is created from. The compose
+ * file counts without the label that carries this hash.
+ * @param {object} manifest parsed `addons.json`; its formatting does not count
+ * @param {Record<string, string|null>} files project-relative path -> text
+ */
+export function createdFromHash(manifest, files) {
+  const label = new RegExp(`^ *${CREATED_FROM_LABEL.replace('.', '\\.')}: .*\n`, 'm');
+  const from = Object.fromEntries(Object.entries(files)
+    .filter(([file, text]) => text !== null && CREATED_FROM_FILE.test(file))
+    .map(([file, text]) => [file, text.replace(label, '')]));
+  return sha256(canon({ manifest, files: from }));
+}
+
 /** The compose label the `dev` service carries: a hash of the env expressions it and `egress-proxy` were created from. */
 export const ENV_EXPRESSIONS_LABEL = 'dev-setups.env-expressions';
 
@@ -228,6 +200,20 @@ export function localEnvName(remoteEnv, name) {
   return ref ? ref[1] : null;
 }
 
+/**
+ * Where a declared Secret comes from in the project's files: its `remoteEnv` line, else the
+ * compose service that already provides it. Names only, never a value.
+ * @returns {{hostEnv: string|null, via?: 'egress-proxy'|'dev'}} `via` is the compose service, absent for
+ *   `remoteEnv`; `hostEnv` null with a `via` is a fixed, non-secret value; null alone means nothing provides it
+ */
+export function secretSource(project, remoteEnv, name) {
+  if (remoteEnv && Object.hasOwn(remoteEnv, name)) return { hostEnv: localEnvName(remoteEnv, name) };
+  for (const via of ['egress-proxy', 'dev']) {
+    if (Object.hasOwn(composeServiceEnv(project, via), name)) return { hostEnv: composeEnvName(project, via, name), via };
+  }
+  return { hostEnv: null };
+}
+
 /** Schema, Pinned Ref and kind x Agent rules, plus the installer's per-layer rules (unique skill names). */
 export function manifestProblems(manifest) {
   const problems = validateManifest(manifest);
@@ -241,55 +227,22 @@ export function manifestProblems(manifest) {
   return [];
 }
 
-/** A project's valid Extension Manifest: { file, manifest } or { error, problems? }. */
+/** A project's valid Add-on Manifest: { file, manifest } or { error, problems? }. */
 export function readProjectManifest(project) {
   const file = join(project, '.devcontainer/addons.json');
-  if (!existsSync(file)) return { error: `${file} (Extension Manifest) is missing` };
+  if (!existsSync(file)) return { error: `${file} (Add-on Manifest) is missing` };
   const { value: manifest, error } = readJson(file);
   if (error) return { error: `${file}: ${error}` };
   const problems = manifestProblems(manifest);
-  if (problems.length) return { error: 'the Extension Manifest is invalid; fix it first', problems };
+  if (problems.length) return { error: 'the Add-on Manifest is invalid; fix it first', problems };
   return { file, manifest };
 }
 
-/** { presetName: number of entries tagged with it } */
-export function countTags(entries) {
+/** { presetName: number of `addons` and `kits` entries tagged with it } */
+export function countTags({ addons, kits = [] }) {
   const tags = {};
-  for (const e of entries) if (e.preset) tags[e.preset] = (tags[e.preset] ?? 0) + 1;
+  for (const e of [...addons, ...kits]) if (e.preset) tags[e.preset] = (tags[e.preset] ?? 0) + 1;
   return tags;
-}
-
-const PRESET_NAME = new RegExp(schema.definitions.presetName.pattern);
-
-/** Every catalog/presets/*.json, parsed and checked. A Preset with problems carries no `addons`. */
-export function listPresets(repo) {
-  const root = join(repo, 'catalog/presets');
-  return readdirSync(root)
-    .filter((f) => f.endsWith('.json'))
-    .sort()
-    .map((f) => {
-      const name = f.slice(0, -'.json'.length);
-      const file = join(root, f);
-      const problems = [];
-      if (!PRESET_NAME.test(name)) problems.push(`file name: "${name}" is not a Preset name (${PRESET_NAME.source})`);
-      const { value: preset, error } = readJson(file);
-      if (error) problems.push(error);
-      else {
-        problems.push(...manifestProblems(preset));
-        if (typeof preset?.description !== 'string' || !preset.description.trim()) problems.push('"description" is required: one line saying what the Preset is for');
-        // Top-level egress has no owner, so resync and Preset removal could not tell which
-        // domains the Preset brought in. A Preset carries egress on its entries only.
-        if (preset && typeof preset === 'object' && 'egress' in preset) problems.push('a Preset has no top-level "egress": put each domain on the entry that needs it (its own "egress")');
-        // Container-wide secrets are the project's own: a Preset's secrets are on its MCP entries.
-        if (preset && typeof preset === 'object' && 'secrets' in preset) problems.push('a Preset has no top-level "secrets": a secret an MCP server needs goes on that entry ("env" or "bearerTokenEnv"); a container-wide one is the project\'s own');
-        (Array.isArray(preset?.addons) ? preset.addons : []).forEach((e, i) => {
-          if (e && typeof e === 'object' && 'preset' in e) problems.push(`${describeEntry(e, i)}: a Preset's own entries carry no "preset" tag; the tag is added when they are copied into a project`);
-        });
-      }
-      const doc = { name, file, description: typeof preset?.description === 'string' ? preset.description : null, problems };
-      if (!problems.length) doc.addons = preset.addons;
-      return doc;
-    });
 }
 
 /**
@@ -306,7 +259,7 @@ export function egressNeededBy(entries) {
 }
 
 /**
- * Who declares each Named Secret of a manifest: its MCP entries (stdio `env`, remote
+ * Who declares each Secret of a manifest: its MCP entries (stdio `env`, remote
  * `bearerTokenEnv`) and its top-level `secrets` ("container-wide"). A name may have both.
  * @returns {Map<string, string[]>} name -> declarers, in first-seen order
  */
@@ -346,26 +299,28 @@ export function egressCoverage(declarations) {
 }
 
 /**
- * Every Named Secret of the given layers, one row per layer that declares it.
+ * Every Secret of the given layers, one row per layer that declares it.
  * @returns {{name: string, layer: string, neededBy: string[]}[]}
  */
 export const secretDeclarations = (layers) =>
   layers.flatMap(({ layer, manifest }) => [...secretsNeededBy({ addons: [], ...manifest })].map(([name, neededBy]) => ({ name, layer, neededBy })));
 
 /**
- * The Named Secrets that go with removing the entries at `indexes`: each removed MCP entry's
+ * The Secrets that go with removing the entries at `indexes`: each removed MCP entry's
  * names, once, with what still declares each in the project manifest (a staying MCP entry, or
- * "container-wide" for the top-level `secrets`), then each Base or Variant layer in `imageLayers`
- * that declares it too, as "<layer>: <declarer>". Pure.
+ * "container-wide" for the top-level `secrets`), then each Base or Toolchain layer in `imageLayers`
+ * that declares it too, as "<layer>: <declarer>". `alsoGoing`: names that go for another
+ * reason (a removed Kit's). Pure.
  * @param {{layer: string, manifest: object}[]} [imageLayers]
+ * @param {string[]} [alsoGoing]
  * @returns {{name: string, stillDeclaredBy: string[]}[]}
  */
-export function secretsGoing(manifest, indexes, imageLayers = []) {
+export function secretsGoing(manifest, indexes, imageLayers = [], alsoGoing = []) {
   const fromLayers = secretDeclarations(imageLayers);
   const removed = new Set(indexes);
   const staying = secretsNeededBy({ ...manifest, addons: manifest.addons.map((e, i) => (removed.has(i) ? { kind: 'removed' } : e)) });
   const going = secretsNeededBy({ addons: manifest.addons.map((e, i) => (removed.has(i) ? e : { kind: 'staying' })) });
-  return [...going.keys()].map((name) => ({
+  return [...new Set([...going.keys(), ...alsoGoing])].map((name) => ({
     name,
     stillDeclaredBy: [...(staying.get(name) ?? []), ...fromLayers.filter((d) => d.name === name).flatMap((d) => d.neededBy.map((by) => `${d.layer}: ${by}`))],
   }));
@@ -378,7 +333,7 @@ export function canon(v) {
   return JSON.stringify(v);
 }
 
-/** Canonical identity of an extension across Pinned Refs (same extension at any SHA/version). */
+/** Canonical identity of an add-on across Pinned Refs (same add-on at any SHA/version). */
 export function extensionIdentity(e) {
   const { sha, version, ...where } = e?.source ?? {};
   return canon([e?.kind ?? null, where, e?.url ?? null]);
@@ -386,19 +341,20 @@ export function extensionIdentity(e) {
 
 /**
  * The egress that goes with removing the entries at `indexes`: each removed entry's own
- * domains, once, with what keeps each allowed in the project layer (a staying entry's egress
- * or the top-level egress, the project's own needs, which removal never touches). Pure:
- * or the top-level egress, the project's own needs, which removal never touches), then each
- * declaration in the Base or Variant `imageLayers` that allows it, as "<layer>: <needer>". Pure.
- * @param {{layer: string, manifest: object}[]} [imageLayers]
+ * domains, then those of the `goingLayers` (removed Kits), once, with what keeps each allowed
+ * in the project layer (a staying entry's egress or the top-level egress, the project's own
+ * needs, which removal never touches), then each declaration in the `otherLayers` (Base,
+ * Toolchain, staying Kits) that allows it, as "<layer>: <needer>". Pure.
+ * @param {{layer: string, manifest: object}[]} [otherLayers]
+ * @param {{layer: string, manifest: object}[]} [goingLayers]
  * @returns {{domain: string, stillAllowedBy: string[]}[]}
  */
-export function egressGoing(manifest, indexes, imageLayers = []) {
-  const fromLayers = egressDeclarations(imageLayers);
+export function egressGoing(manifest, indexes, otherLayers = [], goingLayers = []) {
+  const fromLayers = egressDeclarations(otherLayers);
   const removed = new Set(indexes);
   const staying = egressNeededBy(manifest.addons.flatMap((entry, index) => (removed.has(index) ? [] : [{ entry, index }])));
   const topLevel = manifest.egress ?? [];
-  const own = [...new Set([...removed].flatMap((i) => manifest.addons[i].egress ?? []))];
+  const own = [...new Set([...[...removed].flatMap((i) => manifest.addons[i].egress ?? []), ...egressDeclarations(goingLayers).map((d) => d.domain)])];
   return own.map((domain) => ({
     domain,
     stillAllowedBy: [

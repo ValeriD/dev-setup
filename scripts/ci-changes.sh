@@ -200,7 +200,16 @@ else
           build_targets=$(add_unique "kit/${k}" "$build_targets")
           publish_targets=$(add_unique "kit/${k}" "$publish_targets")
           changed_kits=$(add_unique "$k" "$changed_kits")
+          # The smoke tests assemble and boot every Kit; its docs change nothing they run.
+          case "$f" in
+            *.md) ;;
+            *) run_smoke=true ;;
+          esac
         fi
+        ;;
+      catalog/presets/frontend-development.json)
+        # The one Preset a smoke test (one-command-smoke) adopts and boots.
+        run_smoke=true
         ;;
       core/addon-builder/*|skills/dev-container/scripts/addons/*|skills/dev-container/scripts/package.json|skills/dev-container/scripts/pnpm-lock.yaml|skills/dev-container/scripts/pnpm-workspace.yaml)
         if [ "$has_addon_builder" = true ]; then

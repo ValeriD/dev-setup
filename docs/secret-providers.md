@@ -36,7 +36,7 @@ Infisical Cloud needs nothing more. For a self-hosted instance, give its `https:
 Create two kinds of project in Infisical. Use an environment named `dev` in each (the default; any other name works if you bind it).
 
 - **`dev-shared`**: holds what every project needs, such as `GIT_AUTHOR_NAME` and `GIT_AUTHOR_EMAIL`, and any future shared Secret. Import it into each project's `dev` environment through Infisical's Secret Imports, so you set a shared value once.
-- **One project per Consuming Project**: holds that project's own Secrets. Their names come from its Kits (for example `CLOUDFLARE_API_TOKEN`, or a token for an MCP server). The GitHub PAT (`DEV_SETUP_GITHUB_PAT`, or the host name you gave `--pat-env-var`) goes here too, but `status` reports it under `env.pat`, not `env.missing`: only `git push` needs it.
+- **One project per Consuming Project**: holds that project's own Secrets. Their names come from its Kits (for example `CLOUDFLARE_API_TOKEN`, or a token for an MCP server). The [GitHub tokens](#github-tokens) go here too, or the add-ons one in `dev-shared`.
 
 Add the **names** and values in Infisical's own interface. Names only ever pass through `H` and the agent.
 
@@ -46,7 +46,16 @@ To see which names a project needs and which are missing, run `/dev-container` s
 H status <dir> --skip-image-check
 ```
 
-Read `env.missing`: the Secret (including Kit Secrets, the names only `egress-proxy` receives) and git identity names that neither the host nor Infisical sets. A missing name is a warning. The container still starts, and the variable is empty inside it.
+Read `env.missing`: the Secret (including Kit Secrets, the names only `egress-proxy` receives) and git identity names that neither the host nor Infisical sets. A missing name is a warning: the container still starts, and the variable is empty inside it. The exception is the add-ons token, without which `H up` stops.
+
+### GitHub tokens
+
+| Name | For | Minimum scope | Reaches |
+|---|---|---|---|
+| `DEV_SETUP_GITHUB_PAT` (or `patEnvVar`) | `git pull` and `git push` in the container | a fine-grained token for that one repository: Contents read and write, or read-only without pushing | the Egress Proxy only |
+| `DEV_SETUP_ADDONS_GITHUB_PAT` (or `addonsPatEnvVar`) | fetching private skills, plugins and hooks | a fine-grained token for the private add-on repositories only: Contents read-only | the image build only |
+
+Neither stands in for the other. `status` reports the first under `env.pat`; unset, only `git push` fails. It reports the second under `env.addonsPat` when the project has private add-ons, and `H up` stops until it is set.
 
 ## 3. Bind a project
 

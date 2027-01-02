@@ -1,5 +1,5 @@
 // Validation, Pinned Ref, kind x Agent, layer merge, skill rendering, and
-// Named Secrets unit tests against local bare-git fixtures. No network, no Docker.
+// Secrets unit tests against local bare-git fixtures. No network, no Docker.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -259,7 +259,7 @@ test('the library entry point exports the core functions and schema', () => {
   assert.equal(s.$id, lib.schema.$id);
 });
 
-// ---------- Container-wide Named Secrets ----------
+// ---------- Container-wide Secrets ----------
 
 const remote = (name, token) => ({ kind: 'mcp-remote', agents: ['claude', 'codex'], name, url: `https://${name}.example.com/mcp`, egress: [`${name}.example.com`], bearerTokenEnv: token });
 
@@ -287,4 +287,44 @@ test('a top-level secret must be an env var name, once', () => {
   const dup = render({ addons: [], secrets: ['A', 'A'] });
   assert.equal(dup.ok, false);
   assert.match(dup.err, /must NOT have duplicate items/);
+});
+
+test('the project choices (toolchain, kits[], githubRepo, patEnvVar, hostEnv) are checked, and string kits stay valid', () => {
+  const ok = [
+    { toolchain: 'node', kits: ['claude', 'cloudflare'], addons: [] },
+    {
+      toolchain: 'node',
+      kits: ['playwright', { name: 'playwright', preset: 'frontend-development', params: { version: '1.63.0' } }, { name: 'cloudflare' }],
+      githubRepo: 'owner/name',
+      patEnvVar: 'MY_REPO_PAT',
+      addonsPatEnvVar: 'MY_ADDONS_PAT',
+      hostEnv: { API_TOKEN: 'MY_HOST_API_TOKEN' },
+      addons: [],
+    },
+  ];
+  for (const m of ok) assert.deepEqual(lib.validateManifest(m), []);
+
+  const bad = [
+    [{ kits: [{ name: 'a', version: '1' }] }, /kits/],
+    [{ kits: [{ params: {} }] }, /kits/],
+    [{ kits: ['a', { name: 'a' }] }, /kit "a" is already listed without a preset tag/],
+    [{ kits: [{ name: 'a', preset: 'p' }, { name: 'a', preset: 'p', params: { v: '1' } }] }, /already listed for preset "p"/],
+    [{ kits: [{ name: 'a', params: { token: 'ghp_0123456789abcdefghijABCDEFGHIJ0123' } }] }, /kits/],
+    [{ kits: [{ name: 'a', params: { v: 1 } }] }, /kits/],
+    [{ githubRepo: 'https://user:ghp_0123456789@github.com/a/b' }, /githubRepo/],
+    [{ githubRepo: 'owner/ghp_0123456789abcdefghij' }, /githubRepo/],
+    [{ patEnvVar: 'ghp_0123456789abcdefghij' }, /patEnvVar/],
+    [{ patEnvVar: 'AKIAIOSFODNN7EXAMPLE' }, /patEnvVar/],
+    [{ addonsPatEnvVar: 'ghp_0123456789abcdefghij' }, /addonsPatEnvVar/],
+    [{ addonsPatEnvVar: 'AKIAIOSFODNN7EXAMPLE' }, /addonsPatEnvVar/],
+    [{ hostEnv: { API_TOKEN: 'sk-ant-api03-abcdef' } }, /hostEnv/],
+    [{ hostEnv: { API_TOKEN: '${localEnv:X}' } }, /hostEnv/],
+    [{ hostEnv: { 'not a name': 'X' } }, /hostEnv/],
+    [{ gatewayUrl: 'http://x' }, /gatewayUrl/],
+  ];
+  for (const [fields, re] of bad) {
+    const problems = lib.validateManifest({ addons: [], ...fields });
+    assert.match(problems.join('\n'), re, JSON.stringify(fields));
+    assert.doesNotMatch(problems.join('\n'), /ghp_0123|sk-ant|AKIAIOSF/, 'a problem never repeats the value');
+  }
 });

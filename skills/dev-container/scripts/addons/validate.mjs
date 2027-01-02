@@ -108,6 +108,15 @@ export function validateManifest(manifest) {
     }
   });
 
+  const listed = new Set();
+  (Array.isArray(manifest.kits) ? manifest.kits : []).forEach((kit, i) => {
+    const { name, preset } = typeof kit === 'string' ? { name: kit } : kit ?? {};
+    if (typeof name !== 'string') return;
+    const id = `${name}\n${preset ?? ''}`;
+    if (listed.has(id)) problems.push(`kits[${i}]: kit "${name}" is already listed ${preset ? `for preset "${preset}"` : 'without a preset tag'}`);
+    listed.add(id);
+  });
+
   if (!validateShape(manifest)) {
     for (const e of validateShape.errors) {
       const m = e.instancePath.match(/^\/addons\/(\d+)(\/.*)?$/);

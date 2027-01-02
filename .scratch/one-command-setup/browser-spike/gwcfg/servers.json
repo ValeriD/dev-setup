@@ -1,0 +1,43 @@
+{
+  "servers": [
+    {
+      "name": "mcp-0-0-28",
+      "source": {
+        "npm": "@playwright/mcp",
+        "version": "0.0.28"
+      },
+      "env": [
+        "PW_TEST_CONNECT_WS_ENDPOINT",
+        "PLAYWRIGHT_MCP_CONFIG",
+        "PLAYWRIGHT_MCP_CDP_ENDPOINT",
+        "DEBUG"
+      ]
+    },
+    {
+      "name": "mcp-0-0-80",
+      "source": {
+        "npm": "@playwright/mcp",
+        "version": "0.0.80"
+      },
+      "env": [
+        "PW_TEST_CONNECT_WS_ENDPOINT",
+        "PLAYWRIGHT_MCP_CONFIG",
+        "PLAYWRIGHT_MCP_CDP_ENDPOINT",
+        "DEBUG"
+      ]
+    },
+    {
+      "name": "mcp-0-0-88",
+      "source": {
+        "npm": "@playwright/mcp",
+        "version": "0.0.88"
+      },
+      "env": [
+        "PW_TEST_CONNECT_WS_ENDPOINT",
+        "PLAYWRIGHT_MCP_CONFIG",
+        "PLAYWRIGHT_MCP_CDP_ENDPOINT",
+        "DEBUG"
+      ]
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-Status: needs-triage
+Status: resolved
 Blocked by: none
 
 # 12: Separate read-only GitHub PAT for private Agent Add-ons
@@ -31,3 +31,7 @@ Because both reuse one token, a project that uses private skills/plugins cannot 
 - [ ] `egress-proxy` continues to receive only `patEnvVar` (`DEV_SETUP_GITHUB_PAT`) and never receives the private Add-ons PAT.
 - [ ] `status` reports whether the private Add-ons PAT is set on the host when `hasPrivateAddons` is true.
 - [ ] Tier 1 tests cover both default and custom `--addons-pat-env-var` and verify `git_pat` is omitted when no private Add-ons exist.
+
+## Comments
+
+2026-12-22 Option A, built by `.scratch/one-command-setup/issues/03-separate-addons-pat.md`.

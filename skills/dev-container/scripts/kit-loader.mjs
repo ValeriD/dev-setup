@@ -10,7 +10,8 @@ import {
   mergeLayers,
   validateManifest,
 } from './addons/index.mjs';
-import { PAT_ENV } from './manifests.mjs';
+import { ADDONS_PAT_ENV, PAT_ENV } from './manifests.mjs';
+import { yamlList, yamlNodes, yamlValue } from './yaml-lines.mjs';
 import { DIGEST_REF } from './registry.mjs';
 
 let cachedKitSchema = null;
@@ -40,10 +41,12 @@ const EXACT_VERSION_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.
 const GITHUB_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const OVERLAY_REF_RE = /^ghcr\.io\/valerid\/dev-setup\/kits\/[a-z0-9-]+:[^@\s]+(@sha256:[0-9a-f]{64})?$/;
 const PARAM_PLACEHOLDER_RE = /\$\{param:([a-zA-Z][a-zA-Z0-9_-]*)\}/g;
+const NPM_NAME_RE = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
+const BIN_NAME_RE = /^[a-z0-9][a-z0-9._-]*$/;
 const RESERVED_SERVICES = new Set(['dev', 'egress-proxy', 'mcp-gateway']);
 const RESERVED_ROUTE_IDS = new Set(['healthz', 'status']);
 const FORBIDDEN_AUTH_HEADERS = new Set(['host', 'content-length', 'transfer-encoding', 'connection']);
-const SUBSTITUTABLE_SECTIONS = ['sidecar', 'devEnv', 'egress', 'secrets', 'addons'];
+const SUBSTITUTABLE_SECTIONS = ['sidecar', 'versionSidecar', 'devEnv', 'egress', 'secrets', 'addons'];
 
 function escapeRegexLiteral(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -130,6 +133,58 @@ function isPinnedSidecarImage(image) {
   return true;
 }
 
+/** INV-1 and INV-6 checks for one sidecar. Values holding ${param:...} are checked again after substitution. */
+function validateSidecar(sidecar, where) {
+  const problems = [];
+  if (RESERVED_SERVICES.has(sidecar.service)) {
+    problems.push(`${where}.service "${sidecar.service}" is a reserved core service name`);
+  }
+  if (Array.isArray(sidecar.networks)) {
+    const badNets = sidecar.networks.filter((n) => n !== 'internal-net');
+    if (badNets.length > 0) {
+      problems.push(`${where}.networks may only attach to "internal-net" (INV-1); disallowed: ${badNets.join(', ')}`);
+    }
+  }
+  if (sidecar.network_mode !== undefined) {
+    if (sidecar.network_mode !== 'service:dev') {
+      problems.push(`${where}.network_mode may only be "service:dev" (INV-1), got ${JSON.stringify(sidecar.network_mode)}`);
+    }
+    if (sidecar.networks !== undefined) {
+      problems.push(`${where} cannot declare both network_mode and networks`);
+    }
+    // It sits inside dev's network namespace, so its hardening may not be relaxed.
+    if (sidecar.cap_drop !== undefined && !sidecar.cap_drop.includes('ALL')) {
+      problems.push(`${where}.cap_drop must include "ALL" when sharing dev's network namespace`);
+    }
+    if (sidecar.security_opt !== undefined && !sidecar.security_opt.includes('no-new-privileges:true')) {
+      problems.push(`${where}.security_opt must include "no-new-privileges:true" when sharing dev's network namespace`);
+    }
+  }
+  if (Array.isArray(sidecar.volumes)) {
+    for (const vol of sidecar.volumes) {
+      if (typeof vol === 'string' && vol.includes('docker.sock')) {
+        problems.push(`${where}.volumes must never mount docker.sock (INV-6): ${vol}`);
+      }
+    }
+  }
+  if (typeof sidecar.image === 'string' && !hasParamPlaceholder(sidecar.image) && !isPinnedSidecarImage(sidecar.image)) {
+    problems.push(`${where}.image ${JSON.stringify(sidecar.image)} must be pinned by digest or concrete non-latest tag`);
+  }
+  if (sidecar.build) {
+    if (sidecar.user !== undefined) problems.push(`${where}.user is set by build.user on a locally built sidecar`);
+    for (const [name, version] of Object.entries(sidecar.build.npm ?? {})) {
+      if (!NPM_NAME_RE.test(name)) problems.push(`${where}.build.npm: invalid package name ${JSON.stringify(name)}`);
+      if (!hasParamPlaceholder(version) && !EXACT_VERSION_RE.test(version)) {
+        problems.push(`${where}.build.npm "${name}" must be an exact version, got ${JSON.stringify(version)}`);
+      }
+    }
+    for (const [bin] of sidecar.build.setup ?? []) {
+      if (!BIN_NAME_RE.test(bin ?? '')) problems.push(`${where}.build.setup: ${JSON.stringify(bin)} is not a package bin name`);
+    }
+  }
+  return problems;
+}
+
 function formatAjvError(e) {
   const where = e.instancePath ? e.instancePath.slice(1) : 'kit';
   const extra = e.keyword === 'additionalProperties'
@@ -144,7 +199,7 @@ function formatAjvError(e) {
  * Validate a Kit manifest object against catalog/kits/kit.schema.json plus security
  * invariants (overlay digest pinning, policyPath prefix, INV-1, INV-6,
  * reserved service names, reserved routeIds, forbidden auth headers,
- * param declarations, and Pinned Ref validation on extensions).
+ * param declarations, and Pinned Ref validation on add-ons).
  * Returns an array of problem strings (empty when valid).
  */
 export function validateKit(kit, label = '', { allowLocalImage = false } = {}) {
@@ -183,26 +238,11 @@ export function validateKit(kit, label = '', { allowLocalImage = false } = {}) {
   }
 
   // Sidecar security invariants (INV-1, INV-6, reserved service names)
-  if (kit.sidecar && typeof kit.sidecar === 'object') {
-    if (RESERVED_SERVICES.has(kit.sidecar.service)) {
-      problems.push(`sidecar.service "${kit.sidecar.service}" is a reserved core service name`);
-    }
-    if (Array.isArray(kit.sidecar.networks)) {
-      const badNets = kit.sidecar.networks.filter((n) => n !== 'internal-net');
-      if (badNets.length > 0) {
-        problems.push(`sidecar.networks may only attach to "internal-net" (INV-1); disallowed: ${badNets.join(', ')}`);
-      }
-    }
-    if (Array.isArray(kit.sidecar.volumes)) {
-      for (const vol of kit.sidecar.volumes) {
-        if (typeof vol === 'string' && vol.includes('docker.sock')) {
-          problems.push(`sidecar.volumes must never mount docker.sock (INV-6): ${vol}`);
-        }
-      }
-    }
-    if (typeof kit.sidecar.image === 'string' && !hasParamPlaceholder(kit.sidecar.image) && !isPinnedSidecarImage(kit.sidecar.image)) {
-      problems.push(`sidecar.image ${JSON.stringify(kit.sidecar.image)} must be pinned by digest or concrete non-latest tag`);
-    }
+  for (const [where, sidecar] of [['sidecar', kit.sidecar], ['versionSidecar.sidecar', kit.versionSidecar?.sidecar]]) {
+    if (sidecar && typeof sidecar === 'object') problems.push(...validateSidecar(sidecar, where));
+  }
+  if (kit.versionSidecar && !(kit.versionSidecar.param in (kit.params ?? {}))) {
+    problems.push(`versionSidecar.param "${kit.versionSidecar.param}" is not a declared parameter`);
   }
 
   // Egress domain validation (for literal entries without placeholders)
@@ -215,8 +255,9 @@ export function validateKit(kit, label = '', { allowLocalImage = false } = {}) {
   }
 
   // devEnv must never contain host-env ${...} expansions (only ${param:...} placeholders are allowed; INV-3)
-  if (kit.devEnv && typeof kit.devEnv === 'object' && !Array.isArray(kit.devEnv)) {
-    for (const [k, v] of Object.entries(kit.devEnv)) {
+  for (const devEnv of [kit.devEnv, kit.versionSidecar?.devEnv]) {
+    if (!devEnv || typeof devEnv !== 'object' || Array.isArray(devEnv)) continue;
+    for (const [k, v] of Object.entries(devEnv)) {
       if (typeof v === 'string' && /\$\{/.test(v.replace(PARAM_PLACEHOLDER_RE, ''))) {
         problems.push(`INV-3 violation: devEnv "${k}" must not use host env expansion (${JSON.stringify(v)})`);
       }
@@ -262,6 +303,10 @@ export function validateKit(kit, label = '', { allowLocalImage = false } = {}) {
       }
     }
   }
+
+  (Array.isArray(kit.addons) ? kit.addons : []).forEach((entry, i) => {
+    if (entry?.requiresKit !== undefined) problems.push(`addons[${i}]: "requiresKit" is not allowed in a Kit: Kits do not depend on other Kits`);
+  });
 
   // Validate addons immediately when they contain no param placeholders
   if (Array.isArray(kit.addons) && kit.addons.length > 0 && !hasParamPlaceholder(kit.addons)) {
@@ -318,35 +363,109 @@ export function loadKit(repo, name, { kitsDir, allowLocalImage = false } = {}) {
   return parsed;
 }
 
-/** Detect a parameter value from a project file (currently supports `package.json:<pkg>`). */
-function detectParamFromProject(detectFrom, projectDir) {
+/** The nodes of the project's pnpm-workspace.yaml; none without one. */
+function workspaceNodes(projectDir) {
+  const file = join(projectDir, 'pnpm-workspace.yaml');
+  return existsSync(file) ? yamlNodes(readFileSync(file, 'utf8')) : [];
+}
+
+const pnpmWorkspacePatterns = (projectDir) => yamlList(workspaceNodes(projectDir), 'packages').map((p) => p.replace(/^\.\//, '').replace(/\/+$/, ''));
+
+/** The version pnpm-workspace.yaml gives `pkg` in its `catalog:` or a named one of `catalogs:`, or null. */
+function pnpmCatalogVersion(projectDir, catalog, pkg) {
+  const nodes = workspaceNodes(projectDir);
+  return (catalog === 'default' ? yamlValue(nodes, 'catalog', pkg) : null) || yamlValue(nodes, 'catalogs', catalog, pkg) || null;
+}
+
+/** Whether a directory matching `glob` can lie below `dir`, so that only those are walked. */
+function mayHold(glob, dir) {
+  const [want, have] = [glob.split('/'), dir.split('/')];
+  for (const [i, part] of have.entries()) {
+    if (want[i]?.includes('**')) return true;
+    if (want[i] === undefined || !globToRegex(want[i]).test(part)) return false;
+  }
+  return want.length > have.length;
+}
+
+function globToRegex(glob) {
+  const source = glob
+    .split(/(\*\*\/|\/\*\*|\*\*|\*)/)
+    .map((part) => {
+      if (part === '**/') return '(?:.*/)?';
+      if (part === '/**') return '(?:/.*)?';
+      if (part === '**') return '.*';
+      if (part === '*') return '[^/]*';
+      return escapeRegexLiteral(part);
+    })
+    .join('');
+  return new RegExp(`^${source}$`);
+}
+
+/** Relative paths of the root and pnpm workspace package.json files. Symlinked and dot directories are skipped. */
+function packageJsonFiles(projectDir) {
+  const patterns = pnpmWorkspacePatterns(projectDir);
+  const wanted = patterns.filter((p) => !p.startsWith('!'));
+  const include = wanted.map(globToRegex);
+  const exclude = patterns.filter((p) => p.startsWith('!')).map((p) => globToRegex(p.slice(1).replace(/^\.\//, '')));
+  const files = existsSync(join(projectDir, 'package.json')) ? ['package.json'] : [];
+  if (include.length === 0) return files;
+  const walk = (rel) => {
+    for (const entry of readdirSync(join(projectDir, rel), { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
+      const dir = rel ? `${rel}/${entry.name}` : entry.name;
+      if (include.some((re) => re.test(dir)) && !exclude.some((re) => re.test(dir)) && existsSync(join(projectDir, dir, 'package.json'))) {
+        files.push(`${dir}/package.json`);
+      }
+      if (wanted.some((p) => mayHold(p, dir))) walk(dir);
+    }
+  };
+  walk('');
+  // The root file stays first; the rest are in a stable order.
+  const [root, ...others] = files[0] === 'package.json' ? files : [null, ...files];
+  return [...(root ? [root] : []), ...others.sort()];
+}
+
+/**
+ * Detect a parameter value from the project (currently `package.json:<pkg>`,
+ * read from the root and pnpm workspace package.json files).
+ */
+export function detectParamFromProject(detectFrom, projectDir) {
   const sep = detectFrom.indexOf(':');
   if (sep <= 0) return null;
   const sourceFile = detectFrom.slice(0, sep);
   const targetKey = detectFrom.slice(sep + 1);
   if (sourceFile !== 'package.json') return null;
 
-  const pkgPath = join(projectDir, 'package.json');
-  if (!existsSync(pkgPath)) return null;
-  let pkg;
-  try {
-    pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
-  } catch {
-    return null;
-  }
   const sections = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
-  for (const sec of sections) {
-    const raw = pkg?.[sec]?.[targetKey];
-    if (typeof raw === 'string') {
-      const stripped = raw.trim().replace(/^[~^=v]+/, '');
-      if (EXACT_VERSION_RE.test(stripped)) return stripped;
+  let found = null;
+  for (const file of packageJsonFiles(projectDir)) {
+    let pkg;
+    try {
+      pkg = JSON.parse(readFileSync(join(projectDir, file), 'utf8'));
+    } catch {
+      continue;
+    }
+    const spec = sections.map((sec) => pkg?.[sec]?.[targetKey]).find((v) => typeof v === 'string');
+    if (spec === undefined) continue;
+    const catalog = spec.match(/^catalog:(.*)$/)?.[1].trim();
+    const raw = catalog === undefined ? spec : pnpmCatalogVersion(projectDir, catalog || 'default', targetKey) ?? spec;
+    const version = raw.trim().replace(/^[~^=v]+/, '');
+    if (!EXACT_VERSION_RE.test(version)) {
       throw new ManifestError([
-        `cannot auto-detect pinned version for "${targetKey}" from package.json: "${raw}" is not a pinned semver (pass --param explicitly)`,
+        `cannot auto-detect pinned version for "${targetKey}" from ${file}: "${raw}" is not a pinned semver (set the Kit's param explicitly: kits[].params in addons.json, or --param)`,
       ]);
     }
+    if (found && found.version !== version) {
+      throw new ManifestError([
+        `conflicting versions of "${targetKey}": ${found.file} has ${found.version}, ${file} has ${version} (set the Kit's param explicitly: kits[].params in addons.json, or --param)`,
+      ]);
+    }
+    found ??= { version, file };
   }
-  return null;
+  return found?.version ?? null;
 }
+
+const majorMinor = (version) => version.split('.').slice(0, 2).join('.');
 
 /**
  * Resolve `${param:<key>}` values for a Kit from explicit overrides, `detectFrom`,
@@ -403,8 +522,8 @@ export function resolveKitParams(kit, { projectDir, explicitParams = {} } = {}) 
       postProblems.push(`kit "${kit.name}": unresolved placeholder "\${param:${leftover}}" in ${section}`);
     }
   }
-  if (resolvedKit.sidecar?.image && !isPinnedSidecarImage(resolvedKit.sidecar.image)) {
-    postProblems.push(`kit "${kit.name}": resolved sidecar.image ${JSON.stringify(resolvedKit.sidecar.image)} must be pinned by digest or concrete non-latest tag`);
+  for (const [where, sidecar] of [['sidecar', resolvedKit.sidecar], ['versionSidecar.sidecar', resolvedKit.versionSidecar?.sidecar]]) {
+    if (sidecar) postProblems.push(...validateSidecar(sidecar, where).map((p) => `kit "${kit.name}": resolved ${p}`));
   }
   for (const [i, d] of (resolvedKit.egress ?? []).entries()) {
     if (!DOMAIN_RE.test(d)) {
@@ -421,7 +540,13 @@ export function resolveKitParams(kit, { projectDir, explicitParams = {} } = {}) 
   }
   if (postProblems.length > 0) throw new ManifestError(postProblems);
 
-  return { kit: resolvedKit, resolvedParams };
+  const { versionSidecar, ...selected } = resolvedKit;
+  if (versionSidecar && majorMinor(resolvedParams[versionSidecar.param]) !== majorMinor(versionSidecar.unlessMinorOf)) {
+    selected.extraSidecars = [versionSidecar.sidecar];
+    selected.devEnv = { ...selected.devEnv, ...versionSidecar.devEnv };
+  }
+
+  return { kit: selected, resolvedParams };
 }
 
 function expandSecretAuth(secret) {
@@ -490,7 +615,7 @@ export function expandKitSecrets(kit) {
 }
 
 /**
- * Merge Base + Variant + resolved Kits + project Extension Manifest into a
+ * Merge Base + Toolchain + resolved Kits + project Add-on Manifest into a
  * normalized Compose/devcontainer assembly plan.
  * Fails closed on any collision (duplicate kit, incompatible requiresVariant,
  * sidecar service, injectRoute ID, conflicting devEnv key, loginVolume,
@@ -505,6 +630,7 @@ export function mergeAssembly({
   addonBuilderImage,
   githubRepo,
   patEnvVar = PAT_ENV,
+  addonsPatEnvVar = ADDONS_PAT_ENV,
   baseManifest = { addons: [], egress: [] },
   toolchainManifest = { addons: [], egress: [] },
   baseEgress,
@@ -599,8 +725,8 @@ export function mergeAssembly({
     }
 
     // Sidecar
-    if (kit.sidecar) {
-      const svc = kit.sidecar.service;
+    for (const sidecar of [kit.sidecar, ...(kit.extraSidecars ?? [])].filter(Boolean)) {
+      const svc = sidecar.service;
       if (RESERVED_SERVICES.has(svc)) {
         problems.push(`kit "${kit.name}": sidecar service "${svc}" collides with reserved core service`);
       } else if (sidecarOwners.has(svc)) {
@@ -608,10 +734,13 @@ export function mergeAssembly({
       } else {
         sidecarOwners.set(svc, kit.name);
         sidecars.push({
-          ...kit.sidecar,
-          networks: ['internal-net'],
-          cap_drop: kit.sidecar.cap_drop ?? ['ALL'],
-          security_opt: kit.sidecar.security_opt ?? ['no-new-privileges:true'],
+          ...sidecar,
+          // A sidecar inside dev's network namespace has no networks of its own, and must follow dev's restarts.
+          ...(sidecar.network_mode === 'service:dev'
+            ? { depends_on: { dev: { condition: 'service_started', restart: true } } }
+            : { networks: ['internal-net'] }),
+          cap_drop: sidecar.cap_drop ?? ['ALL'],
+          security_opt: sidecar.security_opt ?? ['no-new-privileges:true'],
         });
       }
     }
@@ -702,7 +831,8 @@ export function mergeAssembly({
 
   const hasGateway = hasStdioMcp(mergedAddons.addons);
   const hasPrivateAddons = mergedAddons.addons.some((e) => e.private === true);
-  const sidecarNames = sidecars.map((s) => s.service);
+  // Sidecars sharing dev's namespace are reached on localhost and have no host name of their own.
+  const sidecarNames = sidecars.filter((s) => !s.network_mode).map((s) => s.service);
   const noProxyHosts = ['localhost', '127.0.0.1', 'egress-proxy', ...(hasGateway ? ['mcp-gateway'] : []), ...sidecarNames];
   const gatewayNoProxyHosts = ['localhost', '127.0.0.1', 'egress-proxy', ...sidecarNames];
 
@@ -745,6 +875,7 @@ export function mergeAssembly({
     mcpGatewayImage,
     addonBuilderImage,
     patEnvVar,
+    addonsPatEnvVar,
     activeAgents: [...activeAgents],
     kitImages,
     sidecars,

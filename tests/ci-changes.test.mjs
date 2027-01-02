@@ -110,7 +110,7 @@ test('shared inputs (core/base/, .dockerignore) build/publish all toolchains and
   });
 });
 
-test('single kit change builds/publishes only that kit with zero toolchain rebuilds or smoke', () => {
+test('single kit change builds/publishes only that kit, rebuilds no Toolchain and runs smoke', () => {
   const r = runChanges({
     EVENT_NAME: 'push',
     REF: 'refs/heads/main',
@@ -120,7 +120,7 @@ test('single kit change builds/publishes only that kit with zero toolchain rebui
   assert.deepEqual(r.publish_images, ['kit/claude']);
   assert.deepEqual(r.publish_kits, ['claude']);
   assert.equal(r.has_publish_kits, 'true');
-  assert.equal(r.run_smoke, 'false');
+  assert.equal(r.run_smoke, 'true');
 
   const cf = runChanges({
     EVENT_NAME: 'push',
@@ -130,7 +130,25 @@ test('single kit change builds/publishes only that kit with zero toolchain rebui
   assert.deepEqual(cf.images, ['kit/cloudflare']);
   assert.deepEqual(cf.publish_images, ['kit/cloudflare']);
   assert.deepEqual(cf.publish_kits, ['cloudflare']);
-  assert.equal(cf.run_smoke, 'false');
+  assert.equal(cf.run_smoke, 'true');
+});
+
+test('what the smoke tests assemble and boot runs smoke: every Kit file but its docs, and frontend-development', () => {
+  const smoke = (CHANGED_FILES) => runChanges({ EVENT_NAME: 'pull_request', REF: 'refs/pull/1/merge', CHANGED_FILES }).run_smoke;
+  for (const file of [
+    'catalog/kits/playwright/kit.json',
+    'catalog/kits/playwright/cli.config.json',
+    'catalog/kits/playwright/pnpm-lock.yaml',
+    'catalog/kits/codex/bin/codex-yolo',
+    'catalog/presets/frontend-development.json',
+    'tests/one-command-smoke.test.mjs',
+  ]) assert.equal(smoke(file), 'true', file);
+  for (const file of [
+    'catalog/kits/playwright/README.md',
+    'catalog/kits/_template/cli/kit.json',
+    'catalog/presets/engineering-workflow.json',
+    'catalog/presets/README.md',
+  ]) assert.equal(smoke(file), 'false', file);
 });
 
 test('sidecar and addon-builder changes build/publish only that target and trigger smoke', () => {
@@ -159,7 +177,7 @@ test('check-kit-image.sh builds all kits on PR without publishing them on main',
     REF: 'refs/heads/main',
     CHANGED_FILES: 'scripts/check-kit-image.sh',
   });
-  assert.deepEqual(r.images, ['kit/claude', 'kit/cloudflare', 'kit/codex']);
+  assert.deepEqual(r.images, ['kit/claude', 'kit/cloudflare', 'kit/codex', 'kit/playwright']);
   assert.deepEqual(r.publish_images, []);
   assert.deepEqual(r.publish_kits, []);
   assert.equal(r.run_smoke, 'false');
@@ -205,6 +223,7 @@ test('workflow_dispatch and missing/all-zero base treat everything as changed', 
     'kit/claude',
     'kit/cloudflare',
     'kit/codex',
+    'kit/playwright',
     'addon-builder',
   ];
   for (const env of [
@@ -214,7 +233,7 @@ test('workflow_dispatch and missing/all-zero base treat everything as changed', 
     const r = runChanges(env);
     assert.deepEqual(r.images, expectedAll);
     assert.deepEqual(r.publish_images, expectedAll);
-    assert.deepEqual(r.publish_kits, ['claude', 'cloudflare', 'codex']);
+    assert.deepEqual(r.publish_kits, ['claude', 'cloudflare', 'codex', 'playwright']);
     assert.equal(r.run_smoke, 'true');
   }
 });

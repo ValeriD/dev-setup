@@ -1,7 +1,7 @@
 // Tier 1 unit & in-process integration tests for mcp-gateway (ADR-0007).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadConfig, validateConfig, resolveBinPath } from '../config.mjs';
@@ -98,24 +98,29 @@ rl.on('line', (line) => {
 `;
 
 test('validateConfig accepts valid pinned config and rejects invalid or unpinned configs (INV-8)', () => {
+  const lockfile = "lockfileVersion: '9.0'\n";
   const valid = validateConfig({
     servers: [
-      { name: 'playwright', source: { npm: '@playwright/mcp', version: '0.0.42' }, env: ['PW_TEST_CONNECT_WS_ENDPOINT'] },
+      { name: 'playwright', source: { npm: '@playwright/mcp', version: '0.0.42' }, env: ['PW_TEST_CONNECT_WS_ENDPOINT'], lockfile },
     ],
   });
   assert.equal(valid.servers.length, 1);
   assert.equal(valid.servers[0].name, 'playwright');
+  assert.equal(valid.servers[0].lockfile, lockfile);
+  for (const bad of [{}, { lockfile: '' }, { lockfile: {} }]) {
+    assert.throws(() => validateConfig({ servers: [{ name: 'a', source: { npm: 'foo', version: '1.0.0' }, ...bad }] }), /must declare "lockfile"/);
+  }
 
   assert.throws(() => validateConfig(null), /object/);
   assert.throws(() => validateConfig({}), /servers/);
   assert.throws(() => validateConfig({ servers: [{ name: '../evil', source: { npm: 'foo', version: '1.0.0' } }] }), /invalid server name/);
   assert.throws(() => validateConfig({ servers: [{ name: 'a', source: { npm: 'foo', version: '^1.0.0' } }] }), /exact semver/);
   assert.throws(() => validateConfig({ servers: [{ name: 'a', source: { npm: 'foo', version: 'latest' } }] }), /exact semver/);
-  assert.throws(() => validateConfig({ servers: [{ name: 'a', source: { npm: 'foo', version: '1.0.0' }, env: ['bad-name'] }] }), /invalid env var/);
+  assert.throws(() => validateConfig({ servers: [{ name: 'a', source: { npm: 'foo', version: '1.0.0' }, env: ['bad-name'], lockfile }] }), /invalid env var/);
   assert.throws(() => validateConfig({
     servers: [
-      { name: 'dup', source: { npm: 'a', version: '1.0.0' } },
-      { name: 'dup', source: { npm: 'b', version: '1.0.0' } },
+      { name: 'dup', source: { npm: 'a', version: '1.0.0' }, lockfile },
+      { name: 'dup', source: { npm: 'b', version: '1.0.0' }, lockfile },
     ],
   }), /duplicate server name/);
   assert.throws(() => validateConfig({ servers: [{ name: 'a', source: { npm: 'foo', version: '1.0.0' }, command: '/bin/sh' }] }), /unexpected property/);
@@ -142,45 +147,45 @@ test('resolveBinPath blocks path traversal escaping the package directory', () =
   }
 });
 
-test('installGatewayServers enforces ADR-0001 pnpm policy and skips reinstall when exact version is cached', () => {
+test('installGatewayServers installs frozen from the lock under the ADR-0001 policy, and reuses only the same version and lock', () => {
   const mcpRoot = mkdtempSync(join(tmpdir(), 'mcp-gw-install-'));
   try {
     const calls = [];
+    let fail = false;
     const fakeExec = (cmd, args, opts) => {
-      calls.push({ cmd, args, env: opts.env, cwd: opts.cwd });
-      // Simulate pnpm installing the requested package.
-      const spec = args[args.length - 1];
-      const at = spec.lastIndexOf('@');
-      const npm = spec.slice(0, at);
-      const version = spec.slice(at + 1);
+      const read = (name) => readFileSync(join(opts.cwd, name), 'utf8');
+      calls.push({ cmd, args, env: opts.env, pkg: JSON.parse(read('package.json')), lockfile: read('pnpm-lock.yaml') });
+      // Simulate pnpm installing the requested package, also when it then fails.
+      const [[npm, version]] = Object.entries(calls.at(-1).pkg.dependencies);
       makeFakeMcpPackage(mcpRoot, 'demo', npm, version, ECHO_SERVER_SCRIPT);
+      if (fail) throw new Error('ERR_PNPM_IGNORED_BUILDS');
     };
 
-    const servers = [{ name: 'demo', source: { npm: '@acme/demo', version: '1.2.3' }, env: [] }];
-    const first = installGatewayServers(servers, { mcpRoot, execFile: fakeExec });
-    assert.equal(calls.length, 1);
+    const server = (version, lockfile) => [{ name: 'demo', source: { npm: '@acme/demo', version }, env: [], lockfile }];
+    const install = (servers) => installGatewayServers(servers, { mcpRoot, execFile: fakeExec })[0].cached;
+
+    assert.equal(install(server('1.2.3', 'lock-a')), false);
     assert.equal(calls[0].cmd, 'pnpm');
-    assert.deepEqual(calls[0].args, ['add', '--save-exact', '--ignore-workspace', '@acme/demo@1.2.3']);
+    assert.deepEqual(calls[0].args, ['install', '--frozen-lockfile', '--ignore-workspace']);
+    assert.deepEqual(calls[0].pkg.dependencies, { '@acme/demo': '1.2.3' });
+    assert.equal(calls[0].lockfile, 'lock-a');
     // Assert ADR-0001 supply-chain policy literals directly (independent of production constant).
     assert.equal(calls[0].env.pnpm_config_minimum_release_age, '10080');
     assert.equal(calls[0].env.pnpm_config_minimum_release_age_strict, 'true');
     assert.equal(calls[0].env.pnpm_config_trust_policy, 'no-downgrade');
     assert.equal(calls[0].env.pnpm_config_strict_dep_builds, 'true');
     assert.equal(calls[0].env.pnpm_config_block_exotic_subdeps, 'true');
-    assert.equal(first[0].cached, false);
 
-    // Second call with the same exact version must reuse cache without invoking pnpm.
-    const second = installGatewayServers(servers, { mcpRoot, execFile: fakeExec });
+    assert.equal(install(server('1.2.3', 'lock-a')), true);
     assert.equal(calls.length, 1);
-    assert.equal(second[0].cached, true);
+    // Another lock for the same version, or another version with the same lock, installs again.
+    assert.equal(install(server('1.2.3', 'lock-b')), false);
+    assert.equal(install(server('1.2.4', 'lock-b')), false);
+    assert.equal(calls.length, 3);
 
-    // Changing the pinned version triggers a fresh pnpm install.
-    const upgraded = installGatewayServers(
-      [{ name: 'demo', source: { npm: '@acme/demo', version: '1.2.4' }, env: [] }],
-      { mcpRoot, execFile: fakeExec },
-    );
-    assert.equal(calls.length, 2);
-    assert.equal(upgraded[0].cached, false);
+    fail = true;
+    assert.throws(() => install(server('1.2.4', 'lock-c')), /IGNORED_BUILDS/);
+    assert.ok(!existsSync(join(mcpRoot, 'demo')), 'a failed install is not reused');
   } finally {
     rmSync(mcpRoot, { recursive: true, force: true });
   }

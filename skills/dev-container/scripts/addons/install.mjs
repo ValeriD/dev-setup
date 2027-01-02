@@ -97,8 +97,8 @@ function renderSkills(extensions, { claudeSkills, codexSkills, gitBase = DEFAULT
 }
 
 /**
- * Build-time extension rendering for the `extension-builder` OCI stage (ADR-0009):
- * Validates the resolved extension input, reads pinned Agent policy templates from
+ * Build-time add-on rendering for the `addon-builder` OCI stage (ADR-0009):
+ * Validates the resolved add-on input, reads pinned Agent policy templates from
  * `kitsEtcDir/<agent>/`, fetches git-backed skills/plugins/hooks by exact 40-char SHA,
  * and renders `/out/` (`etc/claude-code/`, `etc/codex/`, `opt/dev-setup/marketplaces/`,
  * `opt/dev-setup/hooks/`) with normalized `0755`/`0644` permissions.

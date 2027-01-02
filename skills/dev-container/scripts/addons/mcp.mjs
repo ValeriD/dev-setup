@@ -24,8 +24,10 @@ export const hasStdioMcp = (extensions) => extensions.some((e) => e.kind === 'mc
 /**
  * Render `/etc/mcp-gateway/config.json` for the isolated `mcp-gateway` sidecar (ADR-0007).
  * Includes only `kind: "mcp"` entries with pinned `npm@version` and env var names (never values).
+ * @param {Record<string, string>} [locks] the lockfile's `packages`; each server gets the
+ *   dependency lock of its "name@version" as `lockfile`, which the sidecar requires
  */
-export function renderMcpGatewayConfig(extensions) {
+export function renderMcpGatewayConfig(extensions, locks = {}) {
   const servers = [];
   for (const e of extensions) {
     if (e.kind !== 'mcp') continue;
@@ -35,6 +37,8 @@ export function renderMcpGatewayConfig(extensions) {
     };
     const env = secretNames(e);
     if (env.length) entry.env = env;
+    const lockfile = locks[`${e.source.npm}@${e.source.version}`];
+    if (lockfile !== undefined) entry.lockfile = lockfile;
     servers.push(entry);
   }
   return { servers };

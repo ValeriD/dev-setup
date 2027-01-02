@@ -29,7 +29,7 @@ export function pinnedImage(project) {
 }
 
 /**
- * A project's three layers as far as they can be read: the Base and Variant layers of its
+ * A project's three layers as far as they can be read: the Base and Toolchain layers of its
  * pinned image (when known), then its own manifest.
  * @returns {{image: ReturnType<typeof readImageLayers>, layers: {layer: string, variant?: string, manifest: object}[]}}
  */
@@ -39,7 +39,7 @@ export function projectLayers(project, manifest) {
 }
 
 /**
- * The image's Base and Variant layers, Base first.
+ * The image's Base and Toolchain layers, Base first.
  * @returns {{known: true, image: string, layers: {layer: string, variant?: string, manifest: object}[]}
  *   | {known: false, image: string|null, reason: string}}
  */

@@ -13,8 +13,12 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { makePinnedKitsDir } from '../../../../tests/kit-fixtures.mjs';
+import { addCloudflareMcpFixture, makePinnedKitsDir } from '../../../../tests/kit-fixtures.mjs';
 import { fakeInfisicalRig } from '../../../../tests/provider-fixtures.mjs';
+import { useFakeNpx } from '../../../../tests/fake-npx.mjs';
+
+const fakeNpx = useFakeNpx();
+after(() => fakeNpx.remove());
 
 const SCRIPTS = dirname(dirname(fileURLToPath(import.meta.url)));
 const SKILL = dirname(SCRIPTS);
@@ -23,9 +27,10 @@ const DIGEST = `sha256:${'a'.repeat(64)}`;
 const IMAGE = `ghcr.io/valerid/dev-setup/node@${DIGEST}`;
 const PROXY_IMAGE = `ghcr.io/valerid/dev-setup/egress-proxy@${DIGEST}`;
 const BUILDER_IMAGE = `ghcr.io/valerid/dev-setup/addon-builder@${DIGEST}`;
-const ASSEMBLE_IMGS = ['--egress-proxy-image', PROXY_IMAGE, '--addon-builder-image', BUILDER_IMAGE];
+const GATEWAY_IMAGE = `ghcr.io/valerid/dev-setup/mcp-gateway@${DIGEST}`;
+const ASSEMBLE_IMGS = ['--egress-proxy-image', PROXY_IMAGE, '--addon-builder-image', BUILDER_IMAGE, '--mcp-gateway-image', GATEWAY_IMAGE];
 const root = mkdtempSync(join(tmpdir(), 'dc-status-test-'));
-const pinnedKits = makePinnedKitsDir(REPO);
+const pinnedKits = addCloudflareMcpFixture(makePinnedKitsDir(REPO));
 const gitBase = join(root, 'git');
 const home = join(root, 'home');
 const SECRET_VALUE = 'do-not-print-me-0123456789';
@@ -99,7 +104,7 @@ function h(args, env = {}, via = c) {
     encoding: 'utf8',
     env: {
       ...process.env, HOME: home, CLAUDE_CONFIG_DIR: '', DEV_SETUP_GIT_BASE: gitBase, DEV_SETUP_KITS_DIR: pinnedKits, GIT_AUTHOR_NAME: '', GIT_AUTHOR_EMAIL: '',
-      DEV_SETUP_GITHUB_PAT: '', MY_PAT: '',
+      DEV_SETUP_GITHUB_PAT: '', DEV_SETUP_ADDONS_GITHUB_PAT: '', MY_PAT: '',
       npm_config_registry: registry, npm_config_cache: join(root, 'npm-cache'), npm_config_update_notifier: 'false', ...env,
     },
   });
@@ -150,15 +155,20 @@ function pinImage(p, image) {
 const files = (p) => ['addons.json', 'devcontainer.json'].map((f) => readFileSync(join(p, '.devcontainer', f), 'utf8'));
 
 let n = 0;
-function project(addons, egress, remoteEnv = {}, image = IMAGE) {
+function project(addons, egress, remoteEnv = {}, image = IMAGE, more = {}) {
   const p = join(root, `p${n++}`);
   mkdirSync(p);
   assert.equal(h(['assemble', 'node', p, '--image', image, ...ASSEMBLE_IMGS]).code, 0);
   const mf = join(p, '.devcontainer/addons.json');
-  writeFileSync(mf, JSON.stringify({ ...JSON.parse(readFileSync(mf, 'utf8')), addons, ...(egress ? { egress } : {}) }, null, 2));
+  const hostEnv = Object.fromEntries(Object.entries(remoteEnv).map(([k, v]) => [k, v.slice('${localEnv:'.length, -1)]).filter(([k, v]) => k !== v));
+  writeFileSync(mf, JSON.stringify({ ...JSON.parse(readFileSync(mf, 'utf8')), addons, ...(egress ? { egress } : {}), ...more, ...(Object.keys(hostEnv).length ? { hostEnv } : {}) }, null, 2));
+  const again = h(['assemble', 'node', p, '--image', image, ...ASSEMBLE_IMGS]);
+  assert.equal(again.code, 0, again.log);
+  // A Secret only the pinned image's layers declare is not in the lockfile's layers: its line is added here.
   const dc = join(p, '.devcontainer/devcontainer.json');
-  const add = Object.entries(remoteEnv).map(([k, v]) => `\n    ${JSON.stringify(k)}: ${JSON.stringify(v)},`).join('');
-  writeFileSync(dc, readFileSync(dc, 'utf8').replace('"remoteEnv": {', `"remoteEnv": {${add}`));
+  const generated = JSON.parse(readFileSync(dc, 'utf8')).remoteEnv;
+  const add = Object.entries(remoteEnv).filter(([k]) => !(k in generated)).map(([k, v]) => `\n    ${JSON.stringify(k)}: ${JSON.stringify(v)},`).join('');
+  if (add) writeFileSync(dc, readFileSync(dc, 'utf8').replace('"remoteEnv": {', `"remoteEnv": {${add}`));
   return p;
 }
 
@@ -184,7 +194,7 @@ test('status reports Pinned Ref ages, egress, and unset host env names without p
   assert.equal(rem.pinnedRef, null);
   assert.match(rem.note, /D2/);
 
-  // The pinned image is not local: the Base and Variant layers are unknown, and nothing is pulled.
+  // The pinned image is not local: the Base and Toolchain layers are unknown, and nothing is pulled.
   assert.equal(d.layers.known, false);
   assert.match(d.layers.reason, /not in the local image store/);
   assert.notEqual(spawnSync('docker', ['image', 'inspect', IMAGE], { stdio: 'ignore' }).status, 0, 'status pulled nothing');
@@ -194,6 +204,8 @@ test('status reports Pinned Ref ages, egress, and unset host env names without p
     ['api.search.example.com', [{ layer: P, neededBy: 'addons[1] (mcp "search")' }]],
     ['docs.example.com', [{ layer: P, neededBy: 'addons[2] (mcp-remote "docs")' }]],
     ['mine.example.com', [{ layer: P, neededBy: 'top-level egress' }]],
+    ...['anthropic.com', 'claude.ai', 'claude.com'].map((x) => [x, [{ layer: 'Kit claude', neededBy: 'top-level egress' }]]),
+    ...['openai.com', 'chatgpt.com'].map((x) => [x, [{ layer: 'Kit codex', neededBy: 'top-level egress' }]]),
   ]);
   assert.ok(d.egress.domains.every((x) => !x.coveredBy.length));
   const unknownCheck = h(['status', p, '--skip-image-check', '--domain', 'Fresh.Example.io']).doc.egress.check;
@@ -291,7 +303,7 @@ test('up adds the shadow warning, by name only, for a name set on the host and b
 test('status notes an unset PAT host variable by name, never its value, and only when devcontainer.json passes one', () => {
   const p = join(root, `p${n++}`);
   mkdirSync(p);
-  assert.equal(h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS, '--pat-env-var', 'MY_PAT']).code, 0);
+  assert.equal(h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS, '--pat-env-var', 'MY_PAT', '--github-repo', 'acme/web']).code, 0);
 
   const unset = h(['status', p, '--skip-image-check']);
   assert.equal(unset.code, 0, unset.log);
@@ -315,30 +327,27 @@ test('status notes an unset PAT host variable by name, never its value, and only
 test('a Kit Secret only egress-proxy receives is reported in env.secrets and env.missing, warned on when shadowed, and the PAT stays under env.pat', () => {
   const p = join(root, `p${n++}`);
   mkdirSync(p);
-  assert.equal(h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS, '--pat-env-var', 'MY_PAT']).code, 0);
-  const compose = join(p, '.devcontainer/docker-compose.yml');
-  const patLine = readFileSync(compose, 'utf8').match(/^(\s*)DEV_SETUP_GITHUB_PAT:.*$/m);
-  writeFileSync(compose, readFileSync(compose, 'utf8').replace(patLine[0], `${patLine[0]}\n${patLine[1]}KIT_API_TOKEN: \${KIT_API_TOKEN:-}`));
-  const kit = (d) => d.env.secrets.find((x) => x.name === 'KIT_API_TOKEN');
+  assert.equal(h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS, '--pat-env-var', 'MY_PAT', '--github-repo', 'acme/web', '--kits', 'cloudflare']).code, 0);
+  const kit = (d) => d.env.secrets.find((x) => x.name === 'CLOUDFLARE_API_TOKEN');
 
   const unset = h(['status', p, '--skip-image-check'], providerEnv());
   assert.equal(unset.code, 0, unset.log);
-  assert.deepEqual(kit(unset.doc), { name: 'KIT_API_TOKEN', hostEnv: 'KIT_API_TOKEN', layer: 'kit', neededBy: 'egress-proxy', set: false });
-  assert.ok(unset.doc.env.missing.includes('KIT_API_TOKEN'));
+  assert.deepEqual(kit(unset.doc), { name: 'CLOUDFLARE_API_TOKEN', hostEnv: 'CLOUDFLARE_API_TOKEN', layer: 'kit', neededBy: 'egress-proxy', set: false });
+  assert.ok(unset.doc.env.missing.includes('CLOUDFLARE_API_TOKEN'));
   assert.ok(!unset.doc.env.secrets.some((x) => x.name === 'DEV_SETUP_GITHUB_PAT'), 'the PAT is not a Kit Secret entry');
   assert.equal(unset.doc.env.pat.hostEnv, 'MY_PAT');
 
-  const held = h(['status', p, '--skip-image-check'], providerEnv({ set: ['KIT_API_TOKEN'] }));
+  const held = h(['status', p, '--skip-image-check'], providerEnv({ set: ['CLOUDFLARE_API_TOKEN'] }));
   assert.equal(kit(held.doc).set, true);
-  assert.ok(!held.doc.env.missing.includes('KIT_API_TOKEN'));
+  assert.ok(!held.doc.env.missing.includes('CLOUDFLARE_API_TOKEN'));
 
-  const both = h(['status', p, '--skip-image-check'], { ...providerEnv({ set: ['KIT_API_TOKEN'] }), KIT_API_TOKEN: SECRET_VALUE });
-  assert.deepEqual(both.doc.env.warnings, ['KIT_API_TOKEN is set on the host and overridden by infisical']);
+  const both = h(['status', p, '--skip-image-check'], { ...providerEnv({ set: ['CLOUDFLARE_API_TOKEN'] }), CLOUDFLARE_API_TOKEN: SECRET_VALUE });
+  assert.deepEqual(both.doc.env.warnings, ['CLOUDFLARE_API_TOKEN is set on the host and overridden by infisical']);
 
-  const rig = providerUpEnv({ set: ['KIT_API_TOKEN'] });
-  const up = h(['up', p], { ...rig, KIT_API_TOKEN: SECRET_VALUE });
+  const rig = providerUpEnv({ set: ['CLOUDFLARE_API_TOKEN'] });
+  const up = h(['up', p], { ...rig, CLOUDFLARE_API_TOKEN: SECRET_VALUE });
   assert.equal(up.code, 0, up.log);
-  assert.deepEqual(up.doc.warnings, ['KIT_API_TOKEN is set on the host and overridden by infisical']);
+  assert.deepEqual(up.doc.warnings, ['CLOUDFLARE_API_TOKEN is set on the host and overridden by infisical']);
   for (const r of [unset, held, both, up]) assert.doesNotMatch(r.out, new RegExp(SECRET_VALUE), 'a secret value never reaches the output');
 });
 
@@ -473,7 +482,44 @@ test('SC-09: after a Preset edit, status reports drift with a per-entry diff and
   assert.deepEqual(synced.egress.domains.flatMap((x) => (x.declaredBy.some((b) => b.neededBy !== 'top-level egress') ? [x.domain] : [])), ['cdn.example.com', 'api.search.example.com']);
 });
 
-test('status reads the Base and Variant layers from the pinned image without running it, and reports their coverage', () => {
+test('a Kit added to or dropped from a Preset is drift; params the project set are not; resync gives the whole kits array', () => {
+  const addons = [remote];
+  setPreset('stack', { description: 'x', toolchain: 'node', kits: ['cloudflare'], addons });
+  const p = join(root, `p${n++}`);
+  mkdirSync(p);
+  assert.equal(h(['adopt-presets', p, 'stack']).code, 0);
+  assert.equal(h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS]).code, 0);
+  const file = join(p, '.devcontainer/addons.json');
+  const edit = (more) => writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), ...more }));
+  const stack = () => {
+    const r = h(['status', p, '--skip-image-check']);
+    assert.equal(r.code, 0, r.log);
+    return r.doc.presets[0];
+  };
+  assert.equal(stack().state, 'in-sync');
+
+  setPreset('stack', { description: 'x', toolchain: 'node', kits: ['cloudflare', 'playwright'], addons });
+  const gained = stack();
+  assert.equal(gained.state, 'drifted');
+  assert.deepEqual(gained.diff, { added: [], changed: [], removed: [], kits: { added: ['playwright'], removed: [] } });
+  assert.deepEqual(gained.resync.kits, [{ name: 'cloudflare', preset: 'stack' }, { name: 'playwright', preset: 'stack' }]);
+  edit({ kits: gained.resync.kits });
+  assert.equal(stack().state, 'in-sync');
+
+  edit({ kits: [{ name: 'cloudflare', preset: 'stack' }, { name: 'playwright', preset: 'stack', params: { version: '1.55.1' } }, { name: 'codex' }, 'claude'] });
+  assert.equal(stack().state, 'in-sync', 'params aside, and the user\'s own Kits do not count');
+
+  // A Preset that no longer brings any add-on is still found by its Kits.
+  setPreset('stack', { description: 'x', toolchain: 'node', kits: ['playwright'], addons: [] });
+  const lost = stack();
+  assert.deepEqual(lost.diff.kits, { added: [], removed: ['cloudflare'] });
+  assert.deepEqual(lost.resync, { entries: [], kits: [{ name: 'playwright', preset: 'stack', params: { version: '1.55.1' } }, { name: 'codex' }, 'claude'] });
+  edit({ addons: [], kits: lost.resync.kits });
+  assert.equal(stack().state, 'in-sync');
+  assert.equal(h(['assemble', p]).code, 0);
+});
+
+test('status reads the Base and Toolchain layers from the pinned image without running it, and reports their coverage', () => {
   const image = layersImage();
   const p = project([withEgress(lint(sha.skills[0]), ['cdn.example.com'])], ['api.github.com', 'mine.example.com'], { BASE_TOKEN: '${localEnv:BASE_TOKEN}' });
   pinImage(p, image);
@@ -484,7 +530,7 @@ test('status reads the Base and Variant layers from the pinned image without run
   assert.deepEqual(d.layers, { known: true, image, read: [{ layer: 'Base' }, { layer: 'Toolchain', toolchain: 'node' }] });
 
   const by = Object.fromEntries(d.egress.domains.map((x) => [x.domain, x]));
-  assert.deepEqual(Object.keys(by), ['github.com', 'example.org', 'variant-docs.example.net', 'cdn.example.com', 'api.github.com', 'mine.example.com'], 'Base, then Variant, then the project');
+  assert.deepEqual(Object.keys(by), ['github.com', 'example.org', 'variant-docs.example.net', 'cdn.example.com', 'api.github.com', 'mine.example.com', 'anthropic.com', 'claude.ai', 'claude.com', 'openai.com', 'chatgpt.com'], 'Base, then Variant, then the project, then its Kits');
   assert.deepEqual(by['github.com'].declaredBy, [{ layer: 'Base', neededBy: 'top-level egress' }]);
   assert.deepEqual(by['variant-docs.example.net'].declaredBy, [{ layer: 'Toolchain', neededBy: 'addons[0] (mcp-remote "vdocs")' }]);
   assert.deepEqual(by['cdn.example.com'].declaredBy, [{ layer: 'Consuming Project', neededBy: 'addons[0] (skill "acme/skills/skills/lint")' }]);
@@ -496,7 +542,7 @@ test('status reads the Base and Variant layers from the pinned image without run
   const fresh = h(['status', p, '--skip-image-check', '--domain', 'fresh.example.io']).doc.egress.check;
   assert.deepEqual(fresh, { domain: 'fresh.example.io', allowed: false, allowedBy: [] });
 
-  // Base and Variant Named Secrets, names only, with whether each is set on the host.
+  // Base and Toolchain Secrets, names only, with whether each is set on the host.
   const secrets = Object.fromEntries(d.env.secrets.map((s) => [s.name, s]));
   assert.deepEqual(secrets.BASE_TOKEN, { name: 'BASE_TOKEN', layer: 'Base', neededBy: ['container-wide'], hostEnv: 'BASE_TOKEN', set: true });
   assert.equal(secrets.VARIANT_DOCS_TOKEN.layer, 'Toolchain');
@@ -515,7 +561,7 @@ test('status reads the Base and Variant layers from the pinned image without run
   assert.ok(!actions.includes('start'), `the image was never started: ${actions}`);
 });
 
-test('plan-disallow refuses a domain the Base or Variant layer, an entry or a parent domain needs, naming the needer; otherwise it removes it from the top level', () => {
+test('plan-disallow refuses a domain the Base or Toolchain layer, an entry or a parent domain needs, naming the needer; otherwise it removes it from the top level', () => {
   const image = layersImage();
   const top = ['github.com', 'variant-docs.example.net', 'cdn.example.com', 'api.example.org', 'img.shop.example.io', 'mine.example.com', 'shop.example.io', 'sub.cdn.example.com'];
   const p = project([withEgress(lint(sha.skills[0]), ['cdn.example.com'])], top);
@@ -564,7 +610,7 @@ test('plan-disallow refuses a domain the Base or Variant layer, an entry or a pa
   // Catches a plan that misses a needer status sees (the two filter the same declarations differently).
   assert.equal(h(['status', p, '--skip-image-check', '--domain', 'mine.example.com']).doc.egress.check.allowed, false);
 
-  // Without the image, the Base and Variant layers are unknown: the plan goes ahead and says so.
+  // Without the image, the Base and Toolchain layers are unknown: the plan goes ahead and says so.
   const q = project([], ['github.com']);
   const blind = h(['plan-disallow', q, 'github.com']);
   assert.equal(blind.code, 0, blind.log);
@@ -572,15 +618,15 @@ test('plan-disallow refuses a domain the Base or Variant layer, an entry or a pa
   assert.match(blind.doc.note, /could not be checked/);
 });
 
-test('plan-remove-secret refuses a name an MCP entry declares; plan-remove keeps a remoteEnv line the top level still needs (Q20); no value is shown', () => {
+test('plan-remove-secret refuses a name an MCP entry declares; plan-remove names what still declares a secret (Q20); no value is shown', () => {
   const image = layersImage();
   const both = { ...searchMcp, env: ['SEARCH_TOKEN', 'SHARED_TOKEN'], preset: 'web' };
   const p = project([both], undefined, {
     SEARCH_TOKEN: '${localEnv:SEARCH_TOKEN}', SHARED_TOKEN: '${localEnv:SHARED_TOKEN}', NPM_TOKEN: '${localEnv:MY_NPM}', BASE_TOKEN: '${localEnv:BASE_TOKEN}',
-  });
+  }, IMAGE, { secrets: ['SHARED_TOKEN', 'NPM_TOKEN', 'BASE_TOKEN', 'CLOUDFLARE_API_TOKEN'], kits: ['cloudflare'] });
   pinImage(p, image);
   const mf = join(p, '.devcontainer/addons.json');
-  writeFileSync(mf, JSON.stringify({ ...JSON.parse(readFileSync(mf, 'utf8')), secrets: ['SHARED_TOKEN', 'NPM_TOKEN', 'BASE_TOKEN', 'NO_LINE'] }));
+  writeFileSync(mf, JSON.stringify({ ...JSON.parse(readFileSync(mf, 'utf8')), secrets: ['SHARED_TOKEN', 'NPM_TOKEN', 'BASE_TOKEN', 'CLOUDFLARE_API_TOKEN', 'NO_LINE'] }));
   const env = { SEARCH_TOKEN: SECRET_VALUE, SHARED_TOKEN: SECRET_VALUE, MY_NPM: SECRET_VALUE, BASE_TOKEN: SECRET_VALUE };
   const before = files(p);
   const outs = [];
@@ -594,8 +640,8 @@ test('plan-remove-secret refuses a name an MCP entry declares; plan-remove keeps
   const rm = plan('plan-remove', p, '0');
   assert.equal(rm.code, 0, rm.log);
   assert.deepEqual(rm.doc.secretsWithEntry, [
-    { name: 'SEARCH_TOKEN', stillDeclaredBy: [], remoteEnv: 'delete', unsetOnHost: 'SEARCH_TOKEN' },
-    { name: 'SHARED_TOKEN', stillDeclaredBy: ['container-wide'], remoteEnv: 'keep' },
+    { name: 'SEARCH_TOKEN', stillDeclaredBy: [], unsetOnHost: 'SEARCH_TOKEN' },
+    { name: 'SHARED_TOKEN', stillDeclaredBy: ['container-wide'] },
   ]);
   // Removing the Preset that entry came from plans the same secrets.
   assert.deepEqual(plan('plan-remove-preset', p, 'web').doc.secretsWithEntries, rm.doc.secretsWithEntry);
@@ -608,30 +654,36 @@ test('plan-remove-secret refuses a name an MCP entry declares; plan-remove keeps
   const npm = plan('plan-remove-secret', p, 'NPM_TOKEN');
   assert.equal(npm.code, 0, npm.log);
   assert.deepEqual(npm.doc, {
-    ok: true, dir: p, name: 'NPM_TOKEN', layers: { known: true, image }, remove: { from: 'top-level secrets', name: 'NPM_TOKEN' }, remoteEnv: 'delete', unsetOnHost: 'MY_NPM',
+    ok: true, dir: p, name: 'NPM_TOKEN', layers: { known: true, image }, remove: { from: 'top-level secrets', name: 'NPM_TOKEN' }, stillDeclaredBy: [], removeHostEnv: true, unsetOnHost: 'MY_NPM',
   });
-  // The Base layer declares it too: the project's declaration goes, its remoteEnv line stays.
-  const baseTok = plan('plan-remove-secret', p, 'BASE_TOKEN').doc;
-  assert.equal(baseTok.remoteEnv, 'keep');
-  assert.deepEqual(baseTok.remoteEnvKeptFor, [{ name: 'BASE_TOKEN', layer: 'Base', neededBy: ['container-wide'] }]);
+  // The Base layer or a Kit declares it too: the project's declaration goes, the container still receives it.
+  for (const [name, by] of [['BASE_TOKEN', ['Base: container-wide']], ['CLOUDFLARE_API_TOKEN', ['Kit cloudflare: addons[0] (mcp "cloudflare")', 'Kit cloudflare: egress-proxy']]]) {
+    const kept = plan('plan-remove-secret', p, name).doc;
+    assert.deepEqual(kept.stillDeclaredBy, by);
+    assert.equal(kept.unsetOnHost, undefined, 'the host variable is still needed');
+  }
   assert.equal(plan('plan-remove-secret', p, 'NOPE').code, 1);
-  assert.equal(plan('plan-remove-secret', p, 'NO_LINE').doc.remoteEnv, 'none', 'no remoteEnv line to delete');
+  const noLine = plan('plan-remove-secret', p, 'NO_LINE').doc;
+  assert.deepEqual([noLine.ok, noLine.stillDeclaredBy, noLine.unsetOnHost], [true, [], undefined], 'the container never received it');
+  assert.doesNotMatch(outs.join('\n'), /remoteEnv/, 'the plans describe manifest changes, never a generated line');
   assert.deepEqual(files(p), before, 'the plans write nothing');
   assert.doesNotMatch(outs.join('\n'), new RegExp(SECRET_VALUE), 'a secret value never reaches the output');
 
-  // Applying the NPM_TOKEN plan as the agent would leaves a valid project.
+  // Applying the NPM_TOKEN plan as the agent would, then assembling, leaves a valid project without it.
   const m = JSON.parse(readFileSync(mf, 'utf8'));
   m.secrets = m.secrets.filter((x) => x !== 'NPM_TOKEN' && x !== 'NO_LINE');
+  delete m.hostEnv;
   writeFileSync(mf, JSON.stringify(m));
-  const dc = join(p, '.devcontainer/devcontainer.json');
-  writeFileSync(dc, readFileSync(dc, 'utf8').replace(/\n\s*"NPM_TOKEN": "\$\{localEnv:MY_NPM\}",/, ''));
-  assert.doesNotMatch(readFileSync(dc, 'utf8'), /NPM_TOKEN/, 'the remoteEnv line is gone');
+  const again = h(['assemble', p]);
+  assert.equal(again.code, 0, again.log);
+  assert.ok(again.doc.changed.includes('.devcontainer/devcontainer.json'));
+  assert.doesNotMatch(files(p).join(), /NPM_TOKEN/, 'the generated line is gone');
   const v = h(['validate', p]);
-  assert.deepEqual(v.doc.problems.filter((x) => !/digest-pinned/.test(x)), [], v.log);
-  assert.deepEqual(v.doc.secrets.map((x) => x.name), ['SEARCH_TOKEN', 'SHARED_TOKEN', 'BASE_TOKEN']);
+  assert.deepEqual(v.doc.problems, [], v.log);
+  assert.deepEqual(v.doc.secrets.map((x) => x.name), ['SEARCH_TOKEN', 'SHARED_TOKEN', 'BASE_TOKEN', 'CLOUDFLARE_API_TOKEN']);
 });
 
-test('plan-remove and plan-remove-preset name the Base or Variant layer that still allows a dropped domain or declares a dropped secret; unknown layers give a note, not a refusal', () => {
+test('plan-remove and plan-remove-preset name the Base or Toolchain layer that still allows a dropped domain or declares a dropped secret; unknown layers give a note, not a refusal', () => {
   const image = layersImage();
   const e = {
     ...searchMcp, preset: 'web', env: ['SEARCH_TOKEN', 'BASE_TOKEN'],
@@ -648,8 +700,8 @@ test('plan-remove and plan-remove-preset name the Base or Variant layer that sti
     { domain: 'variant-docs.example.net', stillAllowedBy: ['Toolchain: addons[0] (mcp-remote "vdocs")'] },
   ];
   const expectedSecrets = [
-    { name: 'SEARCH_TOKEN', stillDeclaredBy: [], remoteEnv: 'delete', unsetOnHost: 'SEARCH_TOKEN' },
-    { name: 'BASE_TOKEN', stillDeclaredBy: ['Base: container-wide'], remoteEnv: 'keep' },
+    { name: 'SEARCH_TOKEN', stillDeclaredBy: [], unsetOnHost: 'SEARCH_TOKEN' },
+    { name: 'BASE_TOKEN', stillDeclaredBy: ['Base: container-wide'] },
   ];
   const rm = h(['plan-remove', p, '0']);
   assert.equal(rm.code, 0, rm.log);
@@ -686,7 +738,7 @@ test('status names a Preset that is gone or invalid instead of offering a resync
   assert.equal(by.gone.resync, undefined);
 });
 
-test('status fails on a project without an Extension Manifest, and reports an unreachable Pinned Ref per entry', () => {
+test('status fails on a project without an Add-on Manifest, and reports an unreachable Pinned Ref per entry', () => {
   assert.equal(h(['status', join(root, 'nowhere'), '--skip-image-check']).code, 1);
   const p = project([lint('f'.repeat(40))]);
   const r = h(['status', p, '--skip-image-check']);
@@ -705,4 +757,56 @@ test('a failed image check is reported as unknown, never as "no newer image"', (
   assert.equal(r.doc.image.latest.ok, false);
   assert.equal(r.doc.image.latest.failed, 'resolve');
   assert.equal(r.doc.image.newerVerified, null);
+});
+
+test('status reports the add-ons token by name only when private add-ons exist, assembled or not', () => {
+  const p = join(root, `p${n++}`);
+  mkdirSync(p);
+  assert.equal(h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS]).code, 0);
+  const status = (env) => {
+    const r = h(['status', p, '--skip-image-check'], env);
+    assert.equal(r.code, 0, r.log);
+    assert.doesNotMatch(r.out, new RegExp(SECRET_VALUE));
+    return r.doc.env;
+  };
+  assert.equal(status().addonsPat, null);
+
+  const file = join(p, '.devcontainer/addons.json');
+  const manifest = JSON.parse(readFileSync(file, 'utf8'));
+  writeFileSync(file, JSON.stringify({ ...manifest, addons: [{ ...lint('a'.repeat(40)), private: true }] }));
+  const unset = status();
+  assert.deepEqual([unset.addonsPat.hostEnv, unset.addonsPat.set], ['DEV_SETUP_ADDONS_GITHUB_PAT', false]);
+  assert.match(unset.addonsPat.note, /DEV_SETUP_ADDONS_GITHUB_PAT unset/);
+  assert.ok(unset.missing.includes('DEV_SETUP_ADDONS_GITHUB_PAT'), 'H up stops without it');
+  assert.deepEqual(status({ DEV_SETUP_ADDONS_GITHUB_PAT: SECRET_VALUE }).addonsPat, { hostEnv: 'DEV_SETUP_ADDONS_GITHUB_PAT', set: true });
+  assert.equal(status(providerEnv({ set: ['DEV_SETUP_ADDONS_GITHUB_PAT'] })).addonsPat.set, true);
+  assert.equal(status(providerEnv({ failDry: true })).addonsPat.set, null);
+
+  // Without a lockfile, the compose file says what the build receives.
+  rmSync(join(p, '.devcontainer/addons.lock.json'));
+  assert.equal(status().addonsPat, null);
+  const compose = join(p, '.devcontainer/docker-compose.yml');
+  writeFileSync(compose, `${readFileSync(compose, 'utf8')}secrets:\n  git_pat:\n    environment: DEV_SETUP_GITHUB_PAT\n`);
+  const old = status().addonsPat;
+  assert.equal(old.hostEnv, 'DEV_SETUP_GITHUB_PAT');
+  assert.match(old.note, /repository PAT/);
+  // The same with a renamed variable: what the Egress Proxy gets says which one is the repository PAT.
+  writeFileSync(compose, readFileSync(compose, 'utf8').replace('    environment: DEV_SETUP_GITHUB_PAT\n', '    environment: ACME_PAT\n'));
+  assert.equal(status().addonsPat.note?.includes('repository PAT') ?? false, false, 'a separate token');
+  writeFileSync(compose, readFileSync(compose, 'utf8').replace(/^  egress-proxy:\n/m, '  egress-proxy:\n    environment:\n      DEV_SETUP_GITHUB_PAT: ${ACME_PAT:-}\n'));
+  assert.match(status().addonsPat.note, /repository PAT/);
+});
+
+test('a Preset entry that became private drifts a project that adopted it earlier, and resync carries the flag', () => {
+  const p = join(root, `p${n++}`);
+  mkdirSync(join(p, '.devcontainer'), { recursive: true });
+  const before = lint('a'.repeat(40));
+  writeFileSync(join(p, '.devcontainer/addons.json'), JSON.stringify({ addons: tag('flagged', [before]) }));
+  setPreset('flagged', { description: 'x', addons: [{ ...before, private: true }] });
+  const r = h(['status', p, '--skip-image-check']);
+  assert.equal(r.code, 0, r.log);
+  const preset = r.doc.presets.find((x) => x.name === 'flagged');
+  assert.equal(preset.state, 'drifted');
+  assert.deepEqual(preset.diff.changed.map((c) => [c.from.private, c.to.private]), [[undefined, true]]);
+  assert.deepEqual(preset.resync.entries, tag('flagged', [{ ...before, private: true }]));
 });

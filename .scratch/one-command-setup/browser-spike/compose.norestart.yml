@@ -1,0 +1,40 @@
+name: browser-spike-a7
+networks:
+  internal-net: { internal: true }
+x-hard: &hard
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  init: true
+services:
+  dev:
+    <<: *hard
+    build: ./dev
+    image: browser-spike-a7-dev
+    command: ["node", "/tests/page.mjs"]
+    networks: [internal-net]
+    volumes: ["./tests:/tests:ro"]
+  playwright:
+    <<: *hard
+    build: ./sidecar
+    image: browser-spike-a7-playwright
+    network_mode: "service:dev"
+    shm_size: 1gb
+    depends_on:
+      dev: { condition: service_started }
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:3333/',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
+      interval: 2s
+      timeout: 2s
+      start_period: 10s
+      retries: 5
+  mcp-gateway:
+    <<: *hard
+    build: ./gateway
+    image: browser-spike-a7-gateway
+    command: ["--config", "/gwcfg/servers.json"]
+    networks: [internal-net]
+    volumes: ["./gwcfg:/gwcfg:ro"]
+    environment:
+      PW_TEST_CONNECT_WS_ENDPOINT: ${PW_WS:-ws://dev:3333/}
+      PLAYWRIGHT_MCP_CONFIG: ${MCP_CFG:-/gwcfg/mcp.json}
+      PLAYWRIGHT_MCP_CDP_ENDPOINT: ${MCP_CDP:-}

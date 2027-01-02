@@ -141,10 +141,17 @@ test('assemble --kits selects only the chosen Agent Kit overlays and egress doma
       assert.ok(!codexProxy.allowDomains.includes(d), `codex-only must not allow ${d}`);
     }
 
-    // Default (no --kits): includes both claude and codex.
-    const both = await runSkill(baseArgs, { repo: REPO, kitsDir: pinnedKits });
+    // The choice is saved: a later run without --kits keeps it.
+    const again = await runSkill(baseArgs, { repo: REPO, kitsDir: pinnedKits });
+    assert.equal(again.code, 0, JSON.stringify(again.doc));
+    assert.deepEqual(again.doc.agents, ['codex']);
+
+    // Default (no --kits, nothing saved): includes both claude and codex.
+    const fresh = join(dir, 'fresh');
+    mkdirSync(fresh);
+    const both = await runSkill(baseArgs.map((a) => (a === dir ? fresh : a)), { repo: REPO, kitsDir: pinnedKits });
     assert.equal(both.code, 0, JSON.stringify(both.doc));
-    const bothProxy = JSON.parse(readFileSync(join(dir, '.devcontainer/egress-proxy.json'), 'utf8'));
+    const bothProxy = JSON.parse(readFileSync(join(fresh, '.devcontainer/egress-proxy.json'), 'utf8'));
     for (const d of ['anthropic.com', 'claude.ai', 'claude.com', 'openai.com', 'chatgpt.com']) {
       assert.ok(bothProxy.allowDomains.includes(d), `default assemble must allow ${d}`);
     }

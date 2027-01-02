@@ -31,17 +31,17 @@ function redactSecret(text, gitPat) {
   return text.split(gitPat).join('[REDACTED]').split(basic).join('[REDACTED]');
 }
 
-function git(cwd, args, { extraEnv } = {}) {
+function git(cwd, args, { extraEnv, hostCredentials } = {}) {
   return execFileSync('git', [
     // No hooks, no filters, no credential prompts: fetched content is data only.
-    '-c', 'core.hooksPath=/dev/null', '-c', 'credential.helper=', '-c', 'protocol.version=2', '-c', 'advice.detachedHead=false',
+    '-c', 'core.hooksPath=/dev/null', ...(hostCredentials ? [] : ['-c', 'credential.helper=']), '-c', 'protocol.version=2', '-c', 'advice.detachedHead=false',
     '-c', 'core.symlinks=true', '-c', 'filter.lfs.smudge=', '-c', 'filter.lfs.process=', '-c', 'filter.lfs.required=false',
     ...args,
   ], {
     cwd,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '', GIT_LFS_SKIP_SMUDGE: '1', ...extraEnv },
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '', GCM_INTERACTIVE: 'never', GIT_LFS_SKIP_SMUDGE: '1', ...extraEnv },
   });
 }
 
@@ -82,9 +82,10 @@ export function repoUrl(ownerRepo, gitBase = DEFAULT_GIT_BASE) {
 /**
  * Fetch exactly commit `sha` of `url` into a fresh temp directory and check out
  * its tree. Fails if the server returns anything other than that commit.
+ * `hostCredentials` lets the host's git credential helpers answer, without prompting.
  * @returns {{dir: string, cleanup: () => void}}
  */
-export function fetchBySha(url, sha, { tmpRoot = tmpdir(), cacheDir, gitPat } = {}) {
+export function fetchBySha(url, sha, { tmpRoot = tmpdir(), cacheDir, gitPat, hostCredentials } = {}) {
   if (!SHA.test(sha)) throw new Error(`refusing to fetch "${sha}": not a full 40-character commit SHA`);
   const dir = mkdtempSync(join(tmpRoot, 'dev-setup-fetch-'));
   const cleanup = () => rmSync(dir, { recursive: true, force: true });
@@ -101,7 +102,7 @@ export function fetchBySha(url, sha, { tmpRoot = tmpdir(), cacheDir, gitPat } = 
       }
     } else {
       git(dir, ['init', '-q', '--template=']);
-      git(dir, ['fetch', '-q', '--depth', '1', '--no-tags', '--no-recurse-submodules', url, sha], { extraEnv: authEnv });
+      git(dir, ['fetch', '-q', '--depth', '1', '--no-tags', '--no-recurse-submodules', url, sha], { extraEnv: authEnv, hostCredentials });
       const head = git(dir, ['rev-parse', '--verify', 'FETCH_HEAD^{commit}']).trim();
       if (head !== sha) throw new Error(`fetched ${head}, expected ${sha}`);
       git(dir, ['checkout', '-q', '--detach', sha]);

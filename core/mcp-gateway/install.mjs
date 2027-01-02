@@ -1,23 +1,22 @@
-// Installs pinned stdio MCP servers under ADR-0001 pnpm policy with exact-version cache reuse.
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+// Installs pinned stdio MCP servers, indirect dependencies included, from their lock under the
+// ADR-0001 pnpm policy, reusing an install of the same version and lock.
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { PNPM_POLICY, resolveBinPath } from './config.mjs';
 
-function isExactVersionInstalled(pkgDir, pkgName, version) {
-  const pkgJsonPath = join(pkgDir, 'package.json');
-  if (!existsSync(pkgJsonPath)) return false;
+function isInstalled(dir, pkgDir, { source: { npm, version }, lockfile }) {
   try {
-    const pkg = JSON.parse(readFileSync(pkgJsonPath, 'utf8'));
-    return pkg.name === pkgName && pkg.version === version;
+    const pkg = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8'));
+    return pkg.name === npm && pkg.version === version && readFileSync(join(dir, 'pnpm-lock.yaml'), 'utf8') === lockfile;
   } catch {
     return false;
   }
 }
 
 /**
- * Ensure every configured stdio MCP server is installed at its exact pinned version.
- * Reuses an already-installed directory when `package.json` matches `npm@version` exactly.
+ * Ensure every configured stdio MCP server is installed at its exact pinned version with exactly
+ * the packages its `lockfile` pins. Reuses a directory with that version and that lock.
  */
 export function installGatewayServers(servers, { mcpRoot, execFile = execFileSync, baseEnv = process.env }) {
   const resolved = [];
@@ -26,25 +25,27 @@ export function installGatewayServers(servers, { mcpRoot, execFile = execFileSyn
     const pkgDir = join(dir, 'node_modules', entry.source.npm);
     let cached = false;
 
-    if (isExactVersionInstalled(pkgDir, entry.source.npm, entry.source.version)) {
+    if (isInstalled(dir, pkgDir, entry)) {
       cached = true;
     } else {
       rmSync(dir, { recursive: true, force: true });
       mkdirSync(dir, { recursive: true });
       writeFileSync(
         join(dir, 'package.json'),
-        JSON.stringify({ name: `mcp-gateway-${entry.name}`, version: '0.0.0', private: true }),
+        JSON.stringify({ private: true, dependencies: { [entry.source.npm]: entry.source.version } }),
       );
-      execFile(
-        'pnpm',
-        ['add', '--save-exact', '--ignore-workspace', `${entry.source.npm}@${entry.source.version}`],
-        {
+      writeFileSync(join(dir, 'pnpm-lock.yaml'), entry.lockfile);
+      try {
+        execFile('pnpm', ['install', '--frozen-lockfile', '--ignore-workspace'], {
           cwd: dir,
           env: { ...baseEnv, ...PNPM_POLICY },
           stdio: ['ignore', 'pipe', 'pipe'],
           encoding: 'utf8',
-        },
-      );
+        });
+      } catch (err) {
+        rmSync(dir, { recursive: true, force: true }); // a half install must not be reused
+        throw err;
+      }
     }
 
     const binPath = resolveBinPath(pkgDir, entry.source.npm);

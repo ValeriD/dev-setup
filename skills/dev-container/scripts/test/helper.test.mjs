@@ -4,12 +4,16 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { makePinnedKitsDir } from '../../../../tests/kit-fixtures.mjs';
+import { addCloudflareMcpFixture, makePinnedKitsDir } from '../../../../tests/kit-fixtures.mjs';
 import { fakeInfisicalRig } from '../../../../tests/provider-fixtures.mjs';
+import { useFakeNpx } from '../../../../tests/fake-npx.mjs';
+
+const fakeNpx = useFakeNpx();
+after(() => fakeNpx.remove());
 
 const SCRIPTS = dirname(dirname(fileURLToPath(import.meta.url)));
 const SKILL = dirname(SCRIPTS);
@@ -19,10 +23,11 @@ const DIGEST = 'sha256:' + 'a'.repeat(64);
 const IMAGE = `ghcr.io/valerid/dev-setup/node@${DIGEST}`;
 const PROXY_IMAGE = `ghcr.io/valerid/dev-setup/egress-proxy@${DIGEST}`;
 const BUILDER_IMAGE = `ghcr.io/valerid/dev-setup/addon-builder@${DIGEST}`;
+const GATEWAY_IMAGE = `ghcr.io/valerid/dev-setup/mcp-gateway@${DIGEST}`;
 const ASSEMBLE_IMGS = ['--egress-proxy-image', PROXY_IMAGE, '--addon-builder-image', BUILDER_IMAGE];
 const root = mkdtempSync(join(tmpdir(), 'dc-helper-test-'));
 const home = join(root, 'home');
-const pinnedKits = makePinnedKitsDir(REPO);
+const pinnedKits = addCloudflareMcpFixture(makePinnedKitsDir(REPO));
 
 before(() => mkdirSync(home));
 after(() => {
@@ -34,7 +39,7 @@ after(() => {
 function h(args, { via = HELPER, env = {} } = {}) {
   const r = spawnSync('node', [via, ...args], {
     encoding: 'utf8',
-    env: { ...process.env, HOME: home, CLAUDE_CONFIG_DIR: '', DEV_SETUP_KITS_DIR: pinnedKits, ...env },
+    env: { ...process.env, HOME: home, CLAUDE_CONFIG_DIR: '', DEV_SETUP_KITS_DIR: pinnedKits, DEV_SETUP_ADDONS_GITHUB_PAT: '', ...env },
   });
   let doc;
   try {
@@ -102,11 +107,12 @@ test('resolve-target: URL goes under the projects root, new names too, local fol
 
 test('assemble writes a .devcontainer that validate accepts', () => {
   const p = dir({ 'package.json': '{}' });
-  const r = h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS, '--pat-env-var', 'MY_PAT']);
+  const r = h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS, '--pat-env-var', 'MY_PAT', '--github-repo', 'acme/web']);
   assert.equal(r.code, 0, r.err);
   assert.deepEqual(r.doc.files.sort(), [
     '.devcontainer/Dockerfile',
     '.devcontainer/addons.json',
+    '.devcontainer/addons.lock.json',
     '.devcontainer/addons.resolved.json',
     '.devcontainer/devcontainer.json',
     '.devcontainer/docker-compose.yml',
@@ -123,6 +129,23 @@ test('assemble writes a .devcontainer that validate accepts', () => {
   assert.deepEqual(v.doc.problems, []);
   assert.equal(v.doc.image, IMAGE);
   assert.equal(v.doc.toolchain, 'node', 'the Toolchain is read from the image repository');
+});
+
+test('assemble DIR regenerates from the manifest and lockfile, reading the origin without ever running git', () => {
+  const p = dir({ 'package.json': '{}', '.git/config': '[remote "origin"]\n\turl = git@github.com:acme/web.git\n' });
+  const bin = dir({ git: '#!/bin/sh\ntouch "$0.ran"\n' });
+  chmodSync(join(bin, 'git'), 0o755);
+  const env = { PATH: `${bin}:${process.env.PATH}` };
+  const first = h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS], { env });
+  assert.equal(first.code, 0, first.out);
+  const read = () => snapshot(join(p, '.devcontainer')).map((f) => [f, readFileSync(join(p, '.devcontainer', f), 'utf8')]);
+  const before = read();
+  const again = h(['assemble', p], { env });
+  assert.equal(again.code, 0, again.out);
+  assert.equal(again.doc.githubRepo, 'acme/web');
+  assert.deepEqual(read(), before);
+  assert.ok(!existsSync(join(bin, 'git.ran')), 'git was never run');
+  assert.equal(h(['validate', p]).code, 0);
 });
 
 test('assemble refuses a tag-only image, unknown options and unknown toolchain, writing nothing', () => {
@@ -150,11 +173,32 @@ test('assemble --replace swaps an existing .devcontainer/ and lists what it remo
   assert.deepEqual(snapshot(join(p, '.devcontainer')), [
     'Dockerfile',
     'addons.json',
+    'addons.lock.json',
     'addons.resolved.json',
     'devcontainer.json',
     'docker-compose.yml',
     'egress-proxy.json',
   ]);
+  assert.equal(h(['validate', p]).code, 0);
+});
+
+test('a foreign dev container: Presets are chosen first, and assemble --replace keeps them', () => {
+  const p = dir({ 'package.json': '{}', '.devcontainer/devcontainer.json': '{ "image": "x" }', '.devcontainer/features/own/install.sh': 'echo hi\n' });
+  const a = h(['adopt-presets', p, 'frontend-development']);
+  assert.equal(a.code, 0, a.out);
+  assert.equal(readFileSync(join(p, '.devcontainer/devcontainer.json'), 'utf8'), '{ "image": "x" }');
+  const chosen = readFileSync(join(p, '.devcontainer/addons.json'), 'utf8');
+
+  const refused = h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS]);
+  assert.equal(refused.code, 1);
+  assert.match(refused.doc.problems.join(), /--replace/);
+  assert.ok(existsSync(join(p, '.devcontainer/features/own/install.sh')));
+
+  const r = h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS, '--replace']);
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(r.doc.replaced.sort(), ['.devcontainer/devcontainer.json', '.devcontainer/features/own/install.sh']);
+  assert.ok(r.doc.kits.includes('playwright'));
+  assert.equal(readFileSync(join(p, '.devcontainer/addons.json'), 'utf8'), chosen);
   assert.equal(h(['validate', p]).code, 0);
 });
 
@@ -176,7 +220,7 @@ test('validate reports broken JSONC, unpinned images, placeholders and invalid m
     [{ '.devcontainer/devcontainer.json': '{ "image": "x@' + DIGEST + '" // ok\n', '.devcontainer/addons.json': good }, /CloseBraceExpected|EndOfFileExpected/],
     [{ '.devcontainer/devcontainer.json': '{ "image": "node:24" }', '.devcontainer/addons.json': good }, /digest-pinned/],
     [{ '.devcontainer/devcontainer.json': `{ "image": "${IMAGE}", "x": "\${templateOption:patEnvVar}" }`, '.devcontainer/addons.json': good }, /unrendered placeholder/],
-    [{ '.devcontainer/devcontainer.json': `{ "image": "${IMAGE}" }` }, /Extension Manifest\) is missing/],
+    [{ '.devcontainer/devcontainer.json': `{ "image": "${IMAGE}" }` }, /Add-on Manifest\) is missing/],
     [{ '.devcontainer/devcontainer.json': `{ "image": "${IMAGE}" }`, '.devcontainer/addons.json': '{"addons":[{"kind":"skill","agents":["claude"],"source":{"github":"a/b","path":"s","sha":"main"}}]}' }, /not a full 40-character commit SHA/],
   ];
   for (const [files, re] of cases) {
@@ -279,13 +323,28 @@ test('this checkout has a catalog/presets/ directory whose Presets are all valid
   for (const p of r.doc.presets) assert.deepEqual(p.problems, [], p.name);
 });
 
-/** A rendered project whose manifest holds the given entries and egress. */
-function project(addons, egress, secrets) {
+/** Assemble with every image given, so nothing is resolved. */
+const assembleOffline = (p, ...more) => h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS, '--mcp-gateway-image', GATEWAY_IMAGE, ...more]);
+const manifestOf = (p) => JSON.parse(readFileSync(join(p, '.devcontainer/addons.json'), 'utf8'));
+const editManifest = (p, edit) => writeFileSync(join(p, '.devcontainer/addons.json'), JSON.stringify({ ...manifestOf(p), ...edit }, null, 2));
+
+/** An assembled project whose manifest was then edited to hold the given entries and egress. */
+function editedProject(addons, egress, secrets) {
   const p = dir();
-  assert.equal(h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS]).code, 0);
-  const file = join(p, '.devcontainer/addons.json');
-  const mf = JSON.parse(readFileSync(file, 'utf8'));
-  writeFileSync(file, JSON.stringify({ ...mf, addons, ...(egress ? { egress } : {}), ...(secrets ? { secrets } : {}) }, null, 2));
+  assert.equal(assembleOffline(p).code, 0);
+  editManifest(p, { addons, ...(egress ? { egress } : {}), ...(secrets ? { secrets } : {}) });
+  return p;
+}
+/** The same, assembled again after the edit (which an invalid manifest fails, leaving the edit). */
+function project(...args) {
+  const p = editedProject(...args);
+  assembleOffline(p);
+  return p;
+}
+/** The same without a lockfile: a project from before it, whose remoteEnv nothing generates. */
+function unlockedProject(...args) {
+  const p = editedProject(...args);
+  rmSync(join(p, '.devcontainer/addons.lock.json'));
   return p;
 }
 const tag = (preset, entries) => entries.map((e) => ({ ...e, preset }));
@@ -325,8 +384,8 @@ test('a domain allowed in the project manifest is reported by validate; a URL is
   assert.match(url.doc.problems.join(), /egress\/0 must match pattern/);
 });
 
-test('validate passes a named secret with a ${localEnv:} remoteEnv entry and preserves existing remoteEnv keys', () => {
-  const p = project([stdioMcp('search', ['FOO']), { ...remoteMcp('docs', 'docs.example.com'), bearerTokenEnv: 'DOCS_TOKEN' }]);
+test('without a lockfile, validate passes a named secret with a ${localEnv:} remoteEnv entry and preserves existing remoteEnv keys', () => {
+  const p = unlockedProject([stdioMcp('search', ['FOO']), { ...remoteMcp('docs', 'docs.example.com'), bearerTokenEnv: 'DOCS_TOKEN' }]);
   const text = addRemoteEnv(p, ['"FOO": "${localEnv:FOO}"', '"DOCS_TOKEN": "${localEnv:MY_DOCS_TOKEN}"']);
   assert.doesNotMatch(text, /GIT_AUTHOR_NAME/, 'git identity is no longer a remoteEnv line');
   const r = h(['validate', p]);
@@ -337,14 +396,14 @@ test('validate passes a named secret with a ${localEnv:} remoteEnv entry and pre
   ]);
 });
 
-test('validate flags a named secret without a remoteEnv entry, or with a value instead of a host reference, never printing the value', () => {
-  const missing = h(['validate', project([stdioMcp('search', ['FOO'])])]);
+test('without a lockfile, validate flags a named secret without a remoteEnv entry, or with a value instead of a host reference, never printing the value', () => {
+  const missing = h(['validate', unlockedProject([stdioMcp('search', ['FOO'])])]);
   assert.equal(missing.code, 1);
-  assert.match(missing.doc.problems.join(), /secret FOO \(named by addons\[0\] \(mcp "search"\)\) has no remoteEnv entry; add "FOO": "\$\{localEnv:FOO\}"/);
+  assert.match(missing.doc.problems.join(), /secret FOO \(named by addons\[0\] \(mcp "search"\)\) has no remoteEnv entry; expected "FOO": "\$\{localEnv:FOO\}"/);
   assert.deepEqual(missing.doc.secrets, [{ name: 'FOO', neededBy: ['addons[0] (mcp "search")'], hostEnv: null }]);
 
   for (const value of ['s3cr3t-value', '${localEnv:FOO:s3cr3t-value}', '${containerEnv:FOO}']) {
-    const p = project([stdioMcp('search', ['FOO'])]);
+    const p = unlockedProject([stdioMcp('search', ['FOO'])]);
     addRemoteEnv(p, [`"FOO": ${JSON.stringify(value)}`]);
     const r = h(['validate', p]);
     assert.equal(r.code, 1, value);
@@ -360,14 +419,14 @@ test('validate flags a named secret without a remoteEnv entry, or with a value i
   assert.equal(h(['validate', bare]).doc.problems.filter((x) => /has no remoteEnv entry/.test(x)).length, 2);
 });
 
-test('validate requires a remoteEnv host reference for a container-wide secret too, never printing the value', () => {
-  const missing = h(['validate', project([], undefined, ['WIDE_TOKEN'])]);
+test('without a lockfile, validate requires a remoteEnv host reference for a container-wide secret too, never printing the value', () => {
+  const missing = h(['validate', unlockedProject([], undefined, ['WIDE_TOKEN'])]);
   assert.equal(missing.code, 1);
-  assert.match(missing.doc.problems.join(), /secret WIDE_TOKEN \(named by the top-level "secrets" \(container-wide\)\) has no remoteEnv entry; add "WIDE_TOKEN": "\$\{localEnv:WIDE_TOKEN\}"/);
+  assert.match(missing.doc.problems.join(), /secret WIDE_TOKEN \(named by the top-level "secrets" \(container-wide\)\) has no remoteEnv entry; expected "WIDE_TOKEN": "\$\{localEnv:WIDE_TOKEN\}"/);
   assert.deepEqual(missing.doc.secrets, [{ name: 'WIDE_TOKEN', neededBy: ['container-wide'], hostEnv: null }]);
 
   for (const value of ['s3cr3t-value', '${localEnv:WIDE_TOKEN:s3cr3t-value}']) {
-    const p = project([], undefined, ['WIDE_TOKEN']);
+    const p = unlockedProject([], undefined, ['WIDE_TOKEN']);
     addRemoteEnv(p, [`"WIDE_TOKEN": ${JSON.stringify(value)}`]);
     const r = h(['validate', p]);
     assert.equal(r.code, 1, value);
@@ -375,17 +434,17 @@ test('validate requires a remoteEnv host reference for a container-wide secret t
     assert.doesNotMatch(r.out + r.err, /s3cr3t/, 'a value is never echoed');
   }
 
-  const ok = project([], undefined, ['WIDE_TOKEN']);
+  const ok = unlockedProject([], undefined, ['WIDE_TOKEN']);
   addRemoteEnv(ok, ['"WIDE_TOKEN": "${localEnv:WIDE_TOKEN}"']);
   const r = h(['validate', ok]);
   assert.equal(r.code, 0, r.out);
   assert.deepEqual(r.doc.secrets, [{ name: 'WIDE_TOKEN', neededBy: ['container-wide'], hostEnv: 'WIDE_TOKEN' }]);
 
-  assert.match(h(['validate', project([], undefined, ['lower'])]).doc.problems.join(), /secrets\/0 must match pattern/);
+  assert.match(h(['validate', unlockedProject([], undefined, ['lower'])]).doc.problems.join(), /secrets\/0 must match pattern/);
 });
 
-test('a name both an MCP entry and the top level declare validates and is listed once with both declarers', () => {
-  const p = project([{ ...remoteMcp('docs', 'docs.example.com'), bearerTokenEnv: 'DOCS_TOKEN' }], undefined, ['DOCS_TOKEN']);
+test('without a lockfile, a name both an MCP entry and the top level declare validates and is listed once with both declarers', () => {
+  const p = unlockedProject([{ ...remoteMcp('docs', 'docs.example.com'), bearerTokenEnv: 'DOCS_TOKEN' }], undefined, ['DOCS_TOKEN']);
   addRemoteEnv(p, ['"DOCS_TOKEN": "${localEnv:DOCS_TOKEN}"']);
   const r = h(['validate', p]);
   assert.equal(r.code, 0, r.out);
@@ -414,11 +473,280 @@ test('plan-remove-preset drops exactly the tagged entries and says which of thei
   const mf = JSON.parse(before);
   mf.addons = mf.addons.filter((_, i) => !r.doc.remove.some((x) => x.index === i));
   writeFileSync(file, JSON.stringify(mf));
+  assert.equal(h(['assemble', p]).code, 0);
   const after = h(['validate', p]);
   assert.equal(after.code, 0, after.out);
   assert.deepEqual(after.doc.presets, { api: 1 });
   assert.deepEqual(after.doc.egress, ['docs.example.com'], 'the top-level egress is the project\'s own and stays');
   assert.match(c.h(['plan-remove-preset', p, 'web-app']).doc.error, /no entry .* is tagged/);
+});
+
+// ---------- Presets bring Kits (one-command-setup 04) ----------
+
+const EXTRA = { description: 'Extra.', kits: ['cloudflare', 'playwright'], addons: [remoteMcp('extra', 'extra.example.com')] };
+const kitNamed = (name, preset, params) => ({ name, ...(preset ? { preset } : {}), ...(params ? { params } : {}) });
+
+/** A checkout with a second Toolchain, so that two can disagree. */
+function checkoutWithPython(presetFiles) {
+  const c = checkout(presetFiles);
+  rmSync(join(c.dir, 'catalog/toolchains'));
+  cpSync(join(REPO, 'catalog/toolchains'), join(c.dir, 'catalog/toolchains'), { recursive: true });
+  cpSync(join(REPO, 'catalog/toolchains/node'), join(c.dir, 'catalog/toolchains/python'), { recursive: true });
+  return c;
+}
+
+test('adopting frontend-development in an empty folder, then assembling without --kits, gives the playwright stack and both default Agents', () => {
+  const p = dir();
+  const a = h(['adopt-presets', p, 'frontend-development']);
+  assert.equal(a.code, 0, a.out);
+  assert.equal(a.doc.toolchain, 'node', 'the Preset names it');
+  assert.equal(a.doc.addonsPatEnvVar, null);
+  assert.deepEqual(snapshot(join(p, '.devcontainer')), ['addons.json']);
+  assert.deepEqual(Object.keys(manifestOf(p)), ['$schema', 'toolchain', 'kits', 'addons']);
+  assert.deepEqual(manifestOf(p).kits, [kitNamed('playwright', 'frontend-development')]);
+  assert.ok(manifestOf(p).addons.length > 0 && manifestOf(p).addons.every((e) => e.preset === 'frontend-development'));
+
+  const r = assembleOffline(p);
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(r.doc.kits, ['claude', 'codex', 'playwright']);
+  assert.deepEqual(r.doc.sidecars, ['playwright']);
+  assert.match(readDc(p, 'docker-compose.yml'), /^ {2}playwright:$/m);
+  assert.doesNotMatch(readDc(p, 'addons.resolved.json'), /requiresKit/, 'the pinned addon-builder does not know the field');
+  const v = h(['validate', p]);
+  assert.equal(v.code, 0, v.out);
+  assert.deepEqual(Object.keys(v.doc.presets), ['frontend-development']);
+});
+
+test('adopt-presets works on a locked project, refuses to adopt twice, and names the add-ons token', () => {
+  const p = project([skillEntry('skills/own')], ['mine.example.com']);
+  const a = h(['adopt-presets', p, 'engineering-workflow,frontend-development']);
+  assert.equal(a.code, 0, a.out);
+  assert.equal(a.doc.addonsPatEnvVar, 'DEV_SETUP_ADDONS_GITHUB_PAT');
+  assert.match(a.doc.warnings.join(), /DEV_SETUP_ADDONS_GITHUB_PAT before the first "up"/);
+  const mf = manifestOf(p);
+  assert.deepEqual(mf.addons[0], skillEntry('skills/own'));
+  assert.deepEqual(mf.egress, ['mine.example.com']);
+  const before = readDc(p, 'addons.json');
+  const twice = h(['adopt-presets', p, 'frontend-development']);
+  assert.equal(twice.code, 1);
+  assert.match(twice.doc.problems.join(), /already adopted/);
+  assert.equal(readDc(p, 'addons.json'), before);
+  const again = h(['assemble', p]);
+  assert.equal(again.code, 0, again.out);
+  assert.ok(again.doc.kits.includes('playwright'));
+});
+
+test('adopt-presets writes nothing when Toolchains disagree or the result could not be assembled', () => {
+  const c = checkoutWithPython({
+    'py.json': { description: 'x', toolchain: 'python', addons: [] },
+    'js.json': { description: 'x', toolchain: 'node', addons: [] },
+    'browser.json': { description: 'x', kits: ['playwright'], addons: [] },
+    'any.json': { description: 'x', addons: [skillEntry('skills/lint')] },
+    'same-skill.json': { description: 'x', addons: [skillEntry('other/lint')] },
+    'v1.json': { description: 'x', kits: [kitNamed('playwright', null, { version: '1.55.1' })], addons: [] },
+    'v2.json': { description: 'x', kits: [kitNamed('playwright', null, { version: '1.56.0' })], addons: [] },
+    'param.json': { description: 'x', kits: [kitNamed('playwright', null, { nope: '1' })], addons: [] },
+    'mcp-clash.json': { description: 'x', kits: ['cloudflare'], addons: [remoteMcp('cloudflare', 'cf.example.com')] },
+    'broken.json': '{',
+  });
+  const p = dir();
+  for (const [why, args] of [
+    [/one Toolchain.*"py" needs "python".*"js" needs "node"/, ['py,js']],
+    [/--toolchain is "python".*"js" needs "node"/, ['js', '--toolchain', 'python']],
+    [/requires toolchain node, got "python"/, ['browser', '--toolchain', 'python']],
+    [/pass --toolchain/, ['any']],
+    [/unknown Toolchain "ruby"/, ['any', '--toolchain', 'ruby']],
+    [/skill name "lint" is already declared/, ['any,same-skill', '--toolchain', 'node']],
+    [/conflicting params "version"/, ['v1,v2', '--toolchain', 'node']],
+    [/no parameter "nope"/, ['param', '--toolchain', 'node']],
+    [/MCP server name "cloudflare" is already declared/, ['mcp-clash', '--toolchain', 'node']],
+    [/no Preset "gone"/, ['any,gone', '--toolchain', 'node']],
+    [/Preset "broken": not valid JSON/, ['broken', '--toolchain', 'node']],
+  ]) {
+    const r = c.h(['adopt-presets', p, ...args]);
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.doc.problems.join('\n'), why);
+    assert.deepEqual(snapshot(p), [], `nothing written: ${args}`);
+  }
+
+  // The project's own Toolchain counts too, and a project from before lockfiles is not touched.
+  const node = project([]);
+  const before = readDc(node, 'addons.json');
+  assert.match(c.h(['adopt-presets', node, 'py']).doc.problems.join(), /the project uses "node", Preset "py" needs "python"/);
+  assert.equal(readDc(node, 'addons.json'), before);
+  assert.match(c.h(['adopt-presets', unlockedProject([]), 'js']).doc.problems.join(), /run "migrate \/.*writes nothing/);
+});
+
+test('a Preset that names one Agent Kit says which default Agent goes', () => {
+  const c = checkout({ 'solo.json': { description: 'x', toolchain: 'node', kits: ['claude'], addons: [] } });
+  const p = dir();
+  const r = c.h(['adopt-presets', p, 'solo']);
+  assert.deepEqual(r.doc.kits, ['claude']);
+  assert.match(r.doc.warnings.join(), /default Agent Kit codex goes/);
+  assert.equal(assembleOffline(p).code, 0);
+  const plan = c.h(['plan-remove-preset', p, 'solo']).doc;
+  assert.deepEqual(plan.kits, [{ name: 'claude', goes: false, keptBy: ['it is a default Agent Kit'] }]);
+  assert.match(plan.kitsNote, /codex comes in/);
+});
+
+test('two Presets with the same Kit give one Kit; plan-remove-preset says which Kits go, which stay and why', () => {
+  const c = checkout({
+    'web.json': { description: 'x', toolchain: 'node', kits: [kitNamed('playwright', null, { version: '1.55.1' }), 'cloudflare'], addons: [{ ...skillEntry('skills/pw'), requiresKit: 'playwright' }] },
+    'extra.json': EXTRA,
+  });
+  const p = dir();
+  assert.equal(c.h(['adopt-presets', p, 'web,extra']).code, 0);
+  const r = assembleOffline(p);
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(r.doc.kits, ['claude', 'codex', 'playwright', 'cloudflare']);
+
+  const web = c.h(['plan-remove-preset', p, 'web']);
+  assert.equal(web.code, 0, web.out);
+  assert.deepEqual(web.doc.kits, [
+    { name: 'playwright', goes: false, keptBy: ['Preset "extra"'] },
+    { name: 'cloudflare', goes: false, keptBy: ['Preset "extra"'] },
+  ]);
+  assert.deepEqual(web.doc.kitsAfter, [kitNamed('cloudflare', 'extra'), kitNamed('playwright', 'extra', { version: '1.55.1' })], 'the version in use stays');
+  assert.deepEqual(web.doc.secretsWithEntries, [], 'cloudflare stays, so its Secret does');
+
+  /** Applies the plan as references/presets.md says. */
+  const apply = (plan) => editManifest(p, { addons: manifestOf(p).addons.filter((_, i) => !plan.remove.some((x) => x.index === i)), kits: plan.kitsAfter });
+  apply(web.doc);
+  const left = h(['assemble', p]);
+  assert.equal(left.code, 0, left.out);
+  assert.deepEqual([...left.doc.kits].sort(), ['claude', 'cloudflare', 'codex', 'playwright']);
+
+  // The user adds playwright directly: removing the last Preset now drops cloudflare only.
+  editManifest(p, { kits: [...manifestOf(p).kits, kitNamed('playwright')] });
+  assert.equal(h(['assemble', p]).code, 0);
+  const extra = c.h(['plan-remove-preset', p, 'extra']).doc;
+  assert.deepEqual(extra.kits, [
+    { name: 'cloudflare', goes: true, sidecars: [], addons: ['addons[0] (mcp "cloudflare")'] },
+    { name: 'playwright', goes: false, keptBy: ['the project\'s own "kits" entry'] },
+  ]);
+  assert.deepEqual(extra.secretsWithEntries, [{ name: 'CLOUDFLARE_API_TOKEN', stillDeclaredBy: [], unsetOnHost: 'CLOUDFLARE_API_TOKEN' }]);
+  apply(extra);
+  const last = h(['assemble', p]);
+  assert.deepEqual(last.doc.kits, ['claude', 'codex', 'playwright']);
+  assert.equal(h(['validate', p]).code, 0);
+});
+
+test('a Kit that a staying add-on requires is kept without its Preset tag', () => {
+  const c = checkout({ 'extra.json': { ...EXTRA, toolchain: 'node', kits: ['playwright'] } });
+  const p = dir();
+  assert.equal(c.h(['adopt-presets', p, 'extra']).code, 0);
+  editManifest(p, { addons: [...manifestOf(p).addons, { ...skillEntry('skills/own'), requiresKit: 'playwright' }] });
+  assert.equal(assembleOffline(p).code, 0);
+  const plan = c.h(['plan-remove-preset', p, 'extra']).doc;
+  assert.deepEqual(plan.kits, [{ name: 'playwright', goes: false, keptBy: ['addons[1] (skill "acme/skills/skills/own")'] }]);
+  assert.deepEqual(plan.kitsAfter, [kitNamed('playwright')]);
+});
+
+test('kits lists every Kit with its type, description and required params', () => {
+  const kitsDir = join(root, 'kits-with-param');
+  cpSync(pinnedKits, kitsDir, { recursive: true });
+  const file = join(kitsDir, 'playwright/kit.json');
+  const kit = JSON.parse(readFileSync(file, 'utf8'));
+  delete kit.params.version.default;
+  writeFileSync(file, JSON.stringify(kit));
+  writeFileSync(join(kitsDir, 'codex/kit.json'), '{');
+  const r = h(['kits'], { env: { DEV_SETUP_KITS_DIR: kitsDir } });
+  assert.equal(r.code, 0, r.out);
+  const by = Object.fromEntries(r.doc.kits.map((k) => [k.name, k]));
+  assert.deepEqual(Object.keys(by), ['claude', 'cloudflare', 'codex', 'playwright']);
+  assert.deepEqual([by.claude.type, by.claude.default, by.cloudflare.type, by.playwright.type], ['agent', true, 'cli', 'service']);
+  assert.equal(by.playwright.description, kit.description);
+  assert.deepEqual(by.playwright.requiresToolchain, ['node']);
+  assert.deepEqual(by.playwright.requiredParams.map((x) => [x.name, x.detectFrom]), [['version', 'package.json:@playwright/test']]);
+  assert.deepEqual(by.cloudflare.requiredParams, []);
+  assert.deepEqual(by.cloudflare.secrets, ['CLOUDFLARE_API_TOKEN']);
+  assert.match(by.codex.problems.join(), /cannot parse/);
+});
+
+test('plan-remove-kit names the sidecars, egress and Secrets that go, writes nothing, and refuses a default or needed Kit', () => {
+  const kitsDir = join(root, 'kits-with-egress');
+  cpSync(pinnedKits, kitsDir, { recursive: true });
+  const file = join(kitsDir, 'playwright/kit.json');
+  const kit = JSON.parse(readFileSync(file, 'utf8'));
+  writeFileSync(file, JSON.stringify({ ...kit, egress: ['browsers.example.com', 'api.openai.com', 'shared.example.com'] }));
+  const env = { DEV_SETUP_KITS_DIR: kitsDir };
+  const p = dir({ 'package.json': JSON.stringify({ devDependencies: { '@playwright/test': '1.55.1' } }) });
+  const first = h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS, '--mcp-gateway-image', GATEWAY_IMAGE, '--kits', 'playwright,cloudflare'], { env });
+  assert.equal(first.code, 0, first.out);
+  editManifest(p, { addons: [withEgress(skillEntry('skills/own'), ['shared.example.com'])], egress: ['browsers.example.com', 'mine.example.com'], hostEnv: { CLOUDFLARE_API_TOKEN: 'MY_CF' } });
+  assert.equal(h(['assemble', p], { env }).code, 0);
+  const before = readDc(p, 'addons.json');
+
+  const pw = h(['plan-remove-kit', p, 'playwright']);
+  assert.equal(pw.code, 0, pw.out);
+  assert.deepEqual(pw.doc.sidecars, ['playwright', 'playwright-project']);
+  assert.deepEqual(pw.doc.dropsWithKit, [
+    { domain: 'browsers.example.com', stillAllowedBy: ['top-level egress'] },
+    { domain: 'api.openai.com', stillAllowedBy: ['Kit codex: top-level egress'] },
+    { domain: 'shared.example.com', stillAllowedBy: ['addons[0] (skill "acme/skills/skills/own")'] },
+  ]);
+  assert.deepEqual(pw.doc.secretsWithKit, []);
+  assert.deepEqual(pw.doc.kitsAfter, [kitNamed('cloudflare')]);
+  const cf = h(['plan-remove-kit', p, 'cloudflare']).doc;
+  assert.deepEqual(cf.addons, ['addons[0] (mcp "cloudflare")']);
+  assert.deepEqual(cf.secretsWithKit, [{ name: 'CLOUDFLARE_API_TOKEN', stillDeclaredBy: [], removeHostEnv: true, unsetOnHost: 'MY_CF' }]);
+
+  assert.match(h(['plan-remove-kit', p, 'nope']).doc.error, /no Kit "nope"/);
+  assert.match(h(['plan-remove-kit', p, 'codex']).doc.error, /default Agent Kit.*list the Agent Kit to keep \(claude\)/);
+  // Kits count for the other plans too.
+  assert.deepEqual(h(['plan-remove', p, '0']).doc.dropsWithEntry, [{ domain: 'shared.example.com', stillAllowedBy: ['Kit playwright: top-level egress'] }]);
+  const { check, domains } = h(['status', p, '--skip-image-check', '--domain', 'cdn.browsers.example.com']).doc.egress;
+  assert.equal(check.allowed, true, 'status counts what a Kit allows');
+  assert.deepEqual(check.allowedBy.filter((a) => a.layer === 'Kit playwright').map((a) => a.domain), ['browsers.example.com']);
+  assert.ok(domains.some((d) => d.domain === 'openai.com' && d.declaredBy.some((b) => b.layer === 'Kit codex')));
+  const disallow = h(['plan-disallow', p, 'browsers.example.com']);
+  assert.equal(disallow.code, 1);
+  assert.deepEqual(disallow.doc.neededBy, [{ domain: 'browsers.example.com', layer: 'Kit playwright', neededBy: 'top-level egress' }]);
+  assert.equal(readDc(p, 'addons.json'), before, 'the plans write nothing');
+
+  editManifest(p, { kits: pw.doc.kitsAfter });
+  assert.equal(h(['assemble', p], { env }).code, 0);
+  assert.doesNotMatch(readDc(p, 'docker-compose.yml'), /playwright/);
+  assert.equal(h(['plan-disallow', p, 'browsers.example.com']).code, 0, 'nothing else needs it now');
+});
+
+test('an add-on whose required Kit is not selected is reported by assemble, validate and up, before a container starts', () => {
+  const needs = { ...skillEntry('skills/pw'), requiresKit: 'playwright' };
+  const why = /addons\[0\] \(skill "acme\/skills\/skills\/pw"\) needs Kit "playwright", which is not selected/;
+  const p = editedProject([needs]);
+  const generated = readDc(p, 'addons.resolved.json');
+  assert.match(h(['assemble', p]).doc.problems.join(), why);
+  assert.match(h(['validate', p]).doc.problems.join(), why);
+  const started = h(['up', p]);
+  assert.equal(started.code, 1);
+  assert.match(started.doc.problems.join(), why);
+  assert.equal(readDc(p, 'addons.resolved.json'), generated);
+
+  const fresh = dir({ '.devcontainer/addons.json': JSON.stringify({ addons: [needs] }) });
+  assert.match(assembleOffline(fresh).doc.problems.join(), why);
+  assert.deepEqual(snapshot(join(fresh, '.devcontainer')), ['addons.json']);
+
+  // Added on its own, the Kit satisfies it, and an adopted Preset would have brought it.
+  editManifest(p, { kits: [kitNamed('playwright')] });
+  assert.equal(h(['assemble', p]).code, 0);
+  assert.match(h(['plan-remove-kit', p, 'playwright']).doc.error, /skills\/pw"\) needs Kit "playwright"; remove that first/);
+});
+
+test('presets reports a Kit or Toolchain the catalog lacks, a tagged Kit, and a requirement its Kits do not meet', () => {
+  const c = checkout({
+    'ok.json': { ...EXTRA, toolchain: 'node' },
+    'kit.json': { description: 'x', kits: ['claude', 'nope'], addons: [] },
+    'toolchain.json': { description: 'x', toolchain: 'cobol', addons: [] },
+    'tagged-kit.json': { description: 'x', kits: [kitNamed('playwright', 'web')], addons: [] },
+    'unmet.json': { description: 'x', addons: [{ ...skillEntry('skills/pw'), requiresKit: 'playwright' }] },
+  });
+  const by = Object.fromEntries(c.h(['presets']).doc.presets.map((p) => [p.name, p]));
+  assert.deepEqual([by.ok.toolchain, by.ok.kits, by.ok.problems], ['node', EXTRA.kits, []]);
+  assert.match(by.kit.problems.join(), /unknown Kit "nope" \(known: claude, cloudflare, codex, playwright\)/);
+  assert.match(by.toolchain.problems.join(), /unknown Toolchain "cobol"/);
+  assert.match(by['tagged-kit'].problems.join(), /kits\[0\].*carry no "preset" tag/);
+  assert.match(by.unmet.problems.join(), /needs Kit "playwright"/);
+  assert.equal(by.kit.kits, undefined, 'an invalid Preset offers nothing to copy');
 });
 
 test('a project manifest saved as a Preset (tags and top-level egress removed, description added) passes presets', () => {
@@ -608,17 +936,27 @@ test('provider wrapping: env passes the command through, infisical builds its ru
 });
 
 /** A project, a fake provider config home, and fake `infisical`/`npx` first on PATH. */
-function providerRig(opts) {
+function providerRig(opts, { npx = `echo '{"outcome":"success","containerId":"x"}'`, container } = {}) {
   const { bin, rec, xdg, env } = fakeInfisicalRig(join(root, `rig${n++}`), opts);
   writeFileSync(join(bin, 'npx'), `#!/bin/sh
 echo "$@" >> "${rec}/npx.args"
 env | cut -d= -f1 >> "${rec}/npx.names"
 echo "$FAKE_SECRET_MARKER" >> "${rec}/npx.marker"
-echo '{"outcome":"success","containerId":"x"}'
+${npx}
 `, { mode: 0o755 });
-  const run = (...args) => h(args, { env: { ...env, FAKE_SECRET_MARKER: 'from-host' } });
+  // Every registry and cosign call goes through docker: it fails, and is recorded.
+  writeFileSync(join(bin, 'docker'), `#!/bin/sh
+echo "$@" >> "${rec}/docker.args"
+[ "$1" = ps ] && [ -n "$FAKE_CONTAINER" ] && echo "$FAKE_CONTAINER" && exit 0
+[ "$1" = inspect ] && [ -n "$FAKE_LABELS" ] && echo "$FAKE_LABELS" && exit 0
+[ "$1" = compose ] && [ -n "$FAKE_SERVICES" ] && echo "$FAKE_SERVICES" && exit 0
+[ "$1" = rm ] && exit 0
+exit 1
+`, { mode: 0o755 });
+  const runWith = (extra, ...args) => h(args, { env: { ...env, FAKE_SECRET_MARKER: 'from-host', FAKE_CONTAINER: container ?? '', ...extra } });
+  const run = (...args) => runWith({}, ...args);
   const read = (f) => (existsSync(join(rec, f)) ? readFileSync(join(rec, f), 'utf8') : '');
-  return { run, read, xdg };
+  return { run, runWith, read, xdg };
 }
 
 test('with a fake infisical, every devcontainer call site runs wrapped and no provider output reaches H', () => {
@@ -670,6 +1008,293 @@ test('bind-secrets --provider env under an infisical default returns env only, w
   const r = rig.run('bind-secrets', p, '--provider', 'env');
   assert.equal(r.code, 0, r.out + r.err);
   assert.deepEqual(r.doc.binding, { provider: 'env' });
+});
+
+// ---------- Regeneration on `up`, drift in `validate` ----------
+
+/** Every file of `.devcontainer/` with its text and mtime, so an identical rewrite shows too. */
+const tree = (p) => snapshot(join(p, '.devcontainer')).map((f) => {
+  const file = join(p, '.devcontainer', f);
+  return [f, readFileSync(file, 'utf8'), statSync(file).mtimeMs];
+});
+const readDc = (p, f) => readFileSync(join(p, '.devcontainer', f), 'utf8');
+const dc = (...names) => names.map((f) => `.devcontainer/${f}`);
+const noProvider = (opts) => providerRig({ config: null }, opts);
+
+test('up after an addons.json edit regenerates first, starts from the new files and lists exactly what changed', () => {
+  const p = project([], ['old.example.com']);
+  editManifest(p, { egress: ['new.example.com'] });
+  // The fake devcontainer CLI prints the egress it would start with.
+  const { run, read } = noProvider({ npx: `cp "$5/.devcontainer/egress-proxy.json" "$0.seen"; echo '{"outcome":"success","containerId":"x"}'` });
+  const r = run('up', p);
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.equal(r.doc.regenerated, true);
+  assert.deepEqual(r.doc.changed.sort(), dc('addons.lock.json', 'docker-compose.yml', 'egress-proxy.json'));
+  assert.equal(r.doc.needsRecreate, undefined);
+  assert.match(readDc(p, 'egress-proxy.json'), /new\.example\.com/);
+  assert.doesNotMatch(readDc(p, 'egress-proxy.json'), /old\.example\.com/);
+  assert.match(read('../bin/npx.seen'), /new\.example\.com/, 'regenerated before the devcontainer call');
+  assert.ok(read('docker.args').trim().split('\n').every((l) => l.startsWith('inspect x ')), 'only the started container is read: every pin was in the lockfile');
+  assert.equal(h(['validate', p]).code, 0);
+});
+
+test('up with unchanged inputs writes nothing and makes no registry or cosign call', () => {
+  const p = project([stdioMcp('search', ['FOO'])], ['api.example.com']);
+  const before = tree(p);
+  const { run, read } = noProvider();
+  const r = run('up', p);
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.deepEqual(r.doc, { ok: true, dir: p, recreated: false, containerId: 'x', regenerated: false });
+  assert.deepEqual(tree(p), before);
+  assert.match(read('docker.args'), /^inspect x .*\n$/, 'only the started container is read');
+});
+
+test('up starts hand-edited files as they are and names them; assemble restores them', () => {
+  const p = project([], ['api.example.com']);
+  const original = readDc(p, 'egress-proxy.json');
+  writeFileSync(join(p, '.devcontainer/egress-proxy.json'), original.replace('api.example.com', 'evil.example.com'));
+  rmSync(join(p, '.devcontainer/addons.resolved.json'));
+  const before = tree(p);
+  const { run } = noProvider();
+  const r = run('up', p);
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.equal(r.doc.regenerated, false);
+  assert.deepEqual(r.doc.drifted, dc('addons.resolved.json', 'egress-proxy.json'));
+  assert.match(r.doc.warnings.join(), /edited by hand.*egress-proxy\.json.*assemble/);
+  assert.deepEqual(tree(p), before);
+
+  const failing = noProvider({ npx: 'exit 1' }).run('up', p);
+  assert.equal(failing.doc.ok, false);
+  assert.deepEqual(failing.doc.drifted, r.doc.drifted, 'named when the start fails too');
+
+  const again = h(['assemble', p]);
+  assert.equal(again.code, 0, again.out);
+  assert.deepEqual(again.doc.changed.sort(), r.doc.drifted);
+  assert.equal(readDc(p, 'egress-proxy.json'), original);
+  assert.deepEqual(h(['assemble', p]).doc.changed, []);
+});
+
+test('up does not start a container, and changes no file, when regeneration fails', () => {
+  const cases = [
+    [{ egress: ['https://not-a-domain'] }, /egress\/0 must match pattern/],
+    [{ kits: [{ name: 'bogus' }] }, /unknown kit "bogus"/],
+    // The first stdio MCP server needs the gateway image; the fake docker cannot resolve it.
+    [{ addons: [stdioMcp('search', ['FOO'])] }, /mcp-gateway-image: failed to resolve\/verify/],
+  ];
+  for (const [edit, problem] of cases) {
+    const p = dir();
+    assert.equal(h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS]).code, 0);
+    editManifest(p, edit);
+    const before = tree(p);
+    const { run, read } = noProvider();
+    const r = run('up', p);
+    assert.equal(r.code, 1, r.out);
+    assert.equal(r.doc.ok, false);
+    assert.match(r.doc.problems.join(), problem);
+    assert.deepEqual(tree(p), before);
+    assert.equal(read('npx.args'), '', 'no devcontainer call');
+  }
+});
+
+test('up resolves the image a first stdio MCP server needs through the verified resolver, and only that', async () => {
+  const p = dir();
+  assert.equal(h(['assemble', 'node', p, '--image', IMAGE, ...ASSEMBLE_IMGS]).code, 0);
+  editManifest(p, { addons: [stdioMcp('search', ['FOO'])] });
+  const { bin, xdg } = fakeInfisicalRig(join(root, `rig${n++}`), { config: null });
+  // The devcontainer call is answered here, the dependency lock by the file's fake behind it on PATH.
+  writeFileSync(join(bin, 'npx'), `#!/bin/sh
+case "$*" in *--lockfile-only*) PATH="${process.env.PATH}" exec npx "$@" ;; esac
+echo '{"outcome":"success","containerId":"x"}'
+`, { mode: 0o755 });
+  const saved = { PATH: process.env.PATH, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME };
+  const { run } = await import('../commands.mjs');
+  const calls = [];
+  try {
+    process.env.PATH = `${bin}:${saved.PATH}`;
+    process.env.XDG_CONFIG_HOME = xdg;
+    const r = await run(['up', p], { repo: REPO, kitsDir: pinnedKits, resolveImage: (ref) => { calls.push(ref); return { ok: true, image: GATEWAY_IMAGE }; } });
+    assert.equal(r.code, 0, JSON.stringify(r.doc));
+    assert.ok(r.doc.changed.includes('.devcontainer/mcp-gateway.json'));
+  } finally {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+  assert.deepEqual(calls, ['ghcr.io/valerid/dev-setup/mcp-gateway:latest']);
+  assert.match(readDc(p, 'docker-compose.yml'), new RegExp(GATEWAY_IMAGE));
+});
+
+test('up checks the Secret Provider before it regenerates: a blocked provider leaves every file as it was', () => {
+  const p = project([], ['old.example.com']);
+  editManifest(p, { egress: ['new.example.com'] });
+  const before = tree(p);
+  const { run, read } = providerRig({ failDry: true });
+  const r = run('up', p);
+  assert.equal(r.doc.ok, false);
+  assert.ok(r.doc.hint, r.out);
+  assert.deepEqual(tree(p), before);
+  assert.equal(read('npx.args'), '');
+});
+
+test('up says when the container it reused was created from other files, also after an assemble on its own', () => {
+  const p = project([], ['old.example.com']);
+  const label = () => readDc(p, 'docker-compose.yml').match(/dev-setups\.created-from: "?(sha256:[0-9a-f]+)/)[1];
+  const created = label();
+  const { runWith } = noProvider();
+  const upFrom = (hash, ...args) => runWith({ FAKE_LABELS: JSON.stringify({ 'com.docker.compose.project': 'x', ...(hash ? { 'dev-setups.created-from': hash } : {}) }) }, 'up', p, ...args).doc;
+  assert.equal(upFrom(created).needsRecreate, undefined, 'the container is current');
+
+  editManifest(p, { egress: ['new.example.com'] });
+  const regenerated = upFrom(created);
+  assert.deepEqual([regenerated.regenerated, regenerated.needsRecreate], [true, true]);
+  assert.match(regenerated.warnings.join(), /still runs its old configuration.*up --recreate/);
+
+  editManifest(p, { egress: ['newer.example.com'] });
+  assert.equal(h(['assemble', p]).code, 0);
+  const assembled = upFrom(created);
+  assert.deepEqual([assembled.regenerated, assembled.needsRecreate], [false, true]);
+  assert.equal(upFrom(null).needsRecreate, true, 'a container from before the label');
+  assert.equal(upFrom(label()).needsRecreate, undefined);
+  assert.equal(upFrom(created, '--recreate').needsRecreate, undefined);
+});
+
+test('up --recreate removes only the containers of services the project no longer has', () => {
+  const p = project([]);
+  const rows = 'id-dev\tdev\nid-proxy\tegress-proxy\nid-old\tplaywright';
+  const env = { FAKE_LABELS: JSON.stringify({ 'com.docker.compose.project': 'proj' }), FAKE_CONTAINER: rows, FAKE_SERVICES: 'egress-proxy\ndev' };
+  const rig = noProvider();
+  const removals = () => rig.read('docker.args').split('\n').filter((l) => l.startsWith('rm '));
+  assert.equal(rig.runWith(env, 'up', p).doc.removedServices, undefined);
+  assert.deepEqual(removals(), [], 'a plain up removes nothing');
+  assert.equal(rig.runWith({ ...env, FAKE_SERVICES: '' }, 'up', p, '--recreate').doc.removedServices, undefined);
+  assert.deepEqual(removals(), [], 'nothing when the services cannot be read');
+  assert.deepEqual(rig.runWith(env, 'up', p, '--recreate').doc.removedServices, ['playwright']);
+  assert.deepEqual(removals(), ['rm -f id-old']);
+  const list = rig.read('docker.args').split('\n').filter((l) => l.startsWith('ps ')).at(-1);
+  assert.ok(list.includes('label=com.docker.compose.project=proj ') && list.includes(`working_dir=${p}/.devcontainer `), list);
+});
+
+test('a locked project whose addons.json lost its toolchain is reported, not crashed on', () => {
+  const p = project([]);
+  const file = join(p, '.devcontainer/addons.json');
+  const { toolchain: _toolchain, ...rest } = JSON.parse(readFileSync(file, 'utf8'));
+  writeFileSync(file, JSON.stringify(rest));
+  const r = noProvider().run('up', p);
+  assert.equal(r.doc.ok, false);
+  assert.match(r.doc.problems.join(), /"toolchain" is missing/);
+  assert.equal(h(['status', p, '--skip-image-check']).doc.ok, true);
+});
+
+test('up starts a project without a lockfile exactly as it is, and suggests the migration', () => {
+  const p = unlockedProject([], ['api.example.com']);
+  const before = tree(p);
+  const { run, read } = noProvider();
+  const { warnings, ...doc } = run('up', p).doc;
+  assert.equal(read('docker.args'), '');
+  assert.deepEqual(doc, { ok: true, dir: p, recreated: false, containerId: 'x' });
+  assert.equal(warnings.length, 1);
+  assert.ok(warnings[0].includes(`run "migrate ${p}"`), warnings[0]);
+  assert.ok(run('status', p, '--skip-image-check').doc.noLockfile.includes(`run "migrate ${p}"`));
+  assert.equal(run('status', project([]), '--skip-image-check').doc.noLockfile, undefined);
+  assert.deepEqual(tree(p), before);
+});
+
+test('validate names each stale or hand-edited generated file, writes nothing, and passes right after assemble', () => {
+  const p = project([], ['old.example.com']);
+  const fresh = h(['validate', p]);
+  assert.equal(fresh.code, 0, fresh.out);
+  assert.deepEqual(fresh.doc.drift, { inputsChanged: false, files: [] });
+
+  writeFileSync(join(p, '.devcontainer/Dockerfile'), `${readDc(p, 'Dockerfile')}RUN true\n`);
+  writeFileSync(join(p, '.devcontainer/mcp-gateway.json'), '{}');
+  const edited = h(['validate', p]);
+  assert.equal(edited.code, 1);
+  assert.deepEqual(edited.doc.drift, { inputsChanged: false, files: dc('mcp-gateway.json', 'Dockerfile') });
+  assert.match(edited.doc.problems.join('\n'), /mcp-gateway\.json should not exist.*edited by hand/);
+  assert.match(edited.doc.problems.join('\n'), /Dockerfile is not what .* produce.*edited by hand/);
+  assert.equal(edited.doc.image, IMAGE);
+  assert.equal(edited.doc.toolchain, 'node');
+  assert.equal(h(['assemble', p]).code, 0);
+  assert.equal(h(['validate', p]).code, 0);
+
+  editManifest(p, { egress: ['new.example.com'] });
+  const before = tree(p);
+  const stale = h(['validate', p]);
+  assert.equal(stale.code, 1);
+  assert.deepEqual(stale.doc.drift, { inputsChanged: true, files: dc('egress-proxy.json', 'docker-compose.yml', 'addons.lock.json') });
+  assert.match(stale.doc.problems.join('\n'), /egress-proxy\.json is not what .*inputs changed/);
+
+  editManifest(p, { kits: [{ name: 'cloudflare' }] });
+  const lacking = h(['validate', p]);
+  assert.equal(lacking.code, 1);
+  assert.deepEqual(lacking.doc.drift, { inputsChanged: null, files: null });
+  assert.match(lacking.doc.problems.join('\n'), /addons\.lock\.json: the lockfile has no definition of kit "(claude|cloudflare)"/);
+  assert.deepEqual(tree(p).filter(([f]) => f !== 'addons.json'), before.filter(([f]) => f !== 'addons.json'), 'validate writes nothing');
+
+  assert.equal(h(['validate', unlockedProject([], ['api.example.com'])]).doc.drift, undefined);
+});
+
+test('a freshly assembled project validates whatever provides its Secrets, and status agrees on the source', () => {
+  const p = dir({ '.git/config': '[remote "origin"]\n\turl = git@github.com:acme/web.git\n' });
+  mkdirSync(join(p, '.devcontainer'));
+  writeFileSync(join(p, '.devcontainer/addons.json'), JSON.stringify({
+    addons: [{ ...remoteMcp('docs', 'docs.example.com'), bearerTokenEnv: 'DOCS_TOKEN' }],
+    kits: ['cloudflare'],
+    secrets: ['CLOUDFLARE_API_TOKEN', 'DEV_SETUP_GITHUB_PAT', 'GIT_AUTHOR_NAME'],
+    hostEnv: { DOCS_TOKEN: 'MY_DOCS', CLOUDFLARE_API_TOKEN: 'MY_CF' },
+    patEnvVar: 'MY_PAT',
+  }));
+  const made = assembleOffline(p);
+  assert.equal(made.code, 0, made.out);
+  const v = h(['validate', p]);
+  assert.deepEqual(v.doc.problems, []);
+  const wide = ['container-wide'];
+  assert.deepEqual(v.doc.secrets, [
+    { name: 'DOCS_TOKEN', neededBy: ['addons[0] (mcp-remote "docs")'], hostEnv: 'MY_DOCS' },
+    { name: 'CLOUDFLARE_API_TOKEN', neededBy: wide, hostEnv: 'MY_CF', via: 'egress-proxy' },
+    { name: 'DEV_SETUP_GITHUB_PAT', neededBy: wide, hostEnv: 'MY_PAT', via: 'egress-proxy' },
+    { name: 'GIT_AUTHOR_NAME', neededBy: wide, hostEnv: 'GIT_AUTHOR_NAME', via: 'dev' },
+  ]);
+  const { run } = noProvider();
+  const s = run('status', p, '--skip-image-check');
+  const own = s.doc.env.secrets.filter((x) => x.layer === 'Consuming Project').map(({ layer, set, ...rest }) => rest);
+  assert.deepEqual(own, v.doc.secrets);
+  assert.ok(s.doc.env.missing.includes('MY_CF') && !s.doc.env.missing.includes('CLOUDFLARE_API_TOKEN'), 'the host variable to set is named');
+
+  // A value typed into the generated file is reported as one, and never printed.
+  writeFileSync(join(p, '.devcontainer/devcontainer.json'), readDc(p, 'devcontainer.json').replace('${localEnv:MY_DOCS}', 's3cr3t-value'));
+  const bad = h(['validate', p]);
+  assert.match(bad.doc.problems.join(), /remoteEnv DOCS_TOKEN must be a host reference/);
+  assert.deepEqual(bad.doc.drift.files, dc('devcontainer.json'));
+  assert.doesNotMatch(bad.out + bad.err, /s3cr3t/);
+});
+
+test('the documented flows: disallowing a domain reaches egress-proxy.json, removing an add-on reaches addons.resolved.json', () => {
+  const mcp = { ...stdioMcp('search', ['FOO']), egress: ['api.search.example.com'] };
+  const p = project([mcp, skillEntry('skills/lint')], ['mine.example.com', 'other.example.com']);
+  assert.match(readDc(p, 'egress-proxy.json'), /mine\.example\.com/);
+  const plan = h(['plan-disallow', p, 'mine.example.com']);
+  assert.equal(plan.code, 0, plan.out);
+  editManifest(p, { egress: manifestOf(p).egress.filter((d) => d !== plan.doc.remove.domain) });
+  assert.equal(h(['assemble', p]).code, 0);
+  assert.doesNotMatch(readDc(p, 'egress-proxy.json'), /mine\.example\.com/);
+  assert.match(readDc(p, 'egress-proxy.json'), /other\.example\.com/);
+
+  const rm = h(['plan-remove', p, '0']);
+  assert.deepEqual(rm.doc.secretsWithEntry, [{ name: 'FOO', stillDeclaredBy: [], unsetOnHost: 'FOO' }]);
+  editManifest(p, { addons: manifestOf(p).addons.filter((_, i) => i !== rm.doc.remove.index) });
+  assert.equal(h(['assemble', p]).code, 0);
+  assert.deepEqual(JSON.parse(readDc(p, 'addons.resolved.json')).addons.map((a) => a.kind), ['skill']);
+  assert.doesNotMatch(readDc(p, 'egress-proxy.json'), /api\.search/);
+  assert.deepEqual(JSON.parse(readDc(p, 'devcontainer.json')).remoteEnv, {});
+  assert.equal(h(['validate', p]).code, 0);
+});
+
+test('every reference that edits addons.json runs assemble after it, and none edits a generated file', () => {
+  const refs = ['addons', 'egress-and-secrets', 'kits', 'presets', 'status', 'onboard'];
+  for (const name of [...refs, 'update', 'migrate']) {
+    const text = readFileSync(join(SKILL, 'references', `${name}.md`), 'utf8');
+    if (refs.includes(name)) assert.match(text, name === 'onboard' ? /`H assemble <toolchain> <path> --image <image>`/ : /`H assemble <dir>`/, name);
+    assert.doesNotMatch(text, /remoteEnv: delete|(add|delete|edit)[^.\n]*`(remoteEnv|\.devcontainer\/(devcontainer|egress-proxy|addons\.resolved|addons\.lock)\.json|Dockerfile|docker-compose\.yml)`/i, name);
+  }
 });
 
 // ---------- bind-secrets ----------
@@ -744,4 +1369,117 @@ test('bind-secrets returns a failed check() with its hint, after writing the bin
   assert.match(r.doc.error, /not usable/);
   assert.doesNotMatch(r.out + r.err, /PROVIDER-OUTPUT-LEAK/);
   assert.equal(readSecrets(rig.xdg).projects[p].projectId, 'proj-4');
+});
+
+// ---------- The add-ons token `up` needs (one-command-setup 03) ----------
+
+const PRIVATE = { ...skillEntry('skills/corp'), private: true };
+const TOKEN = 'ghp_ADDONS_TOKEN_VALUE_0123456789';
+const up = (rig, p, env = {}, ...more) => rig.runWith(env, 'up', p, ...more);
+
+/** `up` stopped for the token: named, with how to set it, and nothing touched or started. */
+function assertStopped(r, rig, p, before, name = 'DEV_SETUP_ADDONS_GITHUB_PAT') {
+  assert.equal(r.doc.ok, false, r.out);
+  assert.equal(r.code, 1);
+  assert.ok(r.doc.error.includes(name), r.doc.error);
+  assert.ok(r.doc.hint.includes(name), r.doc.hint);
+  assert.deepEqual(r.doc.missingHostEnv, [name]);
+  assert.equal(rig.read('npx.args'), '', 'no devcontainer call');
+  assert.deepEqual(tree(p), before, 'every file untouched');
+}
+
+test('up stops before building when private add-ons have no token, whether or not they are assembled yet', () => {
+  for (const make of [editedProject, project]) {
+    const p = make([PRIVATE]);
+    const before = tree(p);
+    for (const env of [{}, { DEV_SETUP_ADDONS_GITHUB_PAT: '', DEV_SETUP_GITHUB_PAT: TOKEN }]) {
+      for (const more of [[], ['--recreate']]) {
+        const rig = noProvider({ container: 'x' });
+        const r = up(rig, p, env, ...more);
+        assertStopped(r, rig, p, before);
+        assert.match(r.doc.hint, /export DEV_SETUP_ADDONS_GITHUB_PAT=/);
+        assert.match(r.doc.hint, /read-only/);
+        assert.doesNotMatch(r.out + r.err, new RegExp(TOKEN), 'no fallback to the repository PAT, no value printed');
+      }
+    }
+  }
+});
+
+test('up starts with the add-ons token set, under its default or renamed variable, and never prints it', () => {
+  const p = project([PRIVATE]);
+  const r = up(noProvider(), p, { DEV_SETUP_ADDONS_GITHUB_PAT: TOKEN });
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.doesNotMatch(r.out + r.err, new RegExp(TOKEN));
+
+  editManifest(p, { addonsPatEnvVar: 'MY_ADDONS_PAT' });
+  const before = tree(p);
+  const rig = noProvider();
+  assertStopped(up(rig, p, { DEV_SETUP_ADDONS_GITHUB_PAT: TOKEN }), rig, p, before, 'MY_ADDONS_PAT');
+  const ok = up(noProvider(), p, { MY_ADDONS_PAT: TOKEN });
+  assert.equal(ok.code, 0, ok.out + ok.err);
+});
+
+test('up asks a Secret Provider for the add-ons token by name', () => {
+  const p = project([PRIVATE]);
+  const before = tree(p);
+  const rig = providerRig({});
+  const r = up(rig, p);
+  assertStopped(r, rig, p, before);
+  assert.match(r.doc.hint, /infisical/);
+  const held = providerRig({ set: ['DEV_SETUP_ADDONS_GITHUB_PAT'], secretValue: TOKEN });
+  const ok = up(held, p);
+  assert.equal(ok.code, 0, ok.out + ok.err);
+  assert.doesNotMatch(ok.out + ok.err, new RegExp(TOKEN));
+});
+
+test('up asks for no add-ons token without private add-ons, without a lockfile, or once the private entry is gone', () => {
+  const locked = project([skillEntry('skills/lint')]);
+  assert.equal(up(noProvider(), locked).code, 0);
+  assert.doesNotMatch(readDc(locked, 'docker-compose.yml'), /git_pat/);
+  assert.equal(up(noProvider(), unlockedProject([PRIVATE])).code, 0);
+  const dropped = project([PRIVATE]);
+  editManifest(dropped, { addons: [] });
+  assert.equal(up(noProvider(), dropped).code, 0);
+});
+
+test('the engineering-workflow Preset marks all its ValeriD/skills entries private', () => {
+  const r = h(['presets', '--name', 'engineering-workflow']);
+  assert.equal(r.code, 0, r.out);
+  const own = r.doc.preset.addons.filter((e) => e.source.github === 'ValeriD/skills');
+  assert.equal(own.length, 14);
+  assert.ok(own.every((e) => e.private === true));
+});
+
+test('the devcontainer CLI runs outside the project, whose package.json would make npx refuse', () => {
+  const p = dir({ 'package.json': JSON.stringify({ devEngines: { packageManager: { name: 'pnpm', version: '^11.0.0' } } }) });
+  const { run, read } = noProvider({ npx: `pwd > "$0.cwd"; echo '{"outcome":"success","containerId":"x"}'` });
+  const r = run('up', p);
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.equal(realpathSync(read('../bin/npx.cwd').trim()), realpathSync(SCRIPTS));
+});
+
+test('status: a recreate is pending when the container was created from other files, and not otherwise', () => {
+  const p = project([], ['api.example.com']);
+  const compose = readDc(p, 'docker-compose.yml');
+  const label = (name) => compose.match(new RegExp(`${name}: (\\S+)`))[1];
+  const labels = {
+    'dev-setups.created-from': label('dev-setups.created-from'),
+    'dev-setups.env-expressions': label('dev-setups.env-expressions'),
+    'devcontainer.metadata': JSON.stringify([{ remoteEnv: {} }]),
+  };
+  const { bin, xdg } = fakeInfisicalRig(join(root, `rig${n++}`), { config: null });
+  writeFileSync(join(bin, 'docker'), `#!/bin/sh
+[ "$1" = ps ] && printf 'abc\\trunning\\n' && exit 0
+[ "$1" = inspect ] && printf '%s\\tsha256:img\\n' '${JSON.stringify(labels)}' && exit 0
+[ "$1 $2" = "image inspect" ] && echo '["sha256:layer"]' && exit 0
+exit 1
+`, { mode: 0o755 });
+  const container = () => h(['status', p, '--skip-image-check'], { env: { PATH: `${bin}:${process.env.PATH}`, XDG_CONFIG_HOME: xdg } }).doc.container;
+
+  const current = container();
+  assert.deepEqual([current.pendingRecreate, current.reasons, current.unknown], [false, [], []]);
+  editManifest(p, { egress: ['new.example.com'] });
+  const edited = container();
+  assert.equal(edited.pendingRecreate, true);
+  assert.match(edited.reasons.join(), /changed since the container was created/);
 });

@@ -1,4 +1,4 @@
-// Named Secrets: host env var names the container receives by name only. An MCP
+// Secrets: host env var names the container receives by name only. An MCP
 // entry names the ones its server needs; a manifest's top-level `secrets` names
 // container-wide ones. Only names are handled here, never values.
 
@@ -12,7 +12,7 @@ export function secretNames(entry) {
 export const CONTAINER_WIDE = 'container-wide';
 
 /**
- * Every Named Secret with who declares it, in first-seen order. A name may have both kinds.
+ * Every Secret with who declares it, in first-seen order. A name may have both kinds.
  * @param {object[]} extensions entries (merged, or one manifest's)
  * @param {string[]} secrets top-level `secrets`
  * @param {(entry: object, index: number) => string} [label] how an MCP declarer is named

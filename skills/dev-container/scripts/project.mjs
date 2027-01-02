@@ -1,16 +1,20 @@
-// Consuming Project operations: Variant discovery, target resolution, validation,
+// Consuming Project operations: Toolchain discovery, target resolution, validation,
 // host VS Code settings check, container lifecycle, and in-container pnpm lockfile commands.
 import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
-import { CONTAINER_WIDE } from './addons/index.mjs';
-import { devcontainer, tail } from './docker.mjs';
+import { CONTAINER_WIDE, ManifestError } from './addons/index.mjs';
+import { addonsPatVarNeeded, assembleProject, lockfileHint, renderFromDisk } from './assembler.mjs';
+import { devcontainer, docker, providerBlock, tail } from './docker.mjs';
 import { UsageError } from './errors.mjs';
+import { LOCK_FILE } from './lockfile.mjs';
 import {
+  composeCreatedFrom, CREATED_FROM_LABEL,
   composeFiles, countTags, LOCAL_ENV_REF, manifestProblems, readJson, readJsonc,
-  resolveDevcontainerImage, secretsNeededBy,
+  resolveDevcontainerImage, secretsNeededBy, secretSource,
 } from './manifests.mjs';
-import { DIGEST_REF, repositoryOf } from './registry.mjs';
+import { DIGEST_REF, repositoryOf, verifySignedImage } from './registry.mjs';
+import { envPresence } from './secret-provider.mjs';
 
 export const LOCKFILES = ['pnpm-lock.yaml', 'package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock'];
 /** Host VS Code user settings that ADR 0003's mitigations rely on. */
@@ -123,7 +127,7 @@ export function validate([dir], _, { repo }) {
         remoteEnv = value.remoteEnv;
         if (typeof image !== 'string' || !DIGEST_REF.test(image)) problems.push(`${resolved.source}: "image" must be digest-pinned (…@sha256:<64 hex>), got ${JSON.stringify(image)}`);
         // Also scan any referenced Compose file and generated egress-proxy.json for unrendered placeholders.
-        const extraFiles = [...composeFiles(value), 'generated/egress-proxy.json'];
+        const extraFiles = [...composeFiles(value), 'egress-proxy.json'];
         for (const rel of extraFiles) {
           const p = join(project, '.devcontainer', rel);
           if (existsSync(p)) {
@@ -135,8 +139,9 @@ export function validate([dir], _, { repo }) {
     for (const m of text.matchAll(PLACEHOLDER)) problems.push(`.devcontainer/devcontainer.json: unrendered placeholder ${m[0]}`);
   }
 
-  let entries, presetTags, secrets, egress;
-  if (!existsSync(mfFile)) problems.push(`${relative(project, mfFile)} (Extension Manifest) is missing`);
+  const locked = existsSync(join(project, LOCK_FILE));
+  let entries, presetTags, secrets, egress, drift;
+  if (!existsSync(mfFile)) problems.push(`${relative(project, mfFile)} (Add-on Manifest) is missing`);
   else {
     const { value: manifest, error } = readJson(mfFile);
     if (error) problems.push(`.devcontainer/addons.json: ${error}`);
@@ -145,18 +150,66 @@ export function validate([dir], _, { repo }) {
       for (const p of found) problems.push(`.devcontainer/addons.json: ${p}`);
       if (!found.length) {
         entries = manifest.addons.length;
-        presetTags = countTags(manifest.addons);
+        presetTags = countTags(manifest);
         egress = manifest.egress ?? [];
         // Only once devcontainer.json is readable: otherwise its own problem is already reported.
-        if (dcRead) secrets = checkSecrets(manifest, remoteEnv, problems);
+        if (dcRead) secrets = locked ? lockedSecrets(project, manifest, remoteEnv, problems) : checkSecrets(manifest, remoteEnv, problems);
+        if (locked) drift = checkDrift(project, problems);
       }
     }
   }
-  return { doc: { ok: problems.length === 0, dir: project, image, toolchain: toolchainOfImage(repo, image), entries, presets: presetTags, egress, secrets, problems } };
+  return { doc: { ok: problems.length === 0, dir: project, image, toolchain: toolchainOfImage(repo, image), entries, presets: presetTags, egress, secrets, ...(drift ? { drift } : {}), problems } };
 }
 
+const DRIFT = {
+  missing: 'is missing',
+  unexpected: 'should not exist',
+  different: 'is not what addons.json and addons.lock.json produce',
+};
+
 /**
- * Every Named Secret the project manifest declares, on an MCP entry (stdio `env`, remote
+ * Compares the generated files of a project with a lockfile to what its manifest and lockfile
+ * produce, and pushes one problem per file that differs. `inputsChanged`: the inputs are not the
+ * ones the files were generated from, so `up` regenerates; otherwise a difference was made in the
+ * file itself. `files` is null when nothing can be rendered.
+ */
+function checkDrift(project, problems) {
+  let rendered;
+  try {
+    rendered = renderFromDisk(project);
+  } catch (err) {
+    if (!(err instanceof ManifestError)) throw err;
+    problems.push(...err.problems.map((p) => `the generated files cannot be checked against .devcontainer/addons.json and ${LOCK_FILE}: ${p}`));
+    return { inputsChanged: null, files: null };
+  }
+  const inputsChanged = rendered.inputHash !== rendered.lockedHash;
+  const why = inputsChanged ? 'the project\'s inputs changed since it was generated' : EDITED;
+  const fix = `run "assemble ${project}"`;
+  for (const { file, state } of rendered.differing) problems.push(`${file} ${DRIFT[state]} (${why}); ${fix}`);
+  if (inputsChanged) problems.push(`${LOCK_FILE} is stale (${why}); ${fix}`);
+  return { inputsChanged, files: [...rendered.differing.map((d) => d.file), ...(inputsChanged ? [LOCK_FILE] : [])] };
+}
+
+/** Why a generated file differs although the inputs did not change. */
+const EDITED = 'edited by hand, or generated by another version of dev-setups';
+
+/**
+ * The project manifest's Secrets and where each comes from, for a project with a lockfile. The
+ * lines are generated, so a missing or changed one is drift; only a literal value is reported here.
+ */
+function lockedSecrets(project, manifest, remoteEnv, problems) {
+  return [...secretsNeededBy(manifest)].map(([name, neededBy]) => {
+    const source = secretSource(project, remoteEnv, name);
+    if (!source.via && !source.hostEnv && remoteEnv && Object.hasOwn(remoteEnv, name)) problems.push(literalSecret(name));
+    return { name, neededBy, ...source };
+  });
+}
+
+const literalSecret = (name) => `.devcontainer/devcontainer.json: remoteEnv ${name} must be a host reference like "\${localEnv:${name}}", never a value (its current value is not shown)`;
+
+/**
+ * For a project without a lockfile, whose `remoteEnv` nothing generates.
+ * Every Secret the project manifest declares, on an MCP entry (stdio `env`, remote
  * `bearerTokenEnv`) or container-wide (top-level `secrets`), must reach the container through a
  * `remoteEnv` entry that references a host variable. Pushes problems (names only, never a value)
  * and returns [{ name, neededBy, hostEnv }], one per name.
@@ -167,9 +220,8 @@ export function checkSecrets(manifest, remoteEnv, problems) {
   return [...secretsNeededBy(manifest)].map(([name, by]) => {
     const value = env && Object.hasOwn(env, name) ? env[name] : undefined;
     const ref = typeof value === 'string' ? value.match(LOCAL_ENV_REF) : null;
-    const fix = `"${name}": "\${localEnv:${name}}"`;
-    if (value === undefined) problems.push(`.devcontainer/devcontainer.json: secret ${name} (named by ${by.map((b) => (b === CONTAINER_WIDE ? 'the top-level "secrets" (container-wide)' : b)).join(', ')}) has no remoteEnv entry; add ${fix}`);
-    else if (!ref) problems.push(`.devcontainer/devcontainer.json: remoteEnv ${name} must be a host reference like ${fix}, never a value (its current value is not shown)`);
+    if (value === undefined) problems.push(`.devcontainer/devcontainer.json: secret ${name} (named by ${by.map((b) => (b === CONTAINER_WIDE ? 'the top-level "secrets" (container-wide)' : b)).join(', ')}) has no remoteEnv entry; expected "${name}": "\${localEnv:${name}}"`);
+    else if (!ref) problems.push(literalSecret(name));
     return { name, neededBy: by, hostEnv: ref ? ref[1] : null };
   });
 }
@@ -202,8 +254,107 @@ export function vscodeSettings(_, { settings }) {
 /** The result when the Secret Provider blocked a devcontainer call before it ran. */
 const blockedResult = (project, blocked) => ({ doc: { ok: false, dir: project, ...blocked } });
 
-export function up([dir], { recreate }) {
+/**
+ * Brings the generated files up to date with the project's inputs, for a project with a lockfile.
+ * Writes, and resolves images, only when the inputs changed or the lockfile lacks something they
+ * need. Files edited by hand are left as they are and named.
+ * @returns {{doc: object}} the fields `up` reports; `ok: false` when the container must not start
+ */
+function syncGenerated(project, { repo, kitsDir, resolveImage = verifySignedImage }) {
+  if (!existsSync(join(project, LOCK_FILE))) {
+    return { warnings: [`started as it is: the project has no ${LOCK_FILE}, so dev-setups cannot regenerate or update it. To change that, ${lockfileHint(project)}`] };
+  }
+  try {
+    let current = null;
+    try {
+      current = renderFromDisk(project);
+    } catch (err) {
+      if (!(err instanceof ManifestError)) throw err; // assembleProject resolves what is missing, or reports it
+    }
+    if (current && current.inputHash === current.lockedHash) {
+      const drifted = current.differing.map((d) => d.file);
+      return {
+        regenerated: false,
+        ...(drifted.length ? {
+          drifted,
+          warnings: [`started with files that are not what addons.json and addons.lock.json produce (${EDITED}), so the container's restrictions may differ from the ones declared: ${drifted.join(', ')}. "assemble ${project}" restores them`],
+        } : {}),
+      };
+    }
+    const { changed, warnings } = assembleProject({ repo, ...(kitsDir ? { kitsDir } : {}), projectDir: project, resolveImage });
+    return { regenerated: true, changed, ...(warnings ? { warnings } : {}) };
+  } catch (err) {
+    if (!(err instanceof ManifestError)) throw err;
+    return { ok: false, error: 'the generated files could not be brought up to date with .devcontainer/addons.json; nothing was written and the container was not started', problems: err.problems };
+  }
+}
+
+/** The labels of a container; empty when it cannot be inspected. */
+function containerLabels(id) {
+  const r = docker(['inspect', id, '--format', '{{json .Config.Labels}}']);
+  try {
+    return (r.code === 0 && JSON.parse(r.out)) || {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Removes the containers of services the project no longer has, such as the sidecar of a removed
+ * Kit: the devcontainer CLI leaves them running. Only containers of this project's folder and
+ * Compose project count. Returns the services removed.
+ */
+function removeOrphans(project, composeProject) {
+  if (!composeProject) return [];
+  const dir = join(project, '.devcontainer');
+  const services = docker(['compose', '-f', join(dir, 'docker-compose.yml'), '--profile', '*', 'config', '--services']);
+  const wanted = services.out.split('\n').filter(Boolean);
+  if (services.code !== 0 || !wanted.includes('dev')) return [];
+  const ps = docker([
+    'ps', '-a', '--filter', `label=com.docker.compose.project=${composeProject}`, '--filter', `label=com.docker.compose.project.working_dir=${dir}`,
+    '--filter', 'label=com.docker.compose.oneoff=False', '--format', '{{.ID}}\t{{.Label "com.docker.compose.service"}}',
+  ]);
+  if (ps.code !== 0) return [];
+  return ps.out.split('\n').filter(Boolean).map((l) => l.split('\t'))
+    .filter(([id, service]) => service && !wanted.includes(service) && docker(['rm', '-f', id]).code === 0)
+    .map(([, service]) => service);
+}
+
+/**
+ * The result that stops `up` when the project has private add-ons and no add-ons PAT, else null.
+ * Asked on every `up`, a plain start included: whether the devcontainer CLI will build is its
+ * own decision (a pruned image builds again), and a build without the token fails.
+ */
+function addonsPatBlock(project, { repo, kitsDir }) {
+  const name = addonsPatVarNeeded({ repo, kitsDir, projectDir: project });
+  if (!name) return null;
+  const { provider, set } = envPresence(project, [name]);
+  if (set[name]) return null;
+  const token = 'a fine-grained GitHub token with read-only Contents access to the private add-on repositories only';
+  const how = provider.name === 'env'
+    ? `export ${name}=<${token}> on the host`
+    : `add ${name} (${token}) in ${provider.name}, in the project and environment bound`;
+  return {
+    error: set[name] === null
+      ? `cannot tell whether ${name}, which private Agent Add-ons need, is set; the container was not started`
+      : `private Agent Add-ons need a token in ${name}, which is unset or empty; the container was not started and no file was changed`,
+    hint: set[name] === null ? `${provider.hint}; ${name} has to be readable through ${provider.name}` : `${how}, then run "up ${project}" again`,
+    missingHostEnv: [name],
+  };
+}
+
+/**
+ * Order matters: an unusable Secret Provider, a missing add-ons PAT or a failed regeneration
+ * stops before anything changes.
+ */
+export function up([dir], { recreate }, ctx) {
   const project = resolve(dir);
+  const unusable = providerBlock(project);
+  if (unusable) return blockedResult(project, unusable);
+  const noToken = addonsPatBlock(project, ctx);
+  if (noToken) return blockedResult(project, noToken);
+  const synced = syncGenerated(project, ctx);
+  if (synced.ok === false) return { doc: { ok: false, dir: project, ...synced } };
   const args = ['up', '--workspace-folder', project];
   if (recreate) args.push('--remove-existing-container');
   const r = devcontainer(args, { project });
@@ -213,9 +364,21 @@ export function up([dir], { recreate }) {
     result = JSON.parse(r.out.trim().split('\n').pop());
   } catch { /* reported below */ }
   if (r.code !== 0 || result.outcome !== 'success') {
-    return { doc: { ok: false, dir: project, outcome: result.outcome ?? 'error', log: tail(r.err + '\n' + r.out) } };
+    return { doc: { ok: false, dir: project, outcome: result.outcome ?? 'error', log: tail(r.err + '\n' + r.out), ...synced } };
   }
-  return { doc: { ok: true, dir: project, recreated: !!recreate, containerId: result.containerId } };
+  const createdFrom = existsSync(join(project, LOCK_FILE)) ? composeCreatedFrom(project) : null;
+  if (createdFrom) {
+    const labels = containerLabels(result.containerId);
+    if (recreate) {
+      const removed = removeOrphans(project, labels['com.docker.compose.project']);
+      if (removed.length) synced.removedServices = removed;
+    } else if (labels['com.docker.compose.project'] && labels[CREATED_FROM_LABEL] !== createdFrom) {
+      // The devcontainer CLI reuses an existing container as it was created, also after an `assemble` on its own.
+      synced.needsRecreate = true;
+      synced.warnings = [...(synced.warnings ?? []), 'the container already existed and still runs its old configuration; the current files apply after "up --recreate"'];
+    }
+  }
+  return { doc: { ok: true, dir: project, recreated: !!recreate, containerId: result.containerId, ...synced } };
 }
 
 export function firstLockfile([dir]) {

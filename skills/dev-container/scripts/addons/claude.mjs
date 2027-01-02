@@ -1,4 +1,4 @@
-// Claude delivery of plugins and hooks. Each Extension Layer gets a generated
+// Claude delivery of plugins and hooks. Each Add-on Layer gets a generated
 // `directory` marketplace (root-owned, read in place at runtime: no clone, no
 // seed, no auto-update) whose plugin contents are copied from commits pinned by
 // SHA, plus root-owned hook scripts. The result is a managed-settings fragment:
@@ -101,7 +101,7 @@ function fetchHook(entry, hooksDir, index, gitBase, fetchOpts) {
  * Install one layer's Claude plugins and hooks and return the managed-settings
  * fragment that enables them. A marketplace is generated even when the layer has
  * no plugins, so the strict marketplace allowlist always names it.
- * @param {object[]} entries the layer's extensions (any kind; only plugin/hook are used)
+ * @param {object[]} entries the layer's add-ons (any kind; only plugin/hook are used)
  * @param {{layer: string, marketplaces: string, hooks: string, containerMarketplaces?: string, containerHooks?: string, gitBase: string}} o
  */
 export function installClaude(entries, { layer, marketplaces, hooks, containerMarketplaces = marketplaces, containerHooks = hooks, gitBase, cacheDir, gitPat }) {

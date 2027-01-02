@@ -1,47 +1,43 @@
-# Update the image
+# Update images and definitions
 
-Move a Consuming Project to the newest published, verified image of its Toolchain. Work through the steps in order; each ends on the condition in **bold**.
+Move a Consuming Project to the newest verified images (Toolchain, Egress Proxy, MCP Gateway, Add-on Builder, Kit Images) and to the Base, Toolchain and Kit definitions of the dev-setups checkout. Nothing else ever changes a project's versions. Work through the steps in order; each ends on the condition in **bold**.
 
-The digest is the project's trust anchor. A digest reaches `devcontainer.json` only from a `verify-image` result with `verified: true`, and only after the user says yes. When verification fails, the project stays exactly as it is.
+## 1. Preview
 
-## 1. Read the current image
+Kit versions and definitions come from the checkout, so it has to be current: run `git -C <repo from H check> fetch` and compare it with its upstream. If it is behind, ask the user to pull it, or to go on with what it has.
 
-Run `H validate <dir>`. `image` is the current digest-pinned reference and `toolchain` the Toolchain it belongs to.
+Run `H update <dir>` with a command timeout of 10 minutes, here and in step 3: it verifies the signature and provenance of every image, about 20 seconds each. It writes nothing.
 
-**Done when you hold `image` and `toolchain`.** If `validate` reports problems, or `toolchain` is null (the image is not one of this repository's Toolchains), show that and stop.
+An update also resolves the npm dependencies of every sidecar and stdio MCP server again. It is how to leave a lockfile whose definitions today's rules refuse: `up`, `assemble` and `validate` name this command for one.
 
-## 2. Verify the newest image
+- `ok: false`: show `problems`, or `error` with `failed` (`resolve`, `cosign`, `signature`, `provenance` or `labels`) and `detail`. Say that nothing was changed, and stop: a failed check is the result of the update. When a problem names a command to run first, such as `assemble` or `migrate`, offer that.
+- `upToDate: true`: say so, show any `warnings`, and stop.
 
-Run `H verify-image <toolchain> --current <image>`. It resolves the Toolchain's published tag to a digest, checks the cosign keyless signature (only this repository's release workflow on `main` is accepted) and the SLSA provenance attestation, then reads the image labels and compares them with the current image.
+**Done when you hold a preview with an `id`.**
 
-- `ok: false`: report `failed` (`resolve`, `cosign`, `signature`, `provenance` or `labels`), `error` and `detail`, say that nothing was changed, and stop. The failure is the result of the update.
-- `upToDate: true`: tell the user the project already runs the newest verified image, and stop.
-- `changes.newer: false`: the verified image is older than the current one. Say so and stop; going back is a separate request the user makes explicitly.
+## 2. Show what changes
 
-**Done when `verify-image` returned `verified: true` for a digest different from the current one.**
+- **Images**: each `changes.images` item, by `version` where it has one, else by shortened digest. For the Toolchain also `toolchain.versions` and `toolchain.log` (one line per commit), or its `note`. A version that goes down means the checkout is behind: say so.
+- **Egress and Secrets**: every domain and Secret name in `changes.egress` and `changes.secrets`, added and removed.
+- **npm dependencies**: every `name@version` in `changes.packages`, added and removed.
+- **Sidecars, Agent Add-ons and Kit params** from `changes`: what comes, goes, or changes from what to what.
+- **`changes.definitions`**: the definitions that differ and in which fields. Name those the points above do not already explain.
+- Every `warnings` line: a Kit that left the catalog and stays as locked, files edited by hand that the update overwrites, and parts that could not be compared. When the preview has no `changes.egress`, say that egress, Secrets, sidecars and add-ons are unknown, not unchanged.
 
-## 3. Show what changed
+Then ask once: "Apply this update?"
 
-From the `verify-image` result, show:
+**Done when the user has answered.** On no, nothing was written; say so and stop.
 
-- the current and new digests, and the new `revision`;
-- each entry of `changes.versions` (Claude Code, Codex, pnpm: from → to);
-- `changes.log`: the commits between the two revisions that touch the image (`changes.logPaths`), one line each. If `log` is null, show `logNote`. If `changes` is null, the current image could not be read: show `current.error` and say that no comparison is available. When it asks for a fetch, run `git -C <dev-setups checkout> fetch` (the checkout is the `repo` from `H check`) and repeat step 2 once.
+## 3. Apply
 
-Then ask once: "Update `.devcontainer/devcontainer.json` to `<new image>`?"
+Run `H update <dir> --apply <id>`. It verifies everything again and writes the lockfile and the generated files together, only if the result is the one previewed. On `ok: false` with a new `id`, something moved in between and nothing was written: go back to step 2 with the new preview.
 
-**Done when the user has answered.** On no, nothing is written; say so in the summary.
+**Done when it returned `applied: true` and `H validate <dir>` returns `ok: true`.**
 
-## 4. Write the digest
+## 4. Recreate and summarise
 
-On yes, replace the value of `"image"` in `.devcontainer/devcontainer.json` with the verified `image`, keeping every other line and comment as it is. Run `H validate <dir>`, and check that its `image` equals the verified one.
+Tell the user which host variable each added Secret needs, as **Add a secret** in [egress-and-secrets.md](egress-and-secrets.md) says. Then ask once: "Recreate the dev container now to use the update? Recreating ends any agent sessions running inside." On yes, run `H up <dir> --recreate`. On no, say that the update applies at the next recreate (VS Code "Rebuild Container").
 
-**Done when `validate` returns `ok: true` with the new image.**
-
-## 5. Recreate and summarise
-
-Ask once: "Recreate the dev container now to use the new image? Recreating ends any agent sessions running inside." On yes, run `H up <dir> --recreate`. On no, say that the new image applies at the next recreate (VS Code "Rebuild Container").
-
-Print the old and new digests, the version changes, the changed file (uncommitted, for the user to review and commit) and whether the container was recreated.
+Print what changed, the `files` (uncommitted, for the user to review and commit) and whether the container was recreated.
 
 **Done when the summary is printed.**

@@ -16,7 +16,7 @@ const EXACT_SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-
 const ENV_NAME_RE = /^[A-Z_][A-Z0-9_]*$/;
 const NPM_PKG_RE = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
 
-const ALLOWED_SERVER_KEYS = new Set(['name', 'source', 'env']);
+const ALLOWED_SERVER_KEYS = new Set(['name', 'source', 'env', 'lockfile']);
 const ALLOWED_SOURCE_KEYS = new Set(['npm', 'version']);
 
 export function validateConfig(raw) {
@@ -69,6 +69,10 @@ export function validateConfig(raw) {
       throw new Error(`${prefix} ("${s.name}") version "${s.source.version}" must be an exact semver`);
     }
 
+    if (typeof s.lockfile !== 'string' || !s.lockfile) {
+      throw new Error(`${prefix} ("${s.name}") must declare "lockfile", the pnpm-lock.yaml of its dependencies`);
+    }
+
     const env = [];
     if (s.env !== undefined) {
       if (!Array.isArray(s.env)) {
@@ -86,6 +90,7 @@ export function validateConfig(raw) {
       name: s.name,
       source: { npm: s.source.npm, version: s.source.version },
       env,
+      lockfile: s.lockfile,
     });
   }
 
